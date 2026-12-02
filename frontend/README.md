@@ -1,3 +1,66 @@
+# AcuityFlow frontend — local demo
+
+This React 19, TypeScript, Vite, Material UI, React Router, and TanStack Query frontend is an interactive **local simulation** of Northstar Digital's engineering operations workspace. It does not connect to Jira, Azure DevOps, GitHub, chat, or email. Ticket and pull request facts are fixture data; local actions change AcuityFlow projection state only.
+
+## Run and build
+
+```bash
+npm install
+npm run dev
+npm test
+npm run build
+```
+
+Open `http://localhost:5173`. The source ZIP excludes `node_modules` and `dist`; install dependencies after extraction. The demo clock starts at **2 December 2026, 10:00 Asia/Kolkata**. Reset demo restores all fixtures and local actions.
+
+## Current page map
+
+| Route | Functional local flows |
+| --- | --- |
+| `/` | Project switcher, computed sprint totals, source-linked risks and GitHub activity, demo clock advance |
+| `/projects`, `/projects/:projectId` | Project directory, workspace tabs, create/map configuration, sprint goal, milestone, membership and capacity |
+| `/sprint` | Sprint board, source ticket details, stand-up preview, monitoring configuration link |
+| `/work-items` | Project-scoped search, status/assignee/risk filters, board/table switch, source and PR detail drawer |
+| `/people` | Membership, capacity, assigned effort and blockers without employee scoring |
+| `/reports` | Composer, scope/recipients/schedule/channels, preview and local generated runs |
+| `/assistant` | Local response flow with exact facts, interpretation, ticket citations and feedback |
+| `/reviews` | Role-specific self-review, independent reviewer feedback, HR finalization/reopen, October report and approved frozen evidence |
+| `/integrations` | Connection detail and deterministic GitHub event simulator with deduplication and retry |
+| `/admin` | Organization, rules, policies, audit, review metrics and versioned template draft/publish |
+| `/notifications` | Inbox, policy preview, delivery log, Teams failure and email fallback simulation |
+| `/settings/preferences` | Channel preference, timezone and quiet hours |
+
+## Demo roles
+
+The top bar role switcher provides Amarnadh (Project Manager), Maya (Employee), Nisha (Team Lead), Kavya (HR Admin), and Ravi (System Admin). Amarnadh manages project monitoring and reports but cannot read confidential reviews. Maya can write her own self-review; Nisha can provide assigned reviewer feedback; Kavya governs reviews and templates; Ravi sees organization and integration settings without review content. These are **frontend demo gates**; the later API must enforce authorization separately and must derive tenant and review scope from the authenticated session.
+
+## Acceptance walkthrough
+
+1. Open Overview on AcuityFlow Platform. Sprint 24 shows **6 items, 32 planned points, 8 completed points, 2 blocked**. Values are derived from ticket records.
+2. Open Work items and select `AF-128` to inspect Jira status, PR #41, failed CI evidence and source link.
+3. In Integrations, choose `gh-del-001` and **Apply event**. Return to Overview, Work items and Notifications to see the strengthened `risk-sso`, activity, item history, and simulated Teams receipt.
+4. Apply `gh-del-001` again. The delivery is suppressed as a duplicate and recorded in the delivery log.
+5. In Notifications, **Simulate Teams failure and email fallback**. The primary is marked Failed, a retry is recorded, and only fallback email is marked delivered.
+6. Change the Overview project filter to Client Portal. Its three tickets and empty GitHub mapping are separate from Platform.
+7. Switch roles to inspect review and admin access. Amarnadh and Ravi are denied confidential reviews; Maya cannot publish templates; Kavya can.
+8. As Kavya, open Administration → Template builder, create v2, adjust weights to 100%, preview the rows and publish. November remains pinned to `tpl-eng-monthly-v1`.
+9. Open Performance reviews → Reports to view the finalized October example and simulated export.
+10. Select **Reset demo** in the top bar to recover the original state.
+
+## Deterministic local contracts
+
+`src/domain/types.ts` defines users, projects, work items, risks, activities, deliveries, review records, and templates. `src/data/demo.ts` contains stable fixtures. `src/data/store.tsx` owns a single shared projection and local command handlers. `src/services/mockRepository.ts` and `src/hooks/useOverviewQuery.ts` demonstrate a typed asynchronous read contract with tenant, project and permission-aware TanStack Query keys, a loading state and a simulated error state. The initial clock never reads the browser's current time. Display dates use `Asia/Kolkata`. Source ticket status stays separate from GitHub PR/check state. Review evidence is frozen at 1 December 2026, 18:00 IST and does not absorb later demo events.
+
+The key future backend resources are `GET /me`, `GET /projects`, `GET /sprints/{id}/overview`, `GET /work-items/{id}`, `GET /risks`, `PATCH /risks/{id}`, `GET /integrations`, `POST /integrations/github/events/replay` (demo-only in nonproduction), `GET /notifications`, `POST /notifications/test`, `GET /reports`, `POST /reports/{id}/runs`, `POST /assistant/queries`, `GET /review-cycles`, `POST /review-assignments/{id}/submit`, `POST /review-cycles/{id}/finalize`, `POST /review-cycles/{id}/reopen`, and versioned review-template endpoints. Query keys should include organization, project and permission scope, with review access isolated from general sprint data. Mutations should return audit IDs and explicit queued, processed or failed states.
+
+## Known limitations
+
+Local state resets on page reload. The service is an in-memory simulation; there is no live sync, OAuth, webhook verification, durable database, notification delivery, PDF generation or backend permission enforcement. The completed October export is a simulated text artifact. The production build passes; the Vite bundle emits a size warning and can be split by route during backend integration.
+
+## Historical starter notes
+
+The planning notes below describe the original starter and are superseded by the current demo implementation above.
+
 # AcuityFlow frontend
 
 A production-minded React starter for AcuityFlow: an AI-assisted engineering operations platform. Sprint Intelligence is the core module; Performance Reviews is an optional governed add-on that consumes approved, versioned sprint evidence.

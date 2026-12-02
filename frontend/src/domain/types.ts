@@ -1,0 +1,12 @@
+export type Role = 'Employee' | 'Team Lead' | 'Project Manager' | 'HR Admin' | 'System Admin';
+export type User = { id: string; name: string; role: Role; title: string };
+export type Project = { id: string; name: string; source: string; repo?: string; sprintId: string; sprint: string; goal: string; dates: string; milestoneId: string; milestone: string; due: string; managerId: string; members: string[]; capacity: Record<string, number> };
+export type WorkItem = { key: string; projectId: string; title: string; ownerId: string; status: 'Done' | 'Blocked' | 'In progress' | 'In review' | 'Planned'; points: number; updated: string; sourceUrl: string; history: string[]; pr?: string; checks?: string; deployment?: string };
+export type Risk = { id: string; projectId: string; title: string; severity: 'High' | 'Medium'; ownerId: string; itemKey?: string; milestoneId?: string; evidence: string[]; detected: string; state: 'Open' | 'Acknowledged' | 'Snoozed' | 'Dismissed'; reason?: string };
+export type Activity = { id: string; projectId: string; title: string; detail: string; at: string; itemKey?: string; url?: string };
+export type Delivery = { id: string; policy: string; recipient: string; channel: string; status: 'Queued' | 'Delivered' | 'Failed' | 'Retried' | 'Fallback delivered' | 'Suppressed'; detail: string; at: string; private?: boolean };
+export type EventRecord = { id: string; title: string; state: 'Processed' | 'Failed'; at: string };
+export type Review = { id: string; employeeId: string; reviewerId: string; templateId: string; state: 'Self-review open' | 'Reviewer feedback' | 'HR approval' | 'Finalized'; selfText: string; reviewerText: string; rating: string; finalized?: string };
+export type Metric = { name: string; type: string; weight: number; evidence: string };
+export type Template = { id: string; name: string; version: number; published: boolean; metrics: Metric[] };
+export type DemoState = { now: string; activeUserId: string; projectId: string; projects: Project[]; workItems: WorkItem[]; risks: Risk[]; activities: Activity[]; deliveries: Delivery[]; events: EventRecord[]; audit: string[]; reviews: Review[]; templates: Template[]; githubHealth: 'Healthy' | 'Warning'; reportRuns: string[]; notifications: {id:string; title:string; status:string; projectId:string}[]; assistant: {question:string; answer:string; at:string}[] };

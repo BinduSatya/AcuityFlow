@@ -8,9 +8,9 @@ export const theme = createTheme({
     background: { default: '#F5F7FB', paper: '#FFFFFF' },
     text: { primary: '#172033', secondary: '#667085' },
     divider: '#E6EAF0',
-    error: { main: '#D64545' },
-    warning: { main: '#E39424' },
-    success: { main: '#158466' },
+    error: { main: '#514F82' },
+    warning: { main: '#6D688F' },
+    success: { main: '#16A394' },
   },
   typography: {
     fontFamily: 'Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
