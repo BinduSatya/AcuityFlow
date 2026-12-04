@@ -935,12 +935,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 require_project(tables, principal, project["id"])
             except HTTPException:
                 continue
+            live_github = any(
+                connection["provider"] == "github" and connection["status"] == "ACTIVE"
+                for link in tables["project_connections"]
+                if link["project_id"] == project["id"]
+                for connection in tables["integration_connections"]
+                if connection["id"] == link["connection_id"]
+            )
             result.append(
                 {
                     "id": project["id"],
                     "name": project["name"],
                     "timezone": project["timezone"],
-                    "provider": "SIMULATED"
+                    "providerType": project["provider_type"].upper(),
+                    "provider": "GITHUB"
+                    if live_github
+                    else "SIMULATED"
                     if project.get("connection_id") or project["provider_type"] == "github"
                     else "MANUAL",
                     "status": project["status"],
