@@ -24,7 +24,7 @@ import LiveTicketDetail from './LiveTicketDetail';
 import LiveGithub from './LiveGithub';
 
 type Session = { employeeId: string; name: string; role: string; organisationId: string; memberships: { organisationId: string; role: string }[] };
-type Project = { id: string; name: string; provider: string; projectRole: 'MANAGER' | 'CONTRIBUTOR' };
+type Project = { id: string; name: string; provider: string; providerType: string; projectRole: 'MANAGER' | 'CONTRIBUTOR' };
 type Ticket = { id: string; projectId: string; title: string; status: string; severity: string; version: number; assigneeIds: string[]; createdBy: string | null };
 type Mutation = Ticket | { status: 'PENDING_SIMULATED_SYNC'; commandId: string; ticket: Ticket };
 type Integration = { id: string; projectIds: string[]; mode: string };
