@@ -1,26 +1,16 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { CssBaseline, ThemeProvider } from '@mui/material';
-import { BrowserRouter } from 'react-router-dom';
-import App from './DemoApp';
+import { Alert, Box, CssBaseline, ThemeProvider } from '@mui/material';
+import LiveWorkspace from './app/LiveWorkspace';
+import { env } from './config/env';
 import { theme } from './theme';
 import './styles.css';
-import './demo.css';
-
-const queryClient = new QueryClient({
-  defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: false } },
-});
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <ThemeProvider theme={theme}>
-        <CssBaseline />
-        <BrowserRouter>
-          <App />
-        </BrowserRouter>
-      </ThemeProvider>
-    </QueryClientProvider>
+    <ThemeProvider theme={theme}>
+      <CssBaseline />
+      {env.validationError ? <Box component="main" sx={{ maxWidth: 620, mx: 'auto', mt: 8, p: 2 }}><Alert severity="error">{env.validationError}</Alert></Box> : <LiveWorkspace />}
+    </ThemeProvider>
   </React.StrictMode>,
 );

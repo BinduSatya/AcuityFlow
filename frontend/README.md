@@ -1,238 +1,221 @@
-# AcuityFlow frontend — local demo
+# AcuityFlow live workspace
 
-This React 19, TypeScript, Vite, Material UI, React Router, and TanStack Query frontend is an interactive **local simulation** of Northstar Digital's engineering operations workspace. It does not connect to Jira, Azure DevOps, GitHub, chat, or email. Ticket and pull request facts are fixture data; local actions change AcuityFlow projection state only.
+The frontend reads users, projects, tickets, reviews and other workspace data from the backend API. It has no mock mode or local fixture data.
 
-## Run and build
+## Start locally
 
-```bash
+In one PowerShell terminal:
+
+```powershell
+cd backend
+.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
+```
+
+In a second terminal:
+
+```powershell
+cd frontend
 npm install
 npm run dev
+```
+
+Open `http://localhost:5173`. The frontend calls `http://localhost:8000/api/v1` by default. Set `VITE_API_BASE_URL` only if the backend runs elsewhere. The backend uses `backend/data/seed/acuityflow_demo_8_users.json` on first start and saves changes in `backend/data/runtime/state.json`.
+
+## Local demo sign-ins
+
+All eight accounts use the development-only password **`AcuityFlowDemo!2026`**.
+
+| Role | Name | Email | Project access |
+| --- | --- | --- | --- |
+| Admin | Alex Morgan | `admin@example.test` | Both projects |
+| Manager | Priya Shah | `priya@example.test` | Manages Nova Demo |
+| Manager | Daniel Lee | `daniel@example.test` | Manages Internal Operations |
+| Contributor | Mira Rao | `mira@example.test` | Both projects |
+| Contributor | Leo Chen | `leo@example.test` | Both projects |
+| Contributor | Sam Patel | `sam@example.test` | Both projects |
+| Contributor | Taylor Kim | `taylor@example.test` | Both projects |
+| Contributor | Jordan Wells | `jordan@example.test` | Both projects |
+
+Each contributor has a ticket in each project, a historical assignment to both managers, and a December self-review for each manager. Priya and Daniel each manage a different project and have reviewer assignments for their respective work. The backend enforces project and review permissions; the frontend derives the signed-in name, role and visible projects from the session API.
+
+The shared password is for this local development scenario only. It is not stored in frontend source or in the seed JSON. On first start, the backend hashes it into the gitignored runtime file. To use another password, set `DEMO_PASSWORD` before the first backend start. See [backend setup](../backend/README.md) for reset instructions if a runtime file already exists.
+
+## Demo people, responsibilities and walkthroughs
+
+This seed represents one small organization with two separate projects. Use a private browser window or log out between walkthroughs so that the session cookie does not carry the previous person's permissions into the next scenario.
+
+### Alex Morgan - administrator
+
+Login: `admin@example.test`
+
+Alex is the organization administrator. Alex can see both **Nova Demo** and **Internal Operations**, inspect users, memberships, projects, assignments and audit information, and perform organization-level administration. Alex is the account to use when checking the complete workspace or diagnosing why another account cannot see an item.
+
+Start with Alex by opening the overview and confirming that both projects and all eight users are present. Then inspect the project and people views, review the audit/activity history, and verify that the managers are separated by project. Use Alex to validate configuration and access; day-to-day ticket ownership belongs to the managers and contributors.
+
+### Priya Shah - Nova Demo manager
+
+Login: `priya@example.test`
+
+Priya owns **Nova Demo**. Priya plans work for that project, assigns and reviews contributor work, monitors progress, and provides feedback through the review workflow. Priya should not manage Internal Operations as its project manager.
+
+Start with Priya by opening the project dashboard, checking the current Nova Demo tickets, and reviewing each contributor's assignment and status. Assign or update work when appropriate, open the contributor review area, complete the December review cycle, and use the activity history to confirm the changes. This is the best account for testing manager-only project and review actions.
+
+### Daniel Lee - Internal Operations manager
+
+Login: `daniel@example.test`
+
+Daniel owns **Internal Operations**. Daniel is responsible for the internal runbook, delivery checklist, access procedure, support handoff and onboarding work represented in that project. Daniel assigns work, tracks delivery, and reviews the contributors working on Internal Operations.
+
+Start with Daniel by selecting Internal Operations and checking its six work items. Review ownership and statuses, update assignments or progress, and complete the manager review flow for the contributors. Confirm that Nova Demo manager controls are not available to Daniel; this demonstrates the project boundary enforced by the backend.
+
+### Mira Rao - contributor
+
+Login: `mira@example.test`
+
+Mira is an individual contributor with work in both projects. Contributors execute assigned tickets, keep status and notes current, and complete their self-review. They do not administer the organization or manage other people's work.
+
+Start with Mira by opening the personal work view, checking assigned tickets in Nova Demo and Internal Operations, and updating progress as work moves forward. Open the self-review flow, answer the review prompts for the current cycle, and submit it. Use Mira to verify that a contributor can work across both projects while manager and admin controls remain unavailable.
+
+### Leo Chen - contributor
+
+Login: `leo@example.test`
+
+Leo follows the same contributor workflow as Mira: complete assigned work in both projects, keep ticket state accurate, and submit the self-review. Use Leo when checking that contributor permissions are consistent across accounts and that manager feedback is visible for the correct project.
+
+### Sam Patel - contributor
+
+Login: `sam@example.test`
+
+Sam works as a contributor across both projects. Start by reviewing Sam's assigned tickets, make a small status or progress update, and submit the self-review. This account is useful for testing the normal employee path after a manager has assigned work.
+
+### Taylor Kim - contributor
+
+Login: `taylor@example.test`
+
+Taylor is another cross-project contributor. Use Taylor to walk through the complete employee cycle: sign in, inspect the overview, open assigned work, update progress, read manager review information, and submit the self-review. Comparing Taylor's view with Priya's or Daniel's shows the difference between executing work and managing it.
+
+### Jordan Wells - contributor
+
+Login: `jordan@example.test`
+
+Jordan contributes to both projects and follows the same employee workflow. Use Jordan to test a clean contributor session, verify that both project assignments load, and confirm that changes made by a manager appear in the contributor's workspace.
+
+## Recommended end-to-end test order
+
+1. Sign in as Alex and confirm the organization, both projects and all eight accounts.
+2. Sign in as Priya and manage or review Nova Demo work.
+3. Sign in as Daniel and manage or review Internal Operations work.
+4. Sign in as Mira, Leo, Sam, Taylor or Jordan and complete the contributor workflow: inspect assigned tickets, update progress, and submit a self-review.
+5. Return to the relevant manager account and verify the contributor update and review submission.
+6. Return to Alex and inspect the resulting activity or audit entries.
+
+If a change does not appear immediately, refresh the page after saving. The frontend is live-only: it reads and writes through the backend API, and the backend applies the role and project permissions.
+
+## Frontend pages and routes
+
+The current frontend is a single-page application. It does not use a client-side router, so every screen is rendered at the root route:
+
+`http://localhost:5173/`
+
+The sign-in screen and the signed-in workspace are two states of that same route. The sections below are workspace pages in the product sense, but they are rendered as panels on `/` rather than separate URLs. A full browser refresh keeps the same route and asks the backend for the current session again.
+
+### 1. Sign-in page - `/`
+
+This is the first screen when there is no active `af_session` cookie. It contains:
+
+- **Sign in to the local demo backend:** enter an account email and password, then choose **Sign in**. The form calls `POST /api/v1/auth/login`.
+- **Accept a local invitation:** an administrator can issue a one-time demo invitation token. The invited person enters the token, email and a new password here. This calls `POST /api/v1/invitations/{token}/accept`.
+- **Local password reset:** request a development reset token for an email, then enter that token and a new password. This calls the password reset request and completion APIs.
+
+For the seeded walkthrough, use the emails and shared password in [Local demo sign-ins](#local-demo-sign-ins). Invitation and reset controls are local development tools; they do not send email.
+
+### 2. Workspace header and session area - `/`
+
+After login, the header shows **AcuityFlow live workspace**, the signed-in person's name and role, and a **Sign out** button. Sign out calls `POST /api/v1/auth/logout` and returns to the sign-in state. If the account belongs to more than one organization, an organization selector is shown and calls `POST /api/v1/auth/switch-organisation`.
+
+### 3. Admin directory and project setup - `/` (admin only)
+
+Administrators see two setup panels near the top of the workspace:
+
+- **Directory invitations:** lists employees who have not been invited and issues a single-use local invitation token.
+- **Create manual project:** creates a project with a name, IANA timezone, work calendar, primary manager and an initial member.
+
+These panels are hidden for managers and contributors. The backend still enforces the same restriction if a request is attempted outside the UI.
+
+### 4. Project overview - `/`
+
+The **Project** selector loads the projects visible to the current account. Selecting a project refreshes its live dashboard, tickets, check-ins, reports, sprints and related history. The overview card shows the local date, total tickets, open tickets, completed-today count, tickets ageing beyond 24 hours and active sprint completion.
+
+Managers and administrators can run the local daily check-in and daily-report jobs from this area. Contributors can read their own generated check-in/report information but cannot run those jobs.
+
+### 5. Check-in and report panel - `/`
+
+When a draft exists for the selected project and date, **My draft check-in** lets the signed-in employee edit a summary and submit it. The latest report shows check-in state, open tickets, blocked tickets and tickets completed today. These records are scoped to the signed-in employee and selected project.
+
+### 6. Grounded local assistant - `/`
+
+The **Grounded local assistant** accepts questions about blocked tickets, today's completions, personal tasks and sprint status. It returns an answer with source identifiers and the deterministic local mode. For manual projects, the panel also supports a proposed ticket status action. The user must review and explicitly confirm or dismiss the proposal; a proposal is not applied automatically.
+
+### 7. Reviews - `/`
+
+The **Reviews** panel is used for self-reviews, manager reviews and the review lifecycle.
+
+- Contributors complete their assigned form fields, save responses, attach evidence when permitted, and submit the form.
+- Managers review their assigned contributors, add scores and rationale, use evidence-backed field drafts, approve results and publish them.
+- Managers and administrators can create review cycles and customize published templates.
+- Administrators can resolve reviewer exceptions, reassign reviewers, correct published results, inspect result history and export review results or cycles as PDF, DOCX or XLSX.
+
+The visible controls change with the role and assignment. A person only sees review assignments and actions allowed by the backend.
+
+### 8. Leave - `/`
+
+The **Leave** panel lists the current employee's leave requests and allows a contributor or manager to request leave, cancel a pending request, or request cancellation of an approved request. Managers and administrators can approve or reject pending requests and decide cancellation requests for other employees. The form uses the configured work calendar and shows request state.
+
+### 9. Sprints - `/`
+
+The **Sprints** panel is scoped to the selected project. It shows sprint state, committed/done/blocked ticket facts, remaining and burned minutes, employee capacity, approved leave impact and stored burndown snapshots.
+
+Contributors can update remaining effort for tickets assigned to them. Project managers and administrators can create manual sprints, commit tickets, set capacity, start a sprint, capture a daily snapshot and close a sprint with an exception reason when needed. Managers can also read the team retrospective summary. Sprint controls are unavailable where the current account lacks project management access.
+
+### 10. My work and retrospectives - `/`
+
+The **My Work and retrospectives** panel contains the employee's evidence timeline, available sprint retrospectives and assigned retrospective actions. An employee can start a retrospective for an active or recently ended sprint, save manager-shared achievements and a private reflection, submit it after the sprint ends, and mark owned retrospective actions complete.
+
+### 11. Ticket list and ticket details - `/`
+
+The ticket list appears at the bottom of the selected project workspace. Each ticket shows its title, status, severity and version. An employee can mark an assigned ticket done; manual-project tickets can be updated according to the account's project permissions.
+
+Manual tickets also expose inline details and actions:
+
+- assign or unassign an employee;
+- read existing comments and add a comment;
+- read dependencies and, for managers/admins, add or remove a blocking dependency;
+- create a new manual ticket when the selected project is manual;
+- propose a status change through the assistant and confirm it after reviewing the consequence.
+
+Simulated-provider projects show **Run simulated sync** for managers and administrators. It applies queued local writes and reports applied changes and conflicts. No external GitHub, email or AI service is contacted by this demo.
+
+### Route and API summary
+
+| Frontend surface | Browser route | Main backend resources |
+| --- | --- | --- |
+| Sign-in, invitation and reset | `/` | `/me`, `/auth/login`, `/auth/logout`, `/invitations`, `/auth/password-reset/*` |
+| Admin directory and projects | `/` | `/employees`, `/invitations`, `/projects`, `/work-calendars` |
+| Project overview and tickets | `/` | `/projects`, `/dashboard`, `/tickets`, `/integrations` |
+| Check-ins and reports | `/` | `/checkins`, `/reports`, `/jobs/run-now` |
+| Assistant and actions | `/` | `/ai/messages`, `/ai/actions/proposals/*` |
+| Reviews | `/` | `/reviews`, `/review-forms`, `/review-cycles`, `/review-templates`, `/exports` |
+| Leave | `/` | `/leaves` |
+| Sprints | `/` | `/sprints`, `/sprints/{id}/tickets`, `/sprints/{id}/capacity` |
+| Retrospectives and evidence | `/` | `/evidence`, `/retrospectives`, `/retro-actions` |
+
+The browser route intentionally remains `/`; the API paths in the table are backend paths under the configured API base URL, which defaults to `http://localhost:8000/api/v1`.
+
+## Verify
+
+```powershell
 npm test
 npm run build
 ```
 
-Open `http://localhost:5173`. The source ZIP excludes `node_modules` and `dist`; install dependencies after extraction. The demo clock starts at **2 December 2026, 10:00 Asia/Kolkata**. Reset demo restores all fixtures and local actions.
-
-## Current page map
-
-| Route | Functional local flows |
-| --- | --- |
-| `/` | Project switcher, computed sprint totals, source-linked risks and GitHub activity, demo clock advance |
-| `/projects`, `/projects/:projectId` | Project directory, workspace tabs, create/map configuration, sprint goal, milestone, membership and capacity |
-| `/sprint` | Sprint board, source ticket details, stand-up preview, monitoring configuration link |
-| `/work-items` | Project-scoped search, status/assignee/risk filters, board/table switch, source and PR detail drawer |
-| `/people` | Membership, capacity, assigned effort and blockers without employee scoring |
-| `/reports` | Composer, scope/recipients/schedule/channels, preview and local generated runs |
-| `/assistant` | Local response flow with exact facts, interpretation, ticket citations and feedback |
-| `/reviews` | Role-specific self-review, independent reviewer feedback, HR finalization/reopen, October report and approved frozen evidence |
-| `/integrations` | Connection detail and deterministic GitHub event simulator with deduplication and retry |
-| `/admin` | Organization, rules, policies, audit, review metrics and versioned template draft/publish |
-| `/notifications` | Inbox, policy preview, delivery log, Teams failure and email fallback simulation |
-| `/settings/preferences` | Channel preference, timezone and quiet hours |
-
-## Demo roles
-
-The top bar role switcher provides Amarnadh (Project Manager), Maya (Employee), Nisha (Team Lead), Kavya (HR Admin), and Ravi (System Admin). Amarnadh manages project monitoring and reports but cannot read confidential reviews. Maya can write her own self-review; Nisha can provide assigned reviewer feedback; Kavya governs reviews and templates; Ravi sees organization and integration settings without review content. These are **frontend demo gates**; the later API must enforce authorization separately and must derive tenant and review scope from the authenticated session.
-
-## Acceptance walkthrough
-
-1. Open Overview on AcuityFlow Platform. Sprint 24 shows **6 items, 32 planned points, 8 completed points, 2 blocked**. Values are derived from ticket records.
-2. Open Work items and select `AF-128` to inspect Jira status, PR #41, failed CI evidence and source link.
-3. In Integrations, choose `gh-del-001` and **Apply event**. Return to Overview, Work items and Notifications to see the strengthened `risk-sso`, activity, item history, and simulated Teams receipt.
-4. Apply `gh-del-001` again. The delivery is suppressed as a duplicate and recorded in the delivery log.
-5. In Notifications, **Simulate Teams failure and email fallback**. The primary is marked Failed, a retry is recorded, and only fallback email is marked delivered.
-6. Change the Overview project filter to Client Portal. Its three tickets and empty GitHub mapping are separate from Platform.
-7. Switch roles to inspect review and admin access. Amarnadh and Ravi are denied confidential reviews; Maya cannot publish templates; Kavya can.
-8. As Kavya, open Administration → Template builder, create v2, adjust weights to 100%, preview the rows and publish. November remains pinned to `tpl-eng-monthly-v1`.
-9. Open Performance reviews → Reports to view the finalized October example and simulated export.
-10. Select **Reset demo** in the top bar to recover the original state.
-
-## Deterministic local contracts
-
-`src/domain/types.ts` defines users, projects, work items, risks, activities, deliveries, review records, and templates. `src/data/demo.ts` contains stable fixtures. `src/data/store.tsx` owns a single shared projection and local command handlers. `src/services/mockRepository.ts` and `src/hooks/useOverviewQuery.ts` demonstrate a typed asynchronous read contract with tenant, project and permission-aware TanStack Query keys, a loading state and a simulated error state. The initial clock never reads the browser's current time. Display dates use `Asia/Kolkata`. Source ticket status stays separate from GitHub PR/check state. Review evidence is frozen at 1 December 2026, 18:00 IST and does not absorb later demo events.
-
-The key future backend resources are `GET /me`, `GET /projects`, `GET /sprints/{id}/overview`, `GET /work-items/{id}`, `GET /risks`, `PATCH /risks/{id}`, `GET /integrations`, `POST /integrations/github/events/replay` (demo-only in nonproduction), `GET /notifications`, `POST /notifications/test`, `GET /reports`, `POST /reports/{id}/runs`, `POST /assistant/queries`, `GET /review-cycles`, `POST /review-assignments/{id}/submit`, `POST /review-cycles/{id}/finalize`, `POST /review-cycles/{id}/reopen`, and versioned review-template endpoints. Query keys should include organization, project and permission scope, with review access isolated from general sprint data. Mutations should return audit IDs and explicit queued, processed or failed states.
-
-## Known limitations
-
-Local state resets on page reload. The service is an in-memory simulation; there is no live sync, OAuth, webhook verification, durable database, notification delivery, PDF generation or backend permission enforcement. The completed October export is a simulated text artifact. The production build passes; the Vite bundle emits a size warning and can be split by route during backend integration.
-
-## Historical starter notes
-
-The planning notes below describe the original starter and are superseded by the current demo implementation above.
-
-# AcuityFlow frontend
-
-A production-minded React starter for AcuityFlow: an AI-assisted engineering operations platform. Sprint Intelligence is the core module; Performance Reviews is an optional governed add-on that consumes approved, versioned sprint evidence.
-
-## Start in Cursor
-
-1. Unzip this folder and open `acuityflow-frontend` in Cursor.
-2. Open the terminal and run:
-
-   ```bash
-   npm install
-   cp .env.example .env
-   npm run dev
-   ```
-
-3. Open `http://localhost:5173`.
-
-The starter uses mock data so every page works before the backend exists. Replace imports from `src/data/mock.ts` with TanStack Query hooks that call `src/api/client.ts`.
-
-## Technology choices
-
-- React 19 + TypeScript + Vite
-- Material UI 7 for accessible components, theming and responsive behavior
-- React Router for module routes
-- TanStack Query for API cache, retries and mutations
-- REST for commands/queries; SSE or WebSocket only for live sync jobs and chat tokens
-- Feature flags for optional modules such as Performance Reviews and Azure DevOps
-
-## Product navigation and page plan
-
-| Route | Page | What it should show | Primary buttons and behavior |
-| --- | --- | --- | --- |
-| `/` | Executive overview | Sprint health, delivery confidence, open risks, team focus, trajectory, capacity and risks with evidence | **Sync now** starts a sync job and streams status; **Create report** opens report composer; **Review** opens a risk evidence drawer; **View all risks** applies risk filters |
-| `/sprint` | Sprint cockpit | Sprint goal, dates, completion, delivery state and Kanban-style normalized work | **Configure sprint** edits goal, project mapping and thresholds; **Send stand-up brief** previews recipients/content before sending; selecting a card opens work-item detail |
-| `/work-items` | Work items | Searchable, filterable table across Jira/Azure DevOps with status, owner, points and last update | **Filters** opens saved filters; **Export** creates a permission-filtered CSV/XLSX; **Open in Jira** opens selected source records; row click opens evidence/history drawer |
-| `/people` | People & capacity | Capacity, assigned load, completed work and support signals; no automatic performance rating | **Manage team** edits membership/capacity; **View evidence** opens source-linked delivery evidence; team/person filters must respect manager scope |
-| `/reports` | Reports & summaries | Daily briefs, sprint risk digests, end-of-sprint summaries and delivery history | **New report** opens schedule wizard; **Edit** changes recipients/rules; **Generate** freezes a cutoff snapshot and creates a downloadable report |
-| `/assistant` | Ask Acuity | Permission-aware Q&A with citations, timestamps, feedback and relevant follow-ups | **Ask** sends query; suggestion chips populate the composer; citation buttons open source evidence; thumbs up/down captures evaluation feedback |
-| `/reviews` | Performance reviews | Monthly/half-yearly cycles, stages, deadlines, completion and immutable evidence snapshots | **Create review cycle** selects a versioned template; **View evidence** shows approved snapshot; **Open cycle** loads role-specific form; later add submit, finalize, lock and authorized reopen actions |
-| `/integrations` | Integrations | Jira, Azure DevOps, HRIS, Teams, Slack and email connections with health and last sync | **Add integration** opens provider catalog; **Connect** runs OAuth/config wizard; **Manage connection** shows scopes, webhooks, sync cursors, logs and disconnect confirmation |
-| `/admin` | Administration | Organisation, RBAC, SSO, signal rules, calendars, notification policies, review governance, audit, cost and retention | Each row opens its configuration page/drawer; the AI disclaimer switch controls global evidence/confidence display policy |
-
-## Essential detail views and dialogs to implement next
-
-1. **Work-item drawer** — current fields, provider link, change timeline, comments, AI summary, risks and cited evidence.
-2. **Risk evidence drawer** — detected rule/model, confidence, contributing facts, history, acknowledge, assign, dismiss-with-reason and false-positive feedback.
-3. **Stand-up composer** — audience, channel, preview, factual cutoff, cited changes, send now and schedule.
-4. **Integration wizard** — provider selection, OAuth, scope verification, project mapping, first sync and health check.
-5. **Report builder** — report type, projects, recipients, schedule, timezone, working calendar, fallback channel and preview.
-6. **Review workspace** — employee evidence, self-review, independent reviewer feedback, rating scale, submit confirmation, audit timeline and lock/reopen controls.
-7. **Notification centre** — sync failures, action-required risks, review deadlines and report delivery failures.
-
-## Visual direction
-
-- Calm engineering-operations UI: dark navy navigation, cool neutral canvas, violet intelligence accent and teal success accent.
-- Dense enough for managers, with generous spacing around decisions and risk evidence.
-- Desktop uses a permanent sidebar; tablet/mobile uses a drawer.
-- Status is never communicated by color alone: every state has text.
-- AI insights always display source count, citations, timestamps, confidence when available and a decision-support disclaimer.
-- Confidential review content must never appear in general sprint search, notifications or the assistant without the separate review permission scope.
-
-## Roles and visible capabilities
-
-| Role | Default access |
-| --- | --- |
-| Employee | Own work, sprint context, own review tasks and approved evidence |
-| Team lead | Scoped team/sprint dashboards, reports, risk handling and assigned reviews |
-| Project manager | Project-wide sprint intelligence, configuration and reporting |
-| HR reviewer | Review templates/cycles, authorized evidence, finalization and audit actions |
-| Management | Aggregated cross-project views; no private comments unless explicitly allowed |
-| System admin | Tenant, integration, RBAC, retention and operational configuration |
-
-Hide unauthorized actions in the UI, but always enforce permissions again in the API. Treat roles as permission bundles, not hard-coded page checks.
-
-## Suggested source structure after the first backend integration
-
-```text
-src/
-  api/                 # fetch client, generated types, query keys
-  app/                 # providers, route guards, feature flags
-  components/          # reusable design-system components
-  features/
-    sprint/            # routes, queries, drawers, forms
-    work-items/
-    people/
-    reports/
-    assistant/
-    reviews/
-    integrations/
-    admin/
-  layout/
-  pages/               # current prototype routes; migrate into features
-  data/                # mock fixtures only
-```
-
-## Backend endpoints the frontend expects
-
-Use tenant and permission scope from the authenticated session, never from a client-provided tenant ID alone.
-
-```text
-GET    /me
-GET    /projects
-GET    /projects/{projectId}/active-sprint
-POST   /projects/{projectId}/sync
-GET    /sprints/{sprintId}/overview
-GET    /sprints/{sprintId}/work-items
-GET    /work-items/{workItemId}
-GET    /sprints/{sprintId}/risks
-PATCH  /risks/{riskId}
-GET    /teams/{teamId}/capacity
-GET    /reports
-POST   /reports
-POST   /reports/{reportId}/runs
-POST   /assistant/queries
-GET    /assistant/queries/{queryId}/events     # SSE
-POST   /assistant/answers/{answerId}/feedback
-GET    /integrations
-POST   /integrations/{provider}/authorize
-POST   /integrations/{provider}/test
-GET    /review-cycles
-POST   /review-cycles
-GET    /review-cycles/{cycleId}
-POST   /review-assignments/{id}/submit
-POST   /review-cycles/{cycleId}/finalize
-POST   /review-cycles/{cycleId}/reopen
-GET    /audit-events
-```
-
-For long-running commands, return `202 Accepted` with `{ job_id, status_url }`. The UI should display queued/running/completed/failed states and allow safe retry. Include `correlation_id` in API errors.
-
-## Recommended implementation order
-
-### Phase 1 — Shell and contracts
-
-- Finalize tokens, responsive shell, authentication, `/me`, route permissions, error boundary and API error format.
-- Introduce MSW or a mock adapter so frontend and backend can work independently.
-- Define OpenAPI-generated TypeScript types and query-key conventions.
-
-### Phase 2 — Sprint Intelligence MVP
-
-- Connect overview, sprint cockpit, work-item table/detail and evidence drawer.
-- Add sync job status, stale update rules, risk feedback and optimistic-safe mutations.
-- Complete loading, empty, partial, error and access-denied states for every page.
-
-### Phase 3 — Reports, reminders and assistant
-
-- Build report/notification wizards, delivery history and preview.
-- Add streaming assistant answers, citations, retrieval trace metadata and feedback.
-- Add global search and notification centre.
-
-### Phase 4 — Integrations and administration
-
-- Provider OAuth/configuration flows, project mapping, health, webhook/sync diagnostics.
-- RBAC editor, calendars, signal thresholds, notification policies, audit and AI usage.
-
-### Phase 5 — Performance Reviews
-
-- Enable behind a feature flag after review permissions and evidence contracts are stable.
-- Implement versioned templates, role-specific cycle workspace, independent reviewers, submission confirmation, locking, authorized reopening and audit history.
-
-## Definition of done for each page
-
-- Desktop, tablet and 360px mobile layouts verified.
-- Loading, empty, partial data, API error, stale data and unauthorized states implemented.
-- Keyboard navigation, visible focus, labels and contrast checked.
-- Analytics events defined for primary actions without sending confidential content.
-- Unit tests for transformations and permissions; component tests for critical actions; Playwright happy path.
-- No cross-tenant data in cache keys, logs, exports or error messages.
-- AI content shows evidence and cannot silently trigger a rating, notification or workflow transition.
-
-## Cursor kickoff prompt
-
-Paste this into Cursor after opening the project:
-
-> Continue the AcuityFlow frontend using the README as the product contract. Preserve the current visual system and responsive AppShell. First create a typed mock service layer and TanStack Query hooks for the overview and sprint routes. Add loading, empty, error and permission-denied states. Keep all backend calls in `src/api`, use feature-based folders, and do not hard-code tenant IDs or role checks in components. Run `npm run build` after each logical change.
+The backend still uses simulated provider records. No GitHub, email or AI service receives requests from this local walkthrough.

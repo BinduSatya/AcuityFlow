@@ -1,0 +1,264 @@
+{
+  "schema_version": "0.1.0",
+  "seed_counts": {
+    "organisations": 1,
+    "users": 7,
+    "employees": 8,
+    "memberships": 7,
+    "invitations": 1,
+    "employee_identities": 7,
+    "manager_assignments": 6,
+    "projects": 2,
+    "project_memberships": 9,
+    "project_policy_versions": 2,
+    "integration_connections": 1,
+    "project_connections": 1,
+    "repositories": 2,
+    "project_repositories": 2,
+    "sprints": 3,
+    "sprint_managers": 1,
+    "tickets": 13,
+    "project_tickets": 13,
+    "sprint_tickets": 12,
+    "ticket_assignments": 13,
+    "ticket_dependencies": 1,
+    "ticket_comments": 2,
+    "ticket_events": 23,
+    "work_calendars": 1,
+    "holidays": 1,
+    "sprint_capacity": 4,
+    "capacity_overheads": 16,
+    "leave_requests": 2,
+    "leave_days": 1,
+    "sprint_allocations": 11,
+    "worklogs": 6,
+    "pull_requests": 3,
+    "ticket_pr_links": 3,
+    "pr_reviews": 2,
+    "commits": 3,
+    "pr_commits": 3,
+    "ticket_quality": 1,
+    "sprint_daily_snapshots": 9,
+    "daily_checkins": 2,
+    "retrospectives": 2,
+    "retro_responses": 8,
+    "retro_actions": 1,
+    "manager_feedback": 1,
+    "skills": 1,
+    "employee_skills": 1,
+    "evidence": 5,
+    "evidence_source_links": 5,
+    "evidence_manager_links": 5,
+    "evidence_chunks": 5,
+    "attachments": 0,
+    "review_templates": 1,
+    "review_metrics": 3,
+    "review_cycles": 2,
+    "review_assignments": 3,
+    "review_assignment_projects": 3,
+    "review_forms": 6,
+    "review_responses": 9,
+    "review_evidence_links": 3,
+    "review_attachment_links": 0,
+    "review_ai_suggestions": 1,
+    "review_results": 1,
+    "review_approvals": 1,
+    "notification_endpoints": 16,
+    "notification_policies": 4,
+    "notification_preferences": 8,
+    "notifications": 1,
+    "delivery_attempts": 1,
+    "job_runs": 0,
+    "sync_cursors": 1,
+    "webhook_inbox": 0,
+    "outbox": 0,
+    "audit_events": 1,
+    "ai_runs": 0,
+    "action_proposals": 0,
+    "reports": 0,
+    "checkin_versions": 0,
+    "rule_observations": 1,
+    "chat_conversations": 0,
+    "chat_messages": 0,
+    "export_jobs": 0,
+    "auth_sessions": 0,
+    "password_reset_tokens": 0,
+    "review_suggestion_evidence_links": 1,
+    "attachment_evidence_links": 0,
+    "snapshot_event_links": 0,
+    "provider_simulated_events": 0,
+    "provider_simulated_records": 12,
+    "idempotency_records": 0,
+    "review_cycle_exceptions": 1,
+    "organisation_settings": 1,
+    "review_result_versions": 0
+  },
+  "runtime_counts": null,
+  "validated_references": {
+    "employees": {
+      "organisation_id": "organisations"
+    },
+    "memberships": {
+      "organisation_id": "organisations",
+      "user_id": "users",
+      "employee_id": "employees"
+    },
+    "invitations": {
+      "organisation_id": "organisations",
+      "employee_id": "employees"
+    },
+    "projects": {
+      "organisation_id": "organisations",
+      "policy_version_id": "project_policy_versions"
+    },
+    "project_policy_versions": {
+      "project_id": "projects",
+      "calendar_id": "work_calendars"
+    },
+    "manager_assignments": {
+      "employee_id": "employees",
+      "manager_employee_id": "employees"
+    },
+    "employee_identities": {
+      "employee_id": "employees",
+      "connection_id": "integration_connections"
+    },
+    "project_memberships": {
+      "project_id": "projects",
+      "employee_id": "employees"
+    },
+    "project_connections": {
+      "project_id": "projects",
+      "connection_id": "integration_connections"
+    },
+    "project_repositories": {
+      "project_id": "projects",
+      "repository_id": "repositories"
+    },
+    "sprints": {
+      "project_id": "projects"
+    },
+    "sprint_managers": {
+      "sprint_id": "sprints",
+      "employee_id": "employees"
+    },
+    "sprint_tickets": {
+      "sprint_id": "sprints",
+      "project_ticket_id": "project_tickets"
+    },
+    "project_tickets": {
+      "project_id": "projects",
+      "ticket_id": "tickets"
+    },
+    "ticket_assignments": {
+      "project_ticket_id": "project_tickets",
+      "employee_id": "employees"
+    },
+    "ticket_comments": {
+      "ticket_id": "tickets",
+      "author_employee_id": "employees"
+    },
+    "ticket_dependencies": {
+      "from_ticket_id": "tickets",
+      "to_ticket_id": "tickets"
+    },
+    "ticket_events": {
+      "ticket_id": "tickets"
+    },
+    "worklogs": {
+      "employee_id": "employees",
+      "ticket_id": "tickets"
+    },
+    "leave_requests": {
+      "employee_id": "employees"
+    },
+    "leave_days": {
+      "leave_id": "leave_requests"
+    },
+    "sprint_capacity": {
+      "sprint_id": "sprints",
+      "employee_id": "employees",
+      "policy_version_id": "project_policy_versions"
+    },
+    "sprint_daily_snapshots": {
+      "sprint_id": "sprints",
+      "employee_id": "employees"
+    },
+    "daily_checkins": {
+      "employee_id": "employees",
+      "project_id": "projects"
+    },
+    "retrospectives": {
+      "sprint_id": "sprints",
+      "employee_id": "employees"
+    },
+    "retro_responses": {
+      "retro_id": "retrospectives"
+    },
+    "retro_actions": {
+      "retro_id": "retrospectives",
+      "owner_employee_id": "employees"
+    },
+    "evidence": {
+      "employee_id": "employees"
+    },
+    "evidence_manager_links": {
+      "evidence_id": "evidence",
+      "manager_id": "employees"
+    },
+    "review_templates": {
+      "owner_employee_id": "employees",
+      "target_employee_id": "employees"
+    },
+    "review_metrics": {
+      "template_id": "review_templates"
+    },
+    "review_cycles": {
+      "creator_id": "employees",
+      "template_id": "review_templates"
+    },
+    "review_assignments": {
+      "cycle_id": "review_cycles",
+      "employee_id": "employees",
+      "reviewer_id": "employees"
+    },
+    "review_assignment_projects": {
+      "assignment_id": "review_assignments",
+      "project_id": "projects"
+    },
+    "review_cycle_exceptions": {
+      "cycle_id": "review_cycles",
+      "employee_id": "employees"
+    },
+    "review_forms": {
+      "assignment_id": "review_assignments",
+      "author_id": "employees"
+    },
+    "review_responses": {
+      "form_id": "review_forms",
+      "metric_id": "review_metrics"
+    },
+    "review_results": {
+      "cycle_id": "review_cycles",
+      "employee_id": "employees"
+    },
+    "notifications": {
+      "recipient_id": "employees"
+    },
+    "action_proposals": {
+      "actor_employee_id": "employees",
+      "project_id": "projects",
+      "ticket_id": "tickets"
+    },
+    "auth_sessions": {
+      "membership_id": "memberships"
+    },
+    "password_reset_tokens": {
+      "user_id": "users"
+    }
+  },
+  "notes": [
+    "Logical JSON manifest only; no physical SQL schema",
+    "Complete referential validation and tenant constraints remain pending"
+  ]
+}

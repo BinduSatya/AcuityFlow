@@ -1,0 +1,1723 @@
+import hmac
+from contextlib import asynccontextmanager
+from datetime import date, datetime
+from decimal import Decimal
+from threading import Lock
+from time import monotonic
+from typing import Literal
+from uuid import uuid4
+
+from fastapi import Cookie, Depends, FastAPI, HTTPException, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
+
+from .ai_actions_service import (
+    confirm_proposal,
+    dismiss_proposal,
+    list_proposals,
+    propose_ticket_status,
+)
+from .analytics import project_dashboard
+from .assistant_service import ask
+from .attachments_service import MAX_BYTES
+from .attachments_service import download as attachment_download
+from .attachments_service import upload as attachment_upload
+from .config import Settings
+from .delivery import (
+    calculate_capacity,
+    create_leave,
+    create_worklog,
+    decide_leave,
+    decide_leave_cancellation,
+    request_leave_cancellation,
+    set_sprint_capacity,
+)
+from .evidence_service import list_evidence
+from .exports_service import MIME, create_export, get_export
+from .identity_service import (
+    accept_invitation,
+    complete_password_reset,
+    inspect_invitation,
+    issue_invitation,
+    request_password_reset,
+)
+from .jobs_service import run_job, submit_checkin
+from .projects_service import create_manual_project
+from .retro_service import (
+    create_retro,
+    retro_view,
+    save_retro_response,
+    submit_retro,
+    team_retro_view,
+    update_action,
+)
+from .review_cycles_service import (
+    activate_cycle,
+    create_cycle,
+    list_reviewer_exceptions,
+    reassign_reviewer,
+    resolve_reviewer_exception,
+    visible_templates,
+)
+from .review_templates_service import create_template
+from .reviews_service import (
+    approve_result,
+    correct_result,
+    evidence_for_assignment,
+    field_draft,
+    publish_result,
+    return_form,
+    review_detail,
+    save_response,
+    submit_form,
+    visible_assignments,
+)
+from .security import token_digest
+from .services import (
+    actor_from_session,
+    find,
+    login,
+    project_ticket,
+    require_project,
+    switch_organisation,
+    sync_simulated,
+    ticket_view,
+    update_ticket,
+)
+from .sprint_service import (
+    add_ticket,
+    close_sprint,
+    create_sprint,
+    list_sprint_tickets,
+    sprint_facts,
+    start_sprint,
+    update_remaining_effort,
+)
+from .sprint_snapshots_service import burndown_series, capture_snapshot
+from .store import JsonStore
+from .ticket_ops import (
+    add_comment,
+    add_dependency,
+    assign_ticket,
+    list_comments,
+    list_dependencies,
+    remove_dependency,
+)
+
+
+class LoginIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: str
+    password: str
+
+
+class InvitationIssue(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    employee_id: str
+    role: str
+
+
+class InvitationAccept(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: str
+    password: str = Field(min_length=12, max_length=128)
+
+
+class PasswordResetRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: str = Field(min_length=3, max_length=320)
+
+
+class PasswordResetComplete(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    token: str = Field(min_length=32, max_length=200)
+    password: str = Field(min_length=12, max_length=128)
+
+
+class OrganisationSwitch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    organisation_id: str
+
+
+class TicketPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: int = Field(ge=1)
+    title: str | None = Field(default=None, min_length=1, max_length=300)
+    description: str | None = Field(default=None, max_length=10000)
+    status: str | None = None
+    blocker_reason: str | None = Field(default=None, max_length=2000)
+
+
+class TicketCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    project_id: str
+    title: str = Field(min_length=1, max_length=300)
+    description: str = ""
+    severity: str = "MEDIUM"
+
+
+class ManualProjectCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=150)
+    timezone: str = "Asia/Kolkata"
+    calendar_id: str
+    manager_ids: list[str] = Field(max_length=50)
+    member_ids: list[str] = Field(max_length=500)
+    primary_manager_id: str | None = None
+    worklog_required: bool = True
+
+
+class TicketCommentCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    body: str = Field(min_length=1, max_length=5000)
+
+
+class TicketAssignmentUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: int = Field(ge=1)
+    employee_ids: list[str] = Field(max_length=50)
+
+
+class TicketDependencyCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: int = Field(ge=1)
+    blocked_by_id: str
+
+
+class TicketDependencyRemove(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: int = Field(ge=1)
+
+
+class LeaveCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    start_date: date
+    end_date: date
+    partial_minutes: int | None = None
+    type: str = "PLANNED"
+
+
+class LeaveDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decision: str
+    version: int = Field(ge=1)
+
+
+class LeaveCancellationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: int = Field(ge=1)
+
+
+class LeaveCancellationDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: int = Field(ge=1)
+    approve: bool
+
+
+class WorklogCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ticket_id: str
+    work_date: date
+    minutes: int = Field(gt=0, le=1440)
+    note: str = Field(default="", max_length=2000)
+
+
+class SprintCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    project_id: str
+    name: str = Field(min_length=1, max_length=120)
+    start_date: date
+    end_date: date
+    release_date: date
+
+
+class SprintTicketAdd(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ticket_id: str
+    estimate_minutes: int = Field(ge=0, le=100000)
+
+
+class RemainingEffortUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: int = Field(ge=1)
+    remaining_minutes: int = Field(ge=0, le=1000000)
+
+
+class SprintClose(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    exception_reason: str | None = Field(default=None, min_length=5, max_length=2000)
+
+
+class SprintCapacityWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    employee_id: str
+    bandwidth_pct: int = Field(ge=0, le=100)
+    version: int | None = Field(default=None, ge=1)
+
+
+class JobRunIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    project_id: str
+    job_type: str
+    local_date: date
+
+
+class CheckinSubmit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: int = Field(ge=1)
+    summary: str = Field(min_length=1, max_length=10000)
+    non_ticket_notes: str = Field(default="", max_length=5000)
+    tomorrow_plan: str = Field(default="", max_length=5000)
+    blocker_notes: str | None = Field(default=None, max_length=5000)
+
+
+class AssistantQuestion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    project_id: str
+    question: str = Field(min_length=1, max_length=2000)
+    conversation_id: str | None = None
+
+
+class AssistantTicketStatusProposal(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ticket_id: str
+    version: int = Field(ge=1)
+    status: Literal["TODO", "IN_PROGRESS", "BLOCKED", "DONE", "HOLD"]
+    blocker_reason: str | None = Field(default=None, max_length=2000)
+
+
+class ReviewResponseWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: int = Field(ge=1)
+    response_text: str = Field(default="", max_length=10000)
+    human_score: Decimal | None = None
+    rationale: str = Field(default="", max_length=5000)
+
+
+class ReviewSubmit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: int = Field(ge=1)
+
+
+class ReviewReturn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_version: int = Field(ge=1)
+    reason: str = Field(min_length=5, max_length=5000)
+
+
+class ReviewApproval(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    final_score: Decimal
+    rationale: str = Field(min_length=1, max_length=5000)
+
+
+class ReviewCorrection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_version: int = Field(ge=1)
+    final_score: Decimal
+    reason: str = Field(min_length=5, max_length=5000)
+
+
+class ReviewCycleCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=150)
+    template_id: str
+    employee_ids: list[str] = Field(min_length=1, max_length=200)
+    period_start: date
+    period_end: date
+    submission_start: date
+    submission_deadline: date
+    reviewer_deadline: date
+    approval_deadline: date
+    timezone: str = "Asia/Kolkata"
+
+
+class ReviewerReassignment(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reviewer_id: str
+    reason: str = Field(min_length=5, max_length=2000)
+
+
+class ReviewerExceptionResolution(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reviewer_id: str
+    project_ids: list[str] = Field(min_length=1, max_length=100)
+    reason: str = Field(min_length=5, max_length=2000)
+
+
+class ReviewMetricCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    metric_key: str = Field(min_length=1, max_length=80)
+    title: str = Field(min_length=1, max_length=200)
+    rubric: str = Field(min_length=1, max_length=4000)
+    field_type: Literal["RATING", "TEXT"]
+    max_score: int | None = Field(default=None, ge=1, le=100)
+    weight: int = Field(ge=0, le=100)
+    required: bool = True
+    locked: bool = False
+    sort_order: int = Field(ge=0)
+
+
+class ReviewTemplateCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=150)
+    target_role: Literal["CONTRIBUTOR", "MANAGER", "ADMIN"]
+    target_employee_id: str | None = None
+    parent_template_id: str | None = None
+    metrics: list[ReviewMetricCreate] = Field(min_length=1, max_length=50)
+
+
+class ExportCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    result_id: str
+    format: str
+
+
+class CycleExportCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    format: Literal["pdf", "docx", "xlsx"]
+
+
+class RetroCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    sprint_id: str
+
+
+class RetroResponseWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: int = Field(ge=1)
+    response_text: str = Field(max_length=10000)
+    visibility: str = "MANAGER_SHARED"
+
+
+class RetroSubmit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: int = Field(ge=1)
+
+
+class RetroActionUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    status: str
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    config = settings or Settings()
+
+    def business_now():
+        return (
+            datetime.fromisoformat(config.demo_now)
+            if config.clock_mode == "fixed"
+            else datetime.now().astimezone()
+        )
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        config.validate_deployment()
+        app.state.store = JsonStore(
+            config.absolute(config.seed_file),
+            config.absolute(config.runtime_file),
+            config.demo_password,
+        )
+        yield
+
+    app = FastAPI(title="AcuityFlow API", version="0.1.0", lifespan=lifespan)
+    failed_logins: dict[tuple[str, str], list[float]] = {}
+    reset_requests: dict[tuple[str, str], list[float]] = {}
+    login_lock = Lock()
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[config.frontend_origin],
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PATCH", "PUT"],
+        allow_headers=["Content-Type", "X-CSRF-Token"],
+    )
+
+    @app.exception_handler(HTTPException)
+    async def domain_error(request: Request, exc: HTTPException):
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"code": f"HTTP_{exc.status_code}", "message": str(exc.detail)},
+        )
+
+    def store(request: Request) -> JsonStore:
+        return request.app.state.store
+
+    def actor(request: Request, af_session: str | None = Cookie(default=None)) -> dict:
+        return actor_from_session(store(request), af_session)
+
+    @app.middleware("http")
+    async def protect_writes(request: Request, call_next):
+        if request.method in {"POST", "PATCH", "PUT", "DELETE"}:
+            origin = request.headers.get("origin")
+            if origin and origin != config.frontend_origin:
+                return Response(status_code=403, content="Origin rejected")
+            if request.url.path not in {"/api/v1/auth/login"} and request.cookies.get("af_session"):
+                csrf = request.headers.get("x-csrf-token", "")
+                if not csrf or csrf != request.cookies.get("af_csrf"):
+                    return Response(status_code=403, content="CSRF rejected")
+                sessions = request.app.state.store.snapshot()["tables"]["auth_sessions"]
+                session = next(
+                    (
+                        row
+                        for row in sessions
+                        if row["token_digest"] == token_digest(request.cookies["af_session"])
+                    ),
+                    None,
+                )
+                if not session or not hmac.compare_digest(
+                    session["csrf_digest"], token_digest(csrf)
+                ):
+                    return Response(status_code=403, content="CSRF rejected")
+        return await call_next(request)
+
+    @app.get("/health")
+    def health():
+        return {"status": "ok", "provider": "simulated", "ai": "deterministic"}
+
+    @app.get("/ready")
+    def ready(db: JsonStore = Depends(store)):
+        return {"status": "ready", "schemaVersion": db.snapshot()["metadata"]["schema_version"]}
+
+    @app.post("/api/v1/auth/login")
+    def login_route(
+        payload: LoginIn, response: Response, request: Request, db: JsonStore = Depends(store)
+    ):
+        key = (request.client.host if request.client else "local", payload.email.strip().casefold())
+        current = monotonic()
+        with login_lock:
+            recent = [attempt for attempt in failed_logins.get(key, []) if current - attempt < 900]
+            failed_logins[key] = recent
+            if len(recent) >= 5:
+                raise HTTPException(429, "Too many login attempts; retry later")
+        try:
+            session, csrf, principal = login(
+                db, payload.email, payload.password, config.session_ttl_minutes
+            )
+        except HTTPException:
+            with login_lock:
+                failed_logins.setdefault(key, []).append(monotonic())
+            raise
+        with login_lock:
+            failed_logins.pop(key, None)
+        response.set_cookie("af_session", session, httponly=True, samesite="lax", secure=False)
+        response.set_cookie("af_csrf", csrf, httponly=False, samesite="lax", secure=False)
+        return principal
+
+    @app.post("/api/v1/auth/password-reset/request")
+    def password_reset_request(
+        payload: PasswordResetRequest, request: Request, db: JsonStore = Depends(store)
+    ):
+        key = (request.client.host if request.client else "local", payload.email.strip().casefold())
+        current = monotonic()
+        with login_lock:
+            recent = [attempt for attempt in reset_requests.get(key, []) if current - attempt < 900]
+            if len(recent) >= 3:
+                raise HTTPException(429, "Too many reset requests; retry later")
+            reset_requests[key] = [*recent, current]
+        return request_password_reset(db, payload.email)
+
+    @app.post("/api/v1/auth/password-reset/complete")
+    def password_reset_complete(payload: PasswordResetComplete, db: JsonStore = Depends(store)):
+        return complete_password_reset(db, payload.token, payload.password)
+
+    @app.get("/api/v1/auth/me")
+    @app.get("/api/v1/me")
+    def me(principal: dict = Depends(actor)):
+        return principal
+
+    @app.post("/api/v1/invitations", status_code=201)
+    def invitation_issue(
+        payload: InvitationIssue, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        return issue_invitation(db, principal, payload.employee_id, payload.role)
+
+    @app.get("/api/v1/invitations/{invite_token}")
+    def invitation_inspect(invite_token: str, db: JsonStore = Depends(store)):
+        return inspect_invitation(db, invite_token)
+
+    @app.post("/api/v1/invitations/{invite_token}/accept")
+    def invitation_accept(
+        invite_token: str, payload: InvitationAccept, db: JsonStore = Depends(store)
+    ):
+        return accept_invitation(db, invite_token, payload.email, payload.password)
+
+    @app.post("/api/v1/auth/logout", status_code=204)
+    def logout(
+        response: Response,
+        request: Request,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        digest = token_digest(request.cookies["af_session"])
+        with db.transaction() as tables:
+            session = next(
+                (s for s in tables["auth_sessions"] if s["token_digest"] == digest), None
+            )
+            if session:
+                session["revoked_at"] = datetime.now().astimezone().isoformat()
+        response.delete_cookie("af_session")
+        response.delete_cookie("af_csrf")
+
+    @app.post("/api/v1/auth/switch-organisation")
+    def organisation_switch(
+        payload: OrganisationSwitch,
+        response: Response,
+        request: Request,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        session, csrf, switched = switch_organisation(
+            db,
+            principal,
+            request.cookies["af_session"],
+            payload.organisation_id,
+            config.session_ttl_minutes,
+        )
+        response.set_cookie("af_session", session, httponly=True, samesite="lax", secure=False)
+        response.set_cookie("af_csrf", csrf, httponly=False, samesite="lax", secure=False)
+        return switched
+
+    @app.get("/api/v1/projects")
+    def projects(principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+        tables = db.snapshot()["tables"]
+        result = []
+        for project in tables["projects"]:
+            try:
+                require_project(tables, principal, project["id"])
+            except HTTPException:
+                continue
+            result.append(
+                {
+                    "id": project["id"],
+                    "name": project["name"],
+                    "timezone": project["timezone"],
+                    "provider": "SIMULATED"
+                    if project.get("connection_id") or project["provider_type"] == "github"
+                    else "MANUAL",
+                    "status": project["status"],
+                    "projectRole": "MANAGER"
+                    if principal["role"] == "ADMIN"
+                    or any(
+                        membership["project_id"] == project["id"]
+                        and membership["employee_id"] == principal["employeeId"]
+                        and membership["project_role"] == "MANAGER"
+                        and membership.get("valid_to") is None
+                        for membership in tables["project_memberships"]
+                    )
+                    else "CONTRIBUTOR",
+                }
+            )
+        return result
+
+    @app.get("/api/v1/work-calendars")
+    def work_calendars(principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+        if principal["role"] != "ADMIN":
+            raise HTTPException(403, "Admin calendar access required")
+        return [
+            row
+            for row in db.snapshot()["tables"]["work_calendars"]
+            if row["organisation_id"] == principal["organisationId"]
+        ]
+
+    @app.post("/api/v1/projects", status_code=201)
+    def project_create(
+        payload: ManualProjectCreate,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        return create_manual_project(
+            db, principal, **payload.model_dump(), business_now=business_now()
+        )
+
+    @app.get("/api/v1/projects/{project_id}")
+    def project_detail(
+        project_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        tables = db.snapshot()["tables"]
+        return require_project(tables, principal, project_id)
+
+    @app.get("/api/v1/dashboard")
+    def dashboard(
+        project_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        return project_dashboard(db.snapshot()["tables"], principal, project_id, business_now())
+
+    @app.get("/api/v1/employees")
+    def employees(principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+        tables = db.snapshot()["tables"]
+        if principal["role"] == "ADMIN":
+            visible = {
+                e["id"]
+                for e in tables["employees"]
+                if e["organisation_id"] == principal["organisationId"]
+            }
+        else:
+            projects = {
+                m["project_id"]
+                for m in tables["project_memberships"]
+                if m["employee_id"] == principal["employeeId"] and m.get("valid_to") is None
+            }
+            visible = {
+                m["employee_id"]
+                for m in tables["project_memberships"]
+                if m["project_id"] in projects and m.get("valid_to") is None
+            }
+            visible.add(principal["employeeId"])
+        return [
+            {
+                "id": e["id"],
+                "name": e["display_name"],
+                "email": e["corporate_email"],
+                "status": e["status"],
+                "role": next(
+                    (
+                        membership["role"]
+                        for membership in tables["memberships"]
+                        if membership["employee_id"] == e["id"]
+                        and membership["organisation_id"] == principal["organisationId"]
+                        and membership["status"] == "ACTIVE"
+                    ),
+                    None,
+                ),
+            }
+            for e in tables["employees"]
+            if e["id"] in visible
+        ]
+
+    @app.get("/api/v1/tickets")
+    def tickets(
+        project_id: str | None = None,
+        sprint_id: str | None = None,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        tables = db.snapshot()["tables"]
+        result = []
+        for join in tables["project_tickets"]:
+            if project_id and join["project_id"] != project_id:
+                continue
+            try:
+                require_project(tables, principal, join["project_id"])
+            except HTTPException:
+                continue
+            if sprint_id and not any(
+                s["project_ticket_id"] == join["id"] and s["sprint_id"] == sprint_id
+                for s in tables["sprint_tickets"]
+            ):
+                continue
+            ticket = find(tables["tickets"], join["ticket_id"])
+            result.append(ticket_view(tables, ticket, join))
+        return result
+
+    @app.get("/api/v1/tickets/{ticket_id}")
+    def ticket_detail(
+        ticket_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        tables = db.snapshot()["tables"]
+        ticket, join = project_ticket(tables, principal, ticket_id)
+        return ticket_view(tables, ticket, join)
+
+    @app.patch("/api/v1/tickets/{ticket_id}")
+    def ticket_patch(
+        ticket_id: str,
+        payload: TicketPatch,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        values = payload.model_dump(exclude_unset=True, exclude={"version"})
+        if "status" in values:
+            values["canonical_status"] = values.pop("status")
+        return update_ticket(db, principal, ticket_id, payload.version, values, business_now())
+
+    @app.get("/api/v1/tickets/{ticket_id}/comments")
+    def ticket_comments(
+        ticket_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        return list_comments(db, principal, ticket_id)
+
+    @app.post("/api/v1/tickets/{ticket_id}/comments", status_code=201)
+    def ticket_comment_create(
+        ticket_id: str,
+        payload: TicketCommentCreate,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        return add_comment(db, principal, ticket_id, payload.body, business_now())
+
+    @app.put("/api/v1/tickets/{ticket_id}/assignees")
+    def ticket_assignees(
+        ticket_id: str,
+        payload: TicketAssignmentUpdate,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        return assign_ticket(
+            db, principal, ticket_id, payload.version, payload.employee_ids, business_now()
+        )
+
+    @app.get("/api/v1/tickets/{ticket_id}/dependencies")
+    def ticket_dependencies(
+        ticket_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        return list_dependencies(db, principal, ticket_id)
+
+    @app.post("/api/v1/tickets/{ticket_id}/dependencies", status_code=201)
+    def ticket_dependency_create(
+        ticket_id: str,
+        payload: TicketDependencyCreate,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        return add_dependency(
+            db, principal, ticket_id, payload.blocked_by_id, payload.version, business_now()
+        )
+
+    @app.delete("/api/v1/tickets/{ticket_id}/dependencies/{dependency_id}")
+    def ticket_dependency_remove(
+        ticket_id: str,
+        dependency_id: str,
+        payload: TicketDependencyRemove,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        return remove_dependency(
+            db, principal, ticket_id, dependency_id, payload.version, business_now()
+        )
+
+    @app.post("/api/v1/tickets", status_code=201)
+    def ticket_create(
+        payload: TicketCreate, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        with db.transaction() as tables:
+            require_project(tables, principal, payload.project_id)
+            project = find(tables["projects"], payload.project_id)
+            if project["provider_type"] != "manual":
+                raise HTTPException(409, "Remote ticket creation is not enabled")
+            ticket_id, join_id = str(uuid4()), str(uuid4())
+            ticket = {
+                "id": ticket_id,
+                "organisation_id": principal["organisationId"],
+                "connection_id": None,
+                "repository_id": None,
+                "external_id": None,
+                "external_key": None,
+                "title": payload.title,
+                "description": payload.description,
+                "canonical_status": "TODO",
+                "raw_status": None,
+                "severity": payload.severity,
+                "category": None,
+                "due_at": None,
+                "source_url": None,
+                "created_at": business_now().isoformat(),
+                "source_updated_at": None,
+                "version": 1,
+                "extra": {},
+                "blocker_reason": None,
+            }
+            join = {
+                "id": join_id,
+                "organisation_id": principal["organisationId"],
+                "project_id": payload.project_id,
+                "ticket_id": ticket_id,
+                "provider_item_id": None,
+            }
+            tables["tickets"].append(ticket)
+            tables["project_tickets"].append(join)
+            return ticket_view(tables, ticket, join)
+
+    @app.get("/api/v1/sprints")
+    def sprints(principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+        tables = db.snapshot()["tables"]
+        result = []
+        for sprint in tables["sprints"]:
+            try:
+                require_project(tables, principal, sprint["project_id"])
+                result.append(sprint)
+            except HTTPException:
+                pass
+        return result
+
+    @app.post("/api/v1/sprints", status_code=201)
+    def sprint_create(
+        payload: SprintCreate, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        return create_sprint(
+            db,
+            principal,
+            payload.project_id,
+            payload.name,
+            payload.start_date,
+            payload.end_date,
+            payload.release_date,
+        )
+
+    @app.get("/api/v1/sprints/{sprint_id}")
+    def sprint_detail(
+        sprint_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        tables = db.snapshot()["tables"]
+        sprint = find(tables["sprints"], sprint_id)
+        if not sprint or sprint["organisation_id"] != principal["organisationId"]:
+            raise HTTPException(404, "Sprint not found")
+        require_project(tables, principal, sprint["project_id"])
+        return {"sprint": sprint, "facts": sprint_facts(tables, sprint)}
+
+    @app.get("/api/v1/sprints/{sprint_id}/team-retro")
+    def sprint_team_retro(
+        sprint_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        return team_retro_view(db.snapshot()["tables"], principal, sprint_id)
+
+    @app.get("/api/v1/sprints/{sprint_id}/tickets")
+    def sprint_ticket_list(
+        sprint_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        return list_sprint_tickets(db, principal, sprint_id)
+
+    @app.post("/api/v1/sprints/{sprint_id}/tickets", status_code=201)
+    def sprint_ticket_add(
+        sprint_id: str,
+        payload: SprintTicketAdd,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        return add_ticket(
+            db, principal, sprint_id, payload.ticket_id, payload.estimate_minutes, business_now()
+        )
+
+    @app.put("/api/v1/sprints/{sprint_id}/tickets/{ticket_id}/remaining")
+    def sprint_ticket_remaining(
+        sprint_id: str,
+        ticket_id: str,
+        payload: RemainingEffortUpdate,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        return update_remaining_effort(
+            db,
+            principal,
+            sprint_id,
+            ticket_id,
+            payload.version,
+            payload.remaining_minutes,
+            business_now(),
+        )
+
+    @app.post("/api/v1/sprints/{sprint_id}/start")
+    def sprint_start(
+        sprint_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        return start_sprint(db, principal, sprint_id, business_now())
+
+    @app.post("/api/v1/sprints/{sprint_id}/close")
+    def sprint_close(
+        sprint_id: str,
+        payload: SprintClose,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        return close_sprint(db, principal, sprint_id, business_now(), payload.exception_reason)
+
+    @app.get("/api/v1/integrations")
+    def integrations(principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+        tables = db.snapshot()["tables"]
+        result = []
+        for connection in tables["integration_connections"]:
+            if connection["organisation_id"] != principal["organisationId"]:
+                continue
+            project_ids = [
+                pc["project_id"]
+                for pc in tables["project_connections"]
+                if pc["connection_id"] == connection["id"]
+            ]
+            visible = []
+            for project_id in project_ids:
+                try:
+                    require_project(tables, principal, project_id)
+                    visible.append(project_id)
+                except HTTPException:
+                    pass
+            if visible:
+                result.append(
+                    {
+                        "id": connection["id"],
+                        "mode": "SIMULATED",
+                        "projectIds": visible,
+                        "capabilities": connection["capabilities"],
+                        "lastSuccessAt": connection.get("last_success_at"),
+                    }
+                )
+        return result
+
+    @app.post("/api/v1/integrations/{connection_id}/sync")
+    def integration_sync(
+        connection_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        return sync_simulated(db, principal, connection_id, business_now())
+
+    @app.get("/api/v1/sprints/{sprint_id}/snapshots")
+    def snapshots(sprint_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+        tables = db.snapshot()["tables"]
+        sprint = find(tables["sprints"], sprint_id)
+        if not sprint:
+            raise HTTPException(404, "Sprint not found")
+        require_project(tables, principal, sprint["project_id"])
+        return [s for s in tables["sprint_daily_snapshots"] if s["sprint_id"] == sprint_id]
+
+    @app.post("/api/v1/sprints/{sprint_id}/snapshots/run-now")
+    def snapshot_run_now(
+        sprint_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        return capture_snapshot(db, principal, sprint_id, business_now())
+
+    @app.get("/api/v1/sprints/{sprint_id}/burndown")
+    def sprint_burndown(
+        sprint_id: str,
+        unit: Literal["TICKETS", "HOURS"] = "TICKETS",
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        return burndown_series(db.snapshot()["tables"], principal, sprint_id, unit)
+
+    @app.get("/api/v1/sprints/{sprint_id}/capacity")
+    def capacity(sprint_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+        tables = db.snapshot()["tables"]
+        sprint = find(tables["sprints"], sprint_id)
+        if not sprint:
+            raise HTTPException(404, "Sprint not found")
+        require_project(tables, principal, sprint["project_id"])
+        rows = [row for row in tables["sprint_capacity"] if row["sprint_id"] == sprint_id]
+        if principal["role"] != "ADMIN":
+            try:
+                require_project(tables, principal, sprint["project_id"], manage=True)
+            except HTTPException:
+                rows = [row for row in rows if row["employee_id"] == principal["employeeId"]]
+        return [
+            {
+                "employeeId": row["employee_id"],
+                "version": row["version"],
+                **calculate_capacity(tables, row),
+            }
+            for row in rows
+        ]
+
+    @app.put("/api/v1/sprints/{sprint_id}/capacity")
+    def capacity_write(
+        sprint_id: str,
+        payload: SprintCapacityWrite,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        return set_sprint_capacity(
+            db,
+            principal,
+            sprint_id,
+            payload.employee_id,
+            payload.bandwidth_pct,
+            payload.version,
+            business_now(),
+        )
+
+    @app.get("/api/v1/leaves")
+    def leaves(principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+        tables = db.snapshot()["tables"]
+        if principal["role"] == "ADMIN":
+            visible = {
+                e["id"]
+                for e in tables["employees"]
+                if e["organisation_id"] == principal["organisationId"]
+            }
+        elif principal["role"] == "MANAGER":
+            managed = {
+                m["project_id"]
+                for m in tables["project_memberships"]
+                if m["employee_id"] == principal["employeeId"]
+                and m["project_role"] == "MANAGER"
+                and m.get("valid_to") is None
+            }
+            visible = {
+                m["employee_id"]
+                for m in tables["project_memberships"]
+                if m["project_id"] in managed and m.get("valid_to") is None
+            }
+            visible.add(principal["employeeId"])
+        else:
+            visible = {principal["employeeId"]}
+        return [
+            {
+                key: value
+                for key, value in row.items()
+                if key != "note" or row["employee_id"] == principal["employeeId"]
+            }
+            for row in tables["leave_requests"]
+            if row["employee_id"] in visible
+        ]
+
+    @app.post("/api/v1/leaves", status_code=201)
+    def leave_create(
+        payload: LeaveCreate, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        return create_leave(
+            db,
+            principal,
+            payload.start_date,
+            payload.end_date,
+            payload.partial_minutes,
+            payload.type,
+        )
+
+    @app.post("/api/v1/leaves/{leave_id}/decision")
+    def leave_decision(
+        leave_id: str,
+        payload: LeaveDecision,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        return decide_leave(db, principal, leave_id, payload.decision, payload.version)
+
+    @app.post("/api/v1/leaves/{leave_id}/cancel")
+    def leave_cancel(
+        leave_id: str,
+        payload: LeaveCancellationRequest,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        return request_leave_cancellation(db, principal, leave_id, payload.version)
+
+    @app.post("/api/v1/leaves/{leave_id}/cancellation-decision")
+    def leave_cancellation_decision(
+        leave_id: str,
+        payload: LeaveCancellationDecision,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        return decide_leave_cancellation(db, principal, leave_id, payload.version, payload.approve)
+
+    @app.get("/api/v1/worklogs")
+    def worklogs(
+        ticket_id: str | None = None,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        tables = db.snapshot()["tables"]
+        result = []
+        for row in tables["worklogs"]:
+            if ticket_id and row["ticket_id"] != ticket_id:
+                continue
+            try:
+                _, join = project_ticket(tables, principal, row["ticket_id"])
+                if principal["role"] != "ADMIN" and row["employee_id"] != principal["employeeId"]:
+                    require_project(tables, principal, join["project_id"], manage=True)
+                result.append(row)
+            except HTTPException:
+                pass
+        return result
+
+    @app.post("/api/v1/worklogs", status_code=201)
+    def worklog_create(
+        payload: WorklogCreate, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        return create_worklog(
+            db, principal, payload.ticket_id, payload.work_date, payload.minutes, payload.note
+        )
+
+    @app.post("/api/v1/jobs/run-now")
+    def job_run(
+        payload: JobRunIn, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        return run_job(
+            db, principal, payload.project_id, payload.job_type, payload.local_date, business_now()
+        )
+
+    @app.get("/api/v1/jobs/{job_id}")
+    def job_detail(job_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+        tables = db.snapshot()["tables"]
+        job = find(tables["job_runs"], job_id)
+        if not job or job["organisation_id"] != principal["organisationId"]:
+            raise HTTPException(404, "Job not found")
+        require_project(tables, principal, job["project_id"], manage=True)
+        return job
+
+    @app.get("/api/v1/checkins")
+    def checkins(
+        project_id: str | None = None,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        tables = db.snapshot()["tables"]
+        return [
+            row
+            for row in tables["daily_checkins"]
+            if row["organisation_id"] == principal["organisationId"]
+            and row["employee_id"] == principal["employeeId"]
+            and (project_id is None or row["project_id"] == project_id)
+        ]
+
+    @app.post("/api/v1/checkins/{checkin_id}/submit")
+    def checkin_submit(
+        checkin_id: str,
+        payload: CheckinSubmit,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        return submit_checkin(
+            db,
+            principal,
+            checkin_id,
+            payload.version,
+            payload.summary,
+            payload.non_ticket_notes,
+            payload.tomorrow_plan,
+            payload.blocker_notes,
+            business_now(),
+        )
+
+    @app.get("/api/v1/reports")
+    def reports(
+        project_id: str | None = None,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        tables = db.snapshot()["tables"]
+        return [
+            row
+            for row in tables["reports"]
+            if row["organisation_id"] == principal["organisationId"]
+            and row["recipient_id"] == principal["employeeId"]
+            and (project_id is None or row["project_id"] == project_id)
+        ]
+
+    @app.get("/api/v1/evidence")
+    def evidence(
+        employee_id: str | None = None,
+        start_date: date | None = None,
+        end_date: date | None = None,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        return list_evidence(
+            db.snapshot()["tables"],
+            principal,
+            employee_id,
+            start_date.isoformat() if start_date else None,
+            end_date.isoformat() if end_date else None,
+        )
+
+    @app.get("/api/v1/retrospectives")
+    def retrospectives(principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+        tables = db.snapshot()["tables"]
+        result = []
+        for retro in tables["retrospectives"]:
+            try:
+                result.append(retro_view(tables, principal, retro["id"]))
+            except HTTPException:
+                pass
+        return result
+
+    @app.post("/api/v1/retrospectives", status_code=201)
+    def retrospective_create(
+        payload: RetroCreate, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        return create_retro(db, principal, payload.sprint_id)
+
+    @app.get("/api/v1/retrospectives/{retro_id}")
+    def retrospective_detail(
+        retro_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        return retro_view(db.snapshot()["tables"], principal, retro_id)
+
+    @app.put("/api/v1/retrospectives/{retro_id}/responses/{question_key}")
+    def retrospective_response_write(
+        retro_id: str,
+        question_key: str,
+        payload: RetroResponseWrite,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        return save_retro_response(
+            db,
+            principal,
+            retro_id,
+            payload.version,
+            question_key,
+            payload.response_text,
+            payload.visibility,
+        )
+
+    @app.post("/api/v1/retrospectives/{retro_id}/submit")
+    def retrospective_submit(
+        retro_id: str,
+        payload: RetroSubmit,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        return submit_retro(db, principal, retro_id, payload.version, business_now())
+
+    @app.patch("/api/v1/retro-actions/{action_id}")
+    def retro_action_update(
+        action_id: str,
+        payload: RetroActionUpdate,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        return update_action(db, principal, action_id, payload.status)
+
+    @app.get("/api/v1/retro-actions")
+    def retro_actions(principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+        tables = db.snapshot()["tables"]
+        result = []
+        for action in tables["retro_actions"]:
+            if action["organisation_id"] != principal["organisationId"]:
+                continue
+            if action["owner_employee_id"] == principal["employeeId"]:
+                result.append(action)
+                continue
+            retro = find(tables["retrospectives"], action["retro_id"])
+            sprint = find(tables["sprints"], retro["sprint_id"])
+            try:
+                require_project(tables, principal, sprint["project_id"], manage=True)
+                result.append(action)
+            except HTTPException:
+                pass
+        return result
+
+    @app.get("/api/v1/notifications")
+    def notifications(principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+        tables = db.snapshot()["tables"]
+        return [
+            row
+            for row in tables["notifications"]
+            if row["organisation_id"] == principal["organisationId"]
+            and row["recipient_id"] == principal["employeeId"]
+        ]
+
+    @app.post("/api/v1/notifications/{notification_id}/read")
+    def notification_read(
+        notification_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        with db.transaction() as tables:
+            notification = find(tables["notifications"], notification_id)
+            if (
+                not notification
+                or notification["organisation_id"] != principal["organisationId"]
+                or notification["recipient_id"] != principal["employeeId"]
+            ):
+                raise HTTPException(404, "Notification not found")
+            notification["state"] = "READ"
+            return notification
+
+    @app.post("/api/v1/ai/messages")
+    def ai_message(
+        payload: AssistantQuestion, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        return ask(
+            db,
+            principal,
+            payload.project_id,
+            payload.question,
+            business_now(),
+            payload.conversation_id,
+        )
+
+    @app.get("/api/v1/ai/conversations")
+    def ai_conversations(principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+        tables = db.snapshot()["tables"]
+        return [
+            row
+            for row in tables["chat_conversations"]
+            if row["organisation_id"] == principal["organisationId"]
+            and row["employee_id"] == principal["employeeId"]
+        ]
+
+    @app.get("/api/v1/ai/actions/proposals")
+    def ai_action_proposals(principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+        return list_proposals(db, principal)
+
+    @app.post("/api/v1/ai/actions/proposals", status_code=201)
+    def ai_action_propose(
+        payload: AssistantTicketStatusProposal,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        return propose_ticket_status(
+            db,
+            principal,
+            payload.ticket_id,
+            payload.version,
+            payload.status,
+            payload.blocker_reason,
+        )
+
+    @app.post("/api/v1/ai/actions/proposals/{proposal_id}/confirm")
+    def ai_action_confirm(
+        proposal_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        return confirm_proposal(db, principal, proposal_id, business_now())
+
+    @app.post("/api/v1/ai/actions/proposals/{proposal_id}/dismiss")
+    def ai_action_dismiss(
+        proposal_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        return dismiss_proposal(db, principal, proposal_id)
+
+    @app.get("/api/v1/review-cycles")
+    def review_cycles(principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+        tables = db.snapshot()["tables"]
+        visible_cycle_ids = {row["cycle_id"] for row in visible_assignments(tables, principal)}
+        return [
+            row
+            for row in tables["review_cycles"]
+            if row["organisation_id"] == principal["organisationId"]
+            and (principal["role"] == "ADMIN" or row["id"] in visible_cycle_ids)
+        ]
+
+    @app.get("/api/v1/review-templates")
+    def review_templates(principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+        return visible_templates(db.snapshot()["tables"], principal)
+
+    @app.get("/api/v1/review-templates/{template_id}")
+    def review_template_detail(
+        template_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        tables = db.snapshot()["tables"]
+        template = next(
+            (row for row in visible_templates(tables, principal) if row["id"] == template_id), None
+        )
+        if not template:
+            raise HTTPException(404, "Published template not found")
+        return {
+            "template": template,
+            "metrics": [
+                row for row in tables["review_metrics"] if row["template_id"] == template_id
+            ],
+        }
+
+    @app.post("/api/v1/review-templates", status_code=201)
+    def review_template_create(
+        payload: ReviewTemplateCreate,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        values = payload.model_dump()
+        return create_template(db, principal, **values, business_now=business_now())
+
+    @app.post("/api/v1/review-cycles", status_code=201)
+    def review_cycle_create(
+        payload: ReviewCycleCreate, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        return create_cycle(db, principal, **payload.model_dump(), business_now=business_now())
+
+    @app.post("/api/v1/review-cycles/{cycle_id}/activate")
+    def review_cycle_activate(
+        cycle_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        return activate_cycle(db, principal, cycle_id, business_now())
+
+    @app.get("/api/v1/review-cycles/{cycle_id}/exceptions")
+    def review_exception_list(
+        cycle_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        return list_reviewer_exceptions(db, principal, cycle_id)
+
+    @app.post("/api/v1/review-cycles/{cycle_id}/exceptions/{exception_id}/resolve")
+    def review_exception_resolve(
+        cycle_id: str,
+        exception_id: str,
+        payload: ReviewerExceptionResolution,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        return resolve_reviewer_exception(
+            db,
+            principal,
+            cycle_id,
+            exception_id,
+            payload.reviewer_id,
+            payload.project_ids,
+            payload.reason,
+            business_now(),
+        )
+
+    @app.post("/api/v1/reviews/{assignment_id}/reassign")
+    def review_reassign(
+        assignment_id: str,
+        payload: ReviewerReassignment,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        return reassign_reviewer(
+            db, principal, assignment_id, payload.reviewer_id, payload.reason, business_now()
+        )
+
+    @app.get("/api/v1/reviews")
+    def review_assignments(principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+        return visible_assignments(db.snapshot()["tables"], principal)
+
+    @app.get("/api/v1/reviews/results")
+    def review_results(principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+        tables = db.snapshot()["tables"]
+        assignments = visible_assignments(tables, principal)
+        permitted = {
+            (row["cycle_id"], row["employee_id"])
+            for row in assignments
+            if row["state"] != "REPLACED"
+        }
+        latest = {}
+        for row in tables["review_results"]:
+            key = (row["cycle_id"], row["employee_id"])
+            if key not in latest or row["result_version"] > latest[key]["result_version"]:
+                latest[key] = row
+        return [
+            row
+            for row in latest.values()
+            if row["organisation_id"] == principal["organisationId"]
+            and (
+                principal["role"] == "ADMIN"
+                or ((row["cycle_id"], row["employee_id"]) in permitted and row.get("published_at"))
+            )
+        ]
+
+    @app.get("/api/v1/reviews/{assignment_id}")
+    def review_assignment_detail(
+        assignment_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        return review_detail(db.snapshot()["tables"], principal, assignment_id)
+
+    @app.get("/api/v1/reviews/{assignment_id}/evidence")
+    def review_evidence(
+        assignment_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        return evidence_for_assignment(db.snapshot()["tables"], principal, assignment_id)
+
+    @app.post("/api/v1/reviews/{assignment_id}/field-draft")
+    def review_field_draft(
+        assignment_id: str,
+        metric_id: str,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        return field_draft(db.snapshot()["tables"], principal, assignment_id, metric_id)
+
+    @app.put("/api/v1/review-forms/{form_id}/responses/{metric_id}")
+    def review_response_write(
+        form_id: str,
+        metric_id: str,
+        payload: ReviewResponseWrite,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        return save_response(
+            db,
+            principal,
+            form_id,
+            metric_id,
+            payload.version,
+            payload.response_text,
+            payload.human_score,
+            payload.rationale,
+        )
+
+    @app.post("/api/v1/review-forms/{form_id}/submit")
+    def review_form_submit(
+        form_id: str,
+        payload: ReviewSubmit,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        return submit_form(db, principal, form_id, payload.version, business_now())
+
+    @app.post("/api/v1/review-forms/{form_id}/return")
+    def review_form_return(
+        form_id: str,
+        payload: ReviewReturn,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        return return_form(
+            db, principal, form_id, payload.expected_version, payload.reason, business_now()
+        )
+
+    @app.post("/api/v1/review-cycles/{cycle_id}/results/{employee_id}/approve")
+    def review_approve(
+        cycle_id: str,
+        employee_id: str,
+        payload: ReviewApproval,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        return approve_result(
+            db,
+            principal,
+            cycle_id,
+            employee_id,
+            payload.final_score,
+            payload.rationale,
+            business_now(),
+        )
+
+    @app.post("/api/v1/reviews/results/{result_id}/publish")
+    def review_publish(
+        result_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        return publish_result(db, principal, result_id, business_now())
+
+    @app.post("/api/v1/reviews/results/{result_id}/correct", status_code=201)
+    def review_correct(
+        result_id: str,
+        payload: ReviewCorrection,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        return correct_result(
+            db,
+            principal,
+            result_id,
+            payload.expected_version,
+            payload.final_score,
+            payload.reason,
+            business_now(),
+        )
+
+    @app.get("/api/v1/reviews/results/{result_id}/history")
+    def review_result_history(
+        result_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        tables = db.snapshot()["tables"]
+        result = find(tables["review_results"], result_id)
+        if not result or result["organisation_id"] != principal["organisationId"]:
+            raise HTTPException(404, "Result not found")
+        review_result_detail(result_id, principal, db)
+        return sorted(
+            [
+                row
+                for row in tables["review_results"]
+                if row["cycle_id"] == result["cycle_id"]
+                and row["employee_id"] == result["employee_id"]
+                and (principal["role"] == "ADMIN" or row.get("published_at"))
+            ],
+            key=lambda row: row["result_version"],
+        )
+
+    @app.get("/api/v1/reviews/results/{result_id}")
+    def review_result_detail(
+        result_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        tables = db.snapshot()["tables"]
+        result = find(tables["review_results"], result_id)
+        if not result or result["organisation_id"] != principal["organisationId"]:
+            raise HTTPException(404, "Result not found")
+        if (
+            principal["role"] != "ADMIN"
+            and principal["employeeId"] != result["employee_id"]
+            and not any(
+                row["cycle_id"] == result["cycle_id"]
+                and row["employee_id"] == result["employee_id"]
+                and row["reviewer_id"] == principal["employeeId"]
+                and row["state"] != "REPLACED"
+                for row in tables["review_assignments"]
+            )
+        ):
+            raise HTTPException(404, "Result not found")
+        if principal["role"] != "ADMIN" and not result.get("published_at"):
+            raise HTTPException(404, "Result not found")
+        return result
+
+    @app.post("/api/v1/exports", status_code=201)
+    def export_create(
+        payload: ExportCreate, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        return create_export(
+            db,
+            principal,
+            payload.result_id,
+            payload.format.lower(),
+            config.absolute(config.exports_dir),
+        )
+
+    @app.post("/api/v1/review-cycles/{cycle_id}/exports", status_code=201)
+    def review_cycle_export_create(
+        cycle_id: str,
+        payload: CycleExportCreate,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        return create_export(
+            db,
+            principal,
+            cycle_id,
+            payload.format,
+            config.absolute(config.exports_dir),
+            resource_type="review_cycle",
+        )
+
+    @app.get("/api/v1/exports/{export_id}")
+    def export_detail(
+        export_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        job, _ = get_export(db, principal, export_id, config.absolute(config.exports_dir))
+        return job
+
+    @app.get("/api/v1/exports/{export_id}/download")
+    def export_download(
+        export_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        job, path = get_export(db, principal, export_id, config.absolute(config.exports_dir))
+        return FileResponse(
+            path, media_type=MIME[job["format"]], filename=f"acuityflow-review.{job['format']}"
+        )
+
+    @app.post("/api/v1/review-forms/{form_id}/attachments", status_code=201)
+    async def attachment_upload_route(
+        form_id: str,
+        request: Request,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        content = bytearray()
+        async for chunk in request.stream():
+            content.extend(chunk)
+            if len(content) > MAX_BYTES:
+                raise HTTPException(413, "Attachment exceeds 2 MB")
+        return attachment_upload(
+            db,
+            principal,
+            form_id,
+            bytes(content),
+            request.headers.get("content-type", ""),
+            config.absolute(config.attachments_dir),
+        )
+
+    @app.get("/api/v1/attachments/{attachment_id}/download")
+    def attachment_download_route(
+        attachment_id: str,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        attachment, path = attachment_download(
+            db, principal, attachment_id, config.absolute(config.attachments_dir)
+        )
+        return FileResponse(
+            path, media_type=attachment["media_type"], filename=f"review-attachment{path.suffix}"
+        )
+
+    @app.get("/api/v1/audit")
+    def audit_events(
+        limit: int = 50, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        if principal["role"] != "ADMIN":
+            raise HTTPException(403, "Admin audit access required")
+        if not 1 <= limit <= 100:
+            raise HTTPException(422, "Limit must be between 1 and 100")
+        events = [
+            row
+            for row in db.snapshot()["tables"]["audit_events"]
+            if row["organisation_id"] == principal["organisationId"]
+        ]
+        return sorted(events, key=lambda row: (row["occurred_at"], row["id"]), reverse=True)[:limit]
+
+    return app
+
+
+app = create_app()
