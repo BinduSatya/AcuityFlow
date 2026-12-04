@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     github_client_id: str = ""
     github_client_secret: str = ""
     github_callback_url: str = ""
+    github_token_encryption_key: str = ""
     session_signing_secret: str = ""
     scheduler_enabled: bool = False
     scheduler_interval_seconds: int = 60

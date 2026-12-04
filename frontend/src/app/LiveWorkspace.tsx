@@ -21,6 +21,7 @@ import LiveLeave from './LiveLeave';
 import LiveSprints from './LiveSprints';
 import LiveNotifications from './LiveNotifications';
 import LiveTicketDetail from './LiveTicketDetail';
+import LiveGithub from './LiveGithub';
 
 type Session = { employeeId: string; name: string; role: string; organisationId: string; memberships: { organisationId: string; role: string }[] };
 type Project = { id: string; name: string; provider: string; projectRole: 'MANAGER' | 'CONTRIBUTOR' };
@@ -161,6 +162,8 @@ export default function LiveWorkspace() {
   const [actionProposal, setActionProposal] = useState<ActionProposal | null>(null);
   const [conversationId, setConversationId] = useState('');
   const [title, setTitle] = useState('');
+  const [githubDescription, setGithubDescription] = useState('');
+  const [githubCreationKey, setGithubCreationKey] = useState(() => crypto.randomUUID());
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
@@ -321,8 +324,9 @@ export default function LiveWorkspace() {
     if (!projectId || !title.trim()) return;
     setBusy(true); setError('');
     try {
-      await api<Ticket>('/tickets', { method: 'POST', body: JSON.stringify({ project_id: projectId, title: title.trim() }) });
-      setTitle(''); await refresh();
+      const github = selected?.provider?.toUpperCase() === 'GITHUB';
+      await api<Ticket>('/tickets', { method: 'POST', headers: github ? { 'Idempotency-Key': githubCreationKey } : {}, body: JSON.stringify({ project_id: projectId, title: title.trim(), ...(github ? { description: githubDescription } : {}) }) });
+      setTitle(''); setGithubDescription(''); setGithubCreationKey(crypto.randomUUID()); await refresh();
       await refreshProject(projectId);
     } catch (error) { setError(message(error)); }
     finally { setBusy(false); }
@@ -434,6 +438,7 @@ export default function LiveWorkspace() {
     { id: 'projects', label: 'Projects', icon: FolderOutlinedIcon },
     { id: 'board', label: 'Board', icon: ViewKanbanOutlinedIcon },
     { id: 'tickets', label: 'Tickets', icon: ConfirmationNumberOutlinedIcon },
+    { id: 'github', label: 'GitHub', icon: FolderOutlinedIcon },
     { id: 'sprints', label: 'Sprints', icon: TimelineOutlinedIcon },
     { id: 'daily', label: 'Check-ins & reports', icon: TodayOutlinedIcon },
     { id: 'retros', label: 'Retrospectives', icon: HistoryOutlinedIcon },
@@ -497,6 +502,8 @@ export default function LiveWorkspace() {
         </Box>
         {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}{notice && <Alert severity="info" sx={{ mb: 2 }}>{notice}</Alert>}
 
+        {view === 'github' && <LiveGithub projects={projects} onConnected={refresh} />}
+
         {view === 'projects' && <Stack spacing={2}>
           {projects.length === 0 && <Card><CardContent><Typography color="text.secondary">No accessible projects yet.</Typography></CardContent></Card>}
           {projects.map(project => {
@@ -557,7 +564,7 @@ export default function LiveWorkspace() {
         </Stack>}
 
         {view === 'tickets' && !detailTicketId && <Stack spacing={2}>
-          {selected?.provider === 'MANUAL' && <Card><CardContent><Typography variant="h6" sx={{ mb: 2 }}>Create ticket</Typography><Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}><TextField size="small" label="Ticket title" value={title} onChange={event => setTitle(event.target.value)} fullWidth /><Button variant="contained" onClick={addTicket} disabled={busy || !title.trim()}>Create</Button></Stack></CardContent></Card>}
+          {selected && ['MANUAL', 'GITHUB'].includes(selected.provider.toUpperCase()) && <Card><CardContent><Stack spacing={1.5}><Typography variant="h6">Create {selected.provider.toUpperCase() === 'GITHUB' ? 'GitHub issue' : 'ticket'}</Typography><TextField size="small" label="Ticket title" value={title} onChange={event => { setTitle(event.target.value); setGithubCreationKey(crypto.randomUUID()); }} fullWidth />{selected.provider.toUpperCase() === 'GITHUB' && <TextField size="small" label="Description" value={githubDescription} onChange={event => { setGithubDescription(event.target.value); setGithubCreationKey(crypto.randomUUID()); }} multiline minRows={2} /> }<Box><Button variant="contained" onClick={addTicket} disabled={busy || !title.trim()}>Create</Button></Box></Stack></CardContent></Card>}
           <TextField size="small" label="Search tickets" value={ticketSearch} onChange={event => setTicketSearch(event.target.value)} sx={{ maxWidth: 440, bgcolor: '#fff' }} />
           <Card><CardContent><Box className="section-title"><Typography variant="h6">All tickets</Typography><Typography variant="body2" color="text.secondary">{filteredTickets.length} results</Typography></Box>{filteredTickets.map(ticket => <Box className="data-row" key={ticket.id}><Box><Button sx={{ px: 0, justifyContent: 'start', textAlign: 'left' }} onClick={() => navigate(`/tickets/${ticket.id}`)}>{ticket.title}</Button>{(selected?.projectRole === 'MANAGER' || ticket.assigneeIds.includes(session.employeeId) || ticket.createdBy === session.employeeId) && <Button size="small" onClick={() => setOpenTicketId(openTicketId === ticket.id ? '' : ticket.id)}>Quick edit</Button>}<Typography variant="caption" color="text.secondary" display="block">{ticket.id} · {ticket.severity}</Typography></Box><span className={`status-tag ${ticket.status === 'DONE' ? 'done' : ticket.status === 'BLOCKED' ? 'blocked' : ''}`}>{ticket.status.replaceAll('_', ' ')}</span></Box>)}{filteredTickets.length === 0 && <Typography color="text.secondary">No tickets match this search.</Typography>}</CardContent></Card>
           {openTicketId && shown.filter(ticket => ticket.id === openTicketId).map(ticketCard)}

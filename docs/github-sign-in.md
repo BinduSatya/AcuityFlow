@@ -1,42 +1,77 @@
-# GitHub sign-in for AcuityFlow
+# GitHub App access in AcuityFlow
 
-This flow uses GitHub App user authorization. It is independent of GitHub App installation
-tokens, issue sync, and webhooks.
+The GitHub App authorization links an existing AcuityFlow account to GitHub. Each
+AcuityFlow request uses the signed `af_session` cookie. The backend stores each person's
+GitHub access and refresh tokens encrypted in shared state. GitHub checks that person's
+permissions, the App's permissions, and its installation on every repository call.
 
-## GitHub App and deployment settings
+## GitHub settings
 
-1. In the GitHub App's General settings, register
-   `https://acuity-flow-hdl3.vercel.app/api/v1/auth/github/callback` as a callback URL.
-2. Copy the Client ID and generate a client secret.
-3. Add `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and
-   `GITHUB_CALLBACK_URL=https://acuity-flow-hdl3.vercel.app/api/v1/auth/github/callback`
-   to the **backend Vercel project's** environment settings. Redeploy the backend and
-   frontend. The local `backend/.env` is not uploaded to Vercel.
-4. Keep the existing frontend `/api/v1` rewrite to the backend. Its same-origin path
-   makes the AcuityFlow session cookies available to the frontend.
-5. Configure the backend's shared S3 state as described in [backend setup](../backend/README.md).
-   User accounts, GitHub links and authentication versions must remain available
-   across Vercel function instances. Also set the shared backend
-   `SESSION_SIGNING_SECRET`; see [browser authentication](authentication.md).
+1. In the App's **Permissions & events**, set **Issues: Read and write** and **Pull
+   requests: Read and write**. Add **Contents: Read** to inspect files/branches. Add
+   **Contents: Read and write** only if AcuityFlow will write commits. Approve updated
+   permissions on existing installations.
+2. Install the App on each personal account or organization whose repositories should
+   appear. An organization owner may need to approve it. Choose all or selected repos.
+3. Set callback URL to
+   `https://acuity-flow-hdl3.vercel.app/api/v1/auth/github/callback`. The frontend's
+   `/api/v1` rewrite forwards it to the backend with same-origin cookies. For local
+   testing, add `http://localhost:8000/api/v1/auth/github/callback` separately.
+4. Set webhook URL to
+   `https://acuity-flow-rouge.vercel.app/api/v1/github/webhook`, generate a secret,
+   and subscribe to **Issues**, **Issue comment**, **Pull request**, **Pull request
+   review**, **Pull request review comment**, **Installation**, and **Installation
+   repositories**. The shared endpoint verifies the signature and mirrors issue
+   events for connected repositories. Other events are acknowledged but not yet
+   mirrored into AcuityFlow project data.
 
-For local testing, also register
-`http://localhost:8000/api/v1/auth/github/callback` in the GitHub App and set
-`GITHUB_CALLBACK_URL` to that value in `backend/.env`. Run the frontend on port 5173
-and backend on port 8000. Use the deployed callback value in Vercel.
+## Backend environment
+
+Set these on the **backend Vercel project** and redeploy. A local `backend/.env` is not
+uploaded to Vercel.
+
+```text
+GITHUB_CLIENT_ID=YOUR_APP_CLIENT_ID
+GITHUB_CLIENT_SECRET=YOUR_APP_CLIENT_SECRET
+GITHUB_CALLBACK_URL=https://acuity-flow-hdl3.vercel.app/api/v1/auth/github/callback
+GITHUB_WEBHOOK_SECRET=YOUR_RANDOM_WEBHOOK_SECRET
+GITHUB_TOKEN_ENCRYPTION_KEY=YOUR_FERNET_KEY
+```
+
+Generate a Fernet key once:
+
+```powershell
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+Keep it stable and secret. Losing it makes stored GitHub credentials unreadable, so
+users must reconnect. The backend also needs shared S3 state and
+`SESSION_SIGNING_SECRET` as in [backend setup](../backend/README.md). Never put these
+secrets in frontend variables.
+
+The App ID, private key, and installation access token are not required for these
+user-triggered actions. The optional legacy `GITHUB_TOKEN` path remains for older
+connections. New connections created by an authorized user use that person's token.
+Background App-only automation would require installation credentials.
 
 ## User flow
 
-An existing AcuityFlow user signs in with a password or accepts an invitation and then
-clicks **Link GitHub** in the workspace header. After GitHub authorization, AcuityFlow
-stores their stable GitHub user ID against their local account. They can then sign out
-and use **Continue with GitHub** on the sign-in page. Unlinked GitHub accounts cannot
-enter the workspace; a matching GitHub email does not grant an AcuityFlow membership.
+1. Sign in with an AcuityFlow password, then click **Link GitHub**. The user authorizes
+   the App. An unlinked GitHub account cannot sign in merely because its email matches.
+2. Open **GitHub**. This screen lists repositories in App installations available to
+   the user. If empty, install the App or ask the organization owner to approve it.
+3. Create, close/reopen, and comment on issues; create, close/reopen, comment on, and
+   review PRs. A PR needs an existing head branch with changes and a base branch.
+4. A project manager can connect a listed repository to a GitHub project. The normal
+   **Tickets** page then creates GitHub issues as the acting user. Local ticket updates
+   and sync also use a delegated token for these connections.
 
-The start route uses one-time state and PKCE values in a signed, short-lived HttpOnly
-cookie. The callback exchanges the code on the backend, reads GitHub's `/user` endpoint,
-discards the temporary GitHub user token, and issues the ordinary AcuityFlow session.
-Inactive local accounts or memberships cannot sign in through GitHub.
+GitHub may reject an action if the App or person lacks permission, or the installation
+is removed. `DELETE /api/v1/github/authorization` removes the local stored credentials;
+to revoke at GitHub too, use GitHub account settings.
 
-The App ID and private key are used for installation authentication, not for user
-sign-in. The existing repository issue integration still uses `GITHUB_TOKEN`; using
-GitHub App installation tokens for issue sync requires a separate implementation.
+The repository still uses a JSON/S3 development state store. Tokens are encrypted in
+it, but this backend is not a production credential vault. Before a public rollout,
+migrate credentials and project state to a maintained database and secret store, and
+add operational handling for token rotation, revocation, rate limits, and webhook
+retries.

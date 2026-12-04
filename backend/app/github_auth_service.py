@@ -55,6 +55,7 @@ def begin_flow(
             "state": state,
             "code_challenge": challenge,
             "code_challenge_method": "S256",
+            "scope": "offline_access",
         }
     )
     return authorization_url, f"{encoded}.{signature}"
@@ -87,7 +88,7 @@ def exchange_user(
     callback_url: str,
     transport: httpx.BaseTransport | None = None,
 ):
-    """Exchange a one-use code and return the stable GitHub account ID."""
+    """Exchange a one-use code and return identity plus delegated credentials."""
     try:
         with httpx.Client(timeout=15, transport=transport) as client:
             response = client.post(
@@ -102,7 +103,8 @@ def exchange_user(
                 },
             )
             response.raise_for_status()
-            access_token = response.json().get("access_token")
+            credentials = response.json()
+            access_token = credentials.get("access_token")
             if not access_token:
                 raise ValueError("Missing GitHub access token")
             user_response = client.get(
@@ -117,7 +119,14 @@ def exchange_user(
             user = user_response.json()
             if not isinstance(user.get("id"), int) or not user.get("login"):
                 raise ValueError("Invalid GitHub user")
-            return str(user["id"]), user["login"]
+            return {
+                "id": str(user["id"]),
+                "login": user["login"],
+                "access_token": access_token,
+                "refresh_token": credentials.get("refresh_token"),
+                "expires_in": credentials.get("expires_in"),
+                "refresh_token_expires_in": credentials.get("refresh_token_expires_in"),
+            }
     except (httpx.HTTPError, ValueError, TypeError) as exc:
         raise HTTPException(502, "Could not verify GitHub account") from exc
 

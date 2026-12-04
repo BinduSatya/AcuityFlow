@@ -3,6 +3,7 @@
 from urllib.parse import parse_qs, urlparse
 
 import httpx
+from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
 from app.config import Settings
@@ -19,11 +20,22 @@ def _start(client, intent="login"):
     params = parse_qs(url.query)
     assert params["client_id"] == ["test-client-id"]
     assert params["code_challenge_method"] == ["S256"]
+    assert params["scope"] == ["offline_access"]
     return params["state"][0]
 
 
 def test_github_link_then_login(tmp_path, monkeypatch):
-    monkeypatch.setattr("app.main.exchange_user", lambda *_: ("12345", "octocat"))
+    monkeypatch.setattr(
+        "app.main.exchange_user",
+        lambda *_: {
+            "id": "12345",
+            "login": "octocat",
+            "access_token": "user-token",
+            "refresh_token": "refresh-token",
+            "expires_in": 28800,
+            "refresh_token_expires_in": 15897600,
+        },
+    )
     settings = Settings(
         demo_password="synthetic-password-123",
         seed_file=SEED,
@@ -31,6 +43,7 @@ def test_github_link_then_login(tmp_path, monkeypatch):
         github_client_id="test-client-id",
         github_client_secret="test-client-secret",
         github_callback_url="http://localhost:8000/api/v1/auth/github/callback",
+        github_token_encryption_key=Fernet.generate_key().decode(),
     )
     with TestClient(create_app(settings)) as client:
         state = _start(client)
@@ -58,7 +71,17 @@ def test_github_link_then_login(tmp_path, monkeypatch):
 
 
 def test_github_rejects_state_and_changed_session(tmp_path, monkeypatch):
-    monkeypatch.setattr("app.main.exchange_user", lambda *_: ("12345", "octocat"))
+    monkeypatch.setattr(
+        "app.main.exchange_user",
+        lambda *_: {
+            "id": "12345",
+            "login": "octocat",
+            "access_token": "user-token",
+            "refresh_token": "refresh-token",
+            "expires_in": 28800,
+            "refresh_token_expires_in": 15897600,
+        },
+    )
     settings = Settings(
         demo_password="synthetic-password-123",
         seed_file=SEED,
@@ -66,6 +89,7 @@ def test_github_rejects_state_and_changed_session(tmp_path, monkeypatch):
         github_client_id="test-client-id",
         github_client_secret="test-client-secret",
         github_callback_url="http://localhost:8000/api/v1/auth/github/callback",
+        github_token_encryption_key=Fernet.generate_key().decode(),
     )
     with TestClient(create_app(settings)) as client:
         authenticate(client)
@@ -95,7 +119,14 @@ def test_github_code_exchange_uses_server_secret_and_user_id():
             assert form["client_id"] == ["test-client-id"]
             assert form["client_secret"] == ["test-client-secret"]
             assert form["code_verifier"] == ["verifier"]
-            return httpx.Response(200, json={"access_token": "temporary-user-token"})
+            return httpx.Response(
+                200,
+                json={
+                    "access_token": "temporary-user-token",
+                    "refresh_token": "refresh-token",
+                    "expires_in": 28800,
+                },
+            )
         assert request.url.path == "/user"
         assert request.headers["authorization"] == "Bearer temporary-user-token"
         return httpx.Response(200, json={"id": 12345, "login": "octocat"})
@@ -107,4 +138,11 @@ def test_github_code_exchange_uses_server_secret_and_user_id():
         "test-client-secret",
         "http://localhost:8000/api/v1/auth/github/callback",
         httpx.MockTransport(respond),
-    ) == ("12345", "octocat")
+    ) == {
+        "id": "12345",
+        "login": "octocat",
+        "access_token": "temporary-user-token",
+        "refresh_token": "refresh-token",
+        "expires_in": 28800,
+        "refresh_token_expires_in": None,
+    }

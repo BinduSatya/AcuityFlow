@@ -23,12 +23,16 @@ certifi==2026.11.20
     # via
     #   httpcore
     #   httpx
+cffi==2.1.0
+    # via cryptography
 charset-normalizer==3.5.3
     # via reportlab
 click==8.5.1
     # via uvicorn
 colorama==0.4.6
     # via pytest
+cryptography==49.0.0
+    # via acuityflow-backend (pyproject.toml)
 et-xmlfile==2.0.0
     # via openpyxl
 fastapi==0.165.1
@@ -65,6 +69,8 @@ pillow==13.0.0
     #   reportlab
 pluggy==1.7.0
     # via pytest
+pycparser==3.0
+    # via cffi
 pydantic==2.14.4
     # via
     #   acuityflow-backend (pyproject.toml)
