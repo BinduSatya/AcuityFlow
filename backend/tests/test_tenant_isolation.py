@@ -51,6 +51,9 @@ def test_second_organisation_cannot_read_or_mutate_first_organisation_records(tm
         assert http.get("/api/v1/reviews", headers=headers).json() == []
         assert http.get("/api/v1/reviews/results", headers=headers).json() == []
         assert http.get("/api/v1/review-cycles", headers=headers).json() == []
+        assert http.post("/api/v1/jobs/run-due", headers=headers).json()["executed"] == []
+        assert http.post("/api/v1/retention/run-now", headers=headers).json()["exports"] == 0
+        assert http.post("/api/v1/integrations/conn-gh/sync", headers=headers).status_code == 404
         assert http.get("/api/v1/tickets/t-142", headers=headers).status_code == 404
         assert http.get("/api/v1/reviews/results/result-oct", headers=headers).status_code == 404
         assert (

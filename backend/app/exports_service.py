@@ -289,7 +289,7 @@ def get_export(store, actor: dict, export_id: str, directory: Path) -> tuple[dic
         or job["actor_id"] != actor["employeeId"]
     ):
         raise HTTPException(404, "Export not found")
-    if datetime.fromisoformat(job["expires_at"]) <= datetime.now(UTC):
+    if job["status"] != "READY" or datetime.fromisoformat(job["expires_at"]) <= datetime.now(UTC):
         raise HTTPException(410, "Export expired")
     if job["resource_type"] == "review_cycle":
         cycle_export_rows(tables, actor, job["resource_id"])

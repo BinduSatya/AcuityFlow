@@ -47,7 +47,8 @@ def ask(
             ageing_ids = set(facts["ageingTicketIds"])
             blocked = [ticket for ticket in facts["tickets"] if ticket["status"] == "BLOCKED"]
             ageing = [
-                ticket for ticket in facts["tickets"]
+                ticket
+                for ticket in facts["tickets"]
                 if ticket["id"] in ageing_ids and ticket["status"] != "BLOCKED"
             ]
             citations = [{"type": "ticket", "id": ticket["id"]} for ticket in blocked + ageing]

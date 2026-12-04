@@ -189,17 +189,23 @@ def test_contributor_can_record_only_own_work(client):
     ticket = created.json()
     assert ticket["assigneeIds"] == [employee_id]
     log = {"ticket_id": ticket["id"], "work_date": "2026-12-03", "minutes": 30}
-    assert http.post(
-        "/api/v1/worklogs", headers=headers, json={**log, "employee_id": "emp-m2"}
-    ).status_code == 422
+    assert (
+        http.post(
+            "/api/v1/worklogs", headers=headers, json={**log, "employee_id": "emp-m2"}
+        ).status_code
+        == 422
+    )
     recorded = http.post("/api/v1/worklogs", headers=headers, json=log)
     assert recorded.status_code == 201, recorded.text
     assert recorded.json()["employee_id"] == employee_id
-    assert http.put(
-        f"/api/v1/tickets/{ticket['id']}/assignees",
-        headers=headers,
-        json={"version": ticket["version"], "employee_ids": ["emp-m2"]},
-    ).status_code == 404
+    assert (
+        http.put(
+            f"/api/v1/tickets/{ticket['id']}/assignees",
+            headers=headers,
+            json={"version": ticket["version"], "employee_ids": ["emp-m2"]},
+        ).status_code
+        == 404
+    )
 
 
 def test_logout_revokes_session(client):

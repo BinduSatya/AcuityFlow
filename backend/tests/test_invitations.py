@@ -76,11 +76,14 @@ def test_admin_adds_person_and_issues_invitation(tmp_path):
         person = created.json()
         assert person["email"] == "new@example.test"
         assert person["status"] == "NOT_INVITED"
-        assert http.post(
-            "/api/v1/employees",
-            headers=headers,
-            json={"name": "Duplicate", "email": "new@example.test"},
-        ).status_code == 409
+        assert (
+            http.post(
+                "/api/v1/employees",
+                headers=headers,
+                json={"name": "Duplicate", "email": "new@example.test"},
+            ).status_code
+            == 409
+        )
         issued = http.post(
             "/api/v1/invitations",
             headers=headers,
