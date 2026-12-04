@@ -40,6 +40,12 @@ def test_multi_reviewer_approval_and_period_evidence(tmp_path):
         assert draft.status_code == 200, draft.text
         assert "e-142" not in draft.json()["draftText"]
         assert draft.json()["suggestedScore"] is None
+        assert {row["id"] for row in draft.json()["citations"]} == {"e-130", "e-manual"}
+        learning = http.post(
+            "/api/v1/reviews/as-nov-m1/field-draft?metric_id=metric-learning", headers=headers
+        )
+        assert learning.status_code == 200, learning.text
+        assert learning.json()["citations"] == [{"type": "evidence", "id": "e-retro"}]
         detail = http.get("/api/v1/reviews/as-nov-m2").json()
         assert all(form["form_type"] == "SELF" for form in detail["forms"])
         headers = authenticate(http, "daniel@example.test")

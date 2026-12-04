@@ -5,6 +5,7 @@ import LiveReviews from './LiveReviews';
 import LiveHistory from './LiveHistory';
 import LiveLeave from './LiveLeave';
 import LiveSprints from './LiveSprints';
+import LiveInbox from './LiveInbox';
 
 type Session = { employeeId: string; name: string; role: string; organisationId: string; memberships: { organisationId: string; role: string }[] };
 type Project = { id: string; name: string; provider: string; projectRole: 'MANAGER' | 'CONTRIBUTOR' };
@@ -73,11 +74,11 @@ function ManualTicketControls({ ticket, tickets, employees, canManage, onChanged
   return <Stack spacing={1} sx={{ mt: 1 }}>
     {error && <Alert severity="error">{error}</Alert>}
     <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-      <TextField select size="small" label="Assignee" value={assigneeId} onChange={event => setAssigneeId(event.target.value)} sx={{ minWidth: 190 }}>
+      {canManage && <><TextField select size="small" label="Assignee" value={assigneeId} onChange={event => setAssigneeId(event.target.value)} sx={{ minWidth: 190 }}>
         <MenuItem value="">Unassigned</MenuItem>
         {employees.map(employee => <MenuItem key={employee.id} value={employee.id}>{employee.name}</MenuItem>)}
       </TextField>
-      <Button size="small" disabled={busy} onClick={assign}>Set assignee</Button>
+      <Button size="small" disabled={busy} onClick={assign}>Set assignee</Button></>}
       <Button size="small" disabled={busy} onClick={loadComments}>Show comments</Button>
       <Button size="small" disabled={busy} onClick={loadDependencies}>Show dependencies</Button>
     </Stack>
@@ -120,6 +121,10 @@ export default function LiveWorkspace() {
   const [checkins, setCheckins] = useState<Checkin[]>([]);
   const [reports, setReports] = useState<Report[]>([]);
   const [draftText, setDraftText] = useState('');
+  const [blockerNotes, setBlockerNotes] = useState('');
+  const [nonTicketNotes, setNonTicketNotes] = useState('');
+  const [tomorrowPlan, setTomorrowPlan] = useState('');
+  const [inboxRevision, setInboxRevision] = useState(0);
   const [question, setQuestion] = useState('');
   const [reply, setReply] = useState<AssistantReply | null>(null);
   const [actionTicketId, setActionTicketId] = useState('');
@@ -153,6 +158,7 @@ export default function LiveWorkspace() {
 
   useEffect(() => {
     if (!session || !projectId) return;
+    setBlockerNotes(''); setNonTicketNotes(''); setTomorrowPlan('');
     setReply(null); setConversationId(''); setActionProposal(null); setActionTicketId('');
     refreshProject(projectId).catch(error => setError(message(error)));
   }, [session, projectId]);
@@ -284,6 +290,7 @@ export default function LiveWorkspace() {
     setBusy(true); setError(''); setNotice('');
     try {
       const result = await api<{ created: number; deduplicated: boolean }>('/jobs/run-now', { method: 'POST', body: JSON.stringify({ project_id: projectId, local_date: dashboard.localDate, job_type: jobType }) });
+      setInboxRevision(revision => revision + 1);
       setNotice(`${jobType === 'DAILY_CHECKIN' ? 'Check-in' : 'Report'} job ${result.deduplicated ? 'already ran' : `created ${result.created} record(s)`}. Local delivery only.`);
       await refreshProject(projectId);
     } catch (error) { setError(message(error)); }
@@ -293,7 +300,9 @@ export default function LiveWorkspace() {
   async function submitDailyCheckin(checkin: Checkin) {
     setBusy(true); setError('');
     try {
-      await api<Checkin>(`/checkins/${checkin.id}/submit`, { method: 'POST', body: JSON.stringify({ version: checkin.version, summary: draftText }) });
+      await api<Checkin>(`/checkins/${checkin.id}/submit`, { method: 'POST', body: JSON.stringify({ version: checkin.version, summary: draftText, blocker_notes: blockerNotes.trim() || null, non_ticket_notes: nonTicketNotes.trim(), tomorrow_plan: tomorrowPlan.trim() }) });
+      setInboxRevision(revision => revision + 1);
+      setBlockerNotes(''); setNonTicketNotes(''); setTomorrowPlan('');
       setNotice('Check-in submitted. A later report run can create a revised report.');
       await refreshProject(projectId);
     } catch (error) { setError(message(error)); }
@@ -333,6 +342,8 @@ export default function LiveWorkspace() {
 
   const selected = projects.find(project => project.id === projectId);
   const shown = tickets.filter(ticket => ticket.projectId === projectId);
+  const canManageProject = session?.role === 'ADMIN' || selected?.projectRole === 'MANAGER';
+  const editableTickets = shown.filter(ticket => canManageProject || ticket.assigneeIds.includes(session?.employeeId ?? ''));
   const draft = checkins.find(item => item.state === 'DRAFT' && item.local_date === dashboard?.localDate);
   const latestReport = reports.at(-1);
   return <Box component="main" sx={{ maxWidth: 900, mx: 'auto', my: 5, px: 2 }}>
@@ -385,15 +396,19 @@ export default function LiveWorkspace() {
         <Typography>{dashboard.ticketCount} tickets · {dashboard.openCount} open · {dashboard.completedTodayCount} completed today</Typography>
         <Typography>{dashboard.ageingTicketIds.length} open longer than 24 hours · Sprint completion {dashboard.activeSprint?.completionPct == null ? 'unavailable' : `${dashboard.activeSprint.completionPct.toFixed(1)}%`}</Typography>
       </CardContent></Card>}
-      {session.role !== 'CONTRIBUTOR' && dashboard && <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+      {(session.role === 'ADMIN' || selected?.projectRole === 'MANAGER') && dashboard && <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
         <Button variant="outlined" disabled={busy} onClick={() => runDailyJob('DAILY_CHECKIN')}>Run local check-in job</Button>
         <Button variant="outlined" disabled={busy} onClick={() => runDailyJob('DAILY_REPORT')}>Run local report job</Button>
       </Stack>}
       {draft && <Card><CardContent><Stack spacing={2}>
         <Typography variant="h6">My draft check-in</Typography>
         <TextField label="Summary" value={draftText} onChange={event => setDraftText(event.target.value)} multiline minRows={3} />
+        <TextField label="Blockers" value={blockerNotes} onChange={event => setBlockerNotes(event.target.value)} multiline />
+        <TextField label="Non-ticket work" value={nonTicketNotes} onChange={event => setNonTicketNotes(event.target.value)} multiline />
+        <TextField label="Tomorrow's plan" value={tomorrowPlan} onChange={event => setTomorrowPlan(event.target.value)} multiline />
         <Button variant="contained" disabled={busy || !draftText.trim()} onClick={() => submitDailyCheckin(draft)}>Submit check-in</Button>
       </Stack></CardContent></Card>}
+      <LiveInbox key={`inbox-${session.organisationId}-${session.employeeId}`} revision={inboxRevision} projects={projects} />
       {latestReport && <Card><CardContent>
         <Typography variant="h6">My latest report · version {latestReport.version}</Typography>
         <Typography>Check-in: {latestReport.facts.checkinState}</Typography>
@@ -403,12 +418,22 @@ export default function LiveWorkspace() {
       </CardContent></Card>}
       <Card><CardContent><Stack spacing={2}>
         <Typography variant="h6">Grounded local assistant</Typography>
-        <TextField label="Ask about blocked tickets, today's completions, my tasks or sprint status" value={question} onChange={event => setQuestion(event.target.value)} />
+        <TextField label="Ask about delivery risk, blocked tickets, today's completions or sprint status" value={question} onChange={event => setQuestion(event.target.value)} />
         <Button variant="outlined" disabled={busy || !question.trim()} onClick={askAssistant}>Ask</Button>
-        {reply && <><Typography>{reply.answer}</Typography><Typography variant="body2">Sources: {reply.citations.map(source => `${source.type} ${source.id}`).join(', ') || 'none'} · {reply.mode}</Typography></>}
+        {reply && <>
+          <Typography>{reply.answer}</Typography>
+          <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
+            {reply.citations.map(source => {
+              const ticket = shown.find(item => item.id === source.id);
+              return source.type === 'ticket' && ticket
+                ? <Button key={source.id} size="small" href={`#ticket-${encodeURIComponent(source.id)}`}>{ticket.title}</Button>
+                : <Typography key={`${source.type}-${source.id}`} variant="body2">{source.type} {source.id}</Typography>;
+            })}
+          </Stack>
+        </>}
         {selected?.provider === 'MANUAL' && <Stack spacing={1} sx={{ borderTop: 1, borderColor: 'divider', pt: 2 }}>
           <Typography variant="subtitle1">Propose a manual ticket action</Typography>
-          <TextField select label="Ticket" value={actionTicketId} onChange={event => { setActionTicketId(event.target.value); setActionProposal(null); }}><MenuItem value="">Select ticket</MenuItem>{shown.map(item => <MenuItem key={item.id} value={item.id}>{item.title} · v{item.version}</MenuItem>)}</TextField>
+          <TextField select label="Ticket" value={actionTicketId} onChange={event => { setActionTicketId(event.target.value); setActionProposal(null); }}><MenuItem value="">Select ticket</MenuItem>{editableTickets.map(item => <MenuItem key={item.id} value={item.id}>{item.title} · v{item.version}</MenuItem>)}</TextField>
           <TextField select label="Proposed status" value={actionStatus} onChange={event => { setActionStatus(event.target.value); setActionProposal(null); }}>{['TODO', 'IN_PROGRESS', 'BLOCKED', 'DONE', 'HOLD'].map(value => <MenuItem key={value} value={value}>{value}</MenuItem>)}</TextField>
           {actionStatus === 'BLOCKED' && <TextField label="Blocker explanation" value={actionBlocker} onChange={event => setActionBlocker(event.target.value)} />}
           <Button variant="outlined" disabled={busy || !actionTicketId || (actionStatus === 'BLOCKED' && !actionBlocker.trim())} onClick={proposeAction}>Review exact action</Button>
@@ -421,14 +446,14 @@ export default function LiveWorkspace() {
       <LiveHistory key={`history-${session.organisationId}`} employeeId={session.employeeId} />
       {selected?.provider === 'SIMULATED' && session.role !== 'CONTRIBUTOR' && <Button variant="outlined" disabled={busy} onClick={syncProject}>Run simulated sync</Button>}
       {selected?.provider === 'MANUAL' && <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-        <TextField label="New manual ticket" value={title} onChange={event => setTitle(event.target.value)} fullWidth />
+        <TextField label={session.role === 'CONTRIBUTOR' ? 'Add my work ticket' : 'New manual ticket'} value={title} onChange={event => setTitle(event.target.value)} fullWidth />
         <Button variant="contained" onClick={addTicket} disabled={busy || !title.trim()}>Create</Button>
       </Stack>}
       <Typography variant="h6">Tickets ({shown.length})</Typography>
-      {shown.map(ticket => <Card key={ticket.id}><CardContent>
+      {shown.map(ticket => <Card key={ticket.id} id={`ticket-${ticket.id}`} tabIndex={-1}><CardContent>
         <Typography variant="subtitle1">{ticket.title}</Typography>
         <Typography variant="body2">{ticket.status} · {ticket.severity} · v{ticket.version}</Typography>
-        {ticket.status !== 'DONE' && (selected?.provider === 'MANUAL' || ticket.assigneeIds.includes(session.employeeId)) && <Button size="small" disabled={busy} onClick={() => completeTicket(ticket)}>Mark done</Button>}
+        {ticket.status !== 'DONE' && (canManageProject || ticket.assigneeIds.includes(session.employeeId)) && <Button size="small" disabled={busy} onClick={() => completeTicket(ticket)}>Mark done</Button>}
         {selected?.provider === 'MANUAL' && <ManualTicketControls ticket={ticket} tickets={shown} employees={employees} canManage={selected.projectRole === 'MANAGER' || session.role === 'ADMIN'} onChanged={async () => { await refresh(); await refreshProject(projectId); }} />}
       </CardContent></Card>)}
     </Stack>}

@@ -8,6 +8,12 @@ from fastapi import HTTPException
 from .audit_service import append_audit
 from .services import find
 
+CRITERION_EVIDENCE_TYPES = {
+    "delivery": {"TASK_DELIVERY", "NON_TICKET_WORK"},
+    "quality": {"CODE_REVIEW", "QUALITY", "COLLABORATION"},
+    "learning": {"LEARNING", "RETROSPECTIVE"},
+}
+
 
 def assignment_context(tables: dict, actor: dict, assignment_id: str) -> tuple[dict, dict]:
     assignment = find(tables["review_assignments"], assignment_id)
@@ -122,18 +128,26 @@ def field_draft(tables: dict, actor: dict, assignment_id: str, metric_id: str) -
     if not metric or metric["template_id"] != assignment["effective_template_id"]:
         raise HTTPException(404, "Metric not found")
     evidence = evidence_for_assignment(tables, actor, assignment_id)
-    if not evidence:
-        return {
-            "draftText": "Insufficient period evidence for this field.",
-            "suggestedScore": None,
-            "citations": [],
-            "mode": "DETERMINISTIC",
-        }
+    kinds = CRITERION_EVIDENCE_TYPES.get(metric["metric_key"], set())
+    title = metric["title"].casefold().strip()
+    relevant = [
+        row for row in evidence
+        if row["type"] in kinds or (title and title in row["summary"].casefold())
+    ]
+    relevant.sort(key=lambda row: (row["occurred_at"], row["id"]), reverse=True)
+    sources = relevant[:5]
+    if sources:
+        observations = " ".join(
+            f"[{row['id']}] {row['summary']} ({row['verification_state']})."
+            for row in sources
+        )
+        draft = f"{observations} Assess the impact against the criterion rubric."
+    else:
+        draft = "Insufficient period evidence for this field. Add a relevant work example."
     return {
-        "draftText": "Relevant period evidence: "
-        + " ".join(f"[{row['id']}] {row['summary']}" for row in evidence[:5]),
+        "draftText": draft,
         "suggestedScore": None,
-        "citations": [{"type": "evidence", "id": row["id"]} for row in evidence[:5]],
+        "citations": [{"type": "evidence", "id": row["id"]} for row in sources],
         "mode": "DETERMINISTIC",
     }
 
