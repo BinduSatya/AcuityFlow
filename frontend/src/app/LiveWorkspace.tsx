@@ -336,6 +336,17 @@ export default function LiveWorkspace() {
     finally { setBusy(false); }
   }
 
+  async function refreshProviderTickets() {
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const result = await api<{ checked: number; updated: number }>(`/projects/${encodeURIComponent(projectId)}/sync`, { method: 'POST' });
+      await refresh();
+      await refreshProject(projectId);
+      setNotice(`Simulated refresh checked ${result.checked} ticket(s) and updated ${result.updated}.`);
+    } catch (error) { setError(message(error)); }
+    finally { setBusy(false); }
+  }
+
   async function syncProject() {
     setBusy(true); setError(''); setNotice('');
     try {
@@ -517,7 +528,10 @@ export default function LiveWorkspace() {
         </Stack>}
 
         {view === 'board' && <Stack spacing={2}>
-          {selected?.provider === 'SIMULATED' && session.role !== 'CONTRIBUTOR' && <Box><Button variant="outlined" disabled={busy} onClick={syncProject}>Run simulated sync</Button></Box>}
+          {selected?.provider === 'SIMULATED' && <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+            <Button variant="outlined" disabled={busy} onClick={refreshProviderTickets}>Sync now (simulated)</Button>
+            {(session.role === 'ADMIN' || selected.projectRole === 'MANAGER') && <Button variant="outlined" disabled={busy} onClick={syncProject}>Send ticket changes</Button>}
+          </Stack>}
           <Box className="board-grid">{[
             { title: 'To do', statuses: ['TODO', 'OPEN', 'BACKLOG', ...shown.map(ticket => ticket.status).filter(status => !['TODO', 'OPEN', 'BACKLOG', 'IN_PROGRESS', 'HOLD', 'BLOCKED', 'DONE'].includes(status))] },
             { title: 'In progress', statuses: ['IN_PROGRESS', 'HOLD'] },

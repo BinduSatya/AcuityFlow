@@ -78,6 +78,37 @@ def test_auth_scope_and_conflict(client):
     assert all(p["id"] in {"proj-gh", "proj-manual"} for p in http.get("/api/v1/projects").json())
 
 
+def test_project_refresh_uses_member_scope_and_leaves_writes_queued(client):
+    http, _ = client
+    headers = authenticate(http, "mira@example.test")
+    pending = http.patch(
+        "/api/v1/tickets/t-156",
+        headers=headers,
+        json={"version": 1, "title": "Outbound change"},
+    )
+    assert pending.status_code == 200, pending.text
+    with http.app.state.store.transaction() as tables:
+        fixture = next(
+            row for row in tables["provider_simulated_records"]
+            if row["external_id"] == "gh-issue-156"
+        )
+        fixture["payload"]["title"] = "Inbound provider change"
+        fixture["payload"]["version"] += 1
+    result = http.post("/api/v1/projects/proj-gh/sync", headers=headers)
+    assert result.status_code == 200, result.text
+    assert result.json()["updated"] >= 1
+    assert http.get("/api/v1/tickets/t-156").json()["title"] == "Inbound provider change"
+    state = http.app.state.store.snapshot()["tables"]
+    assert any(
+        row["id"] == pending.json()["commandId"] and row["status"] == "PENDING"
+        for row in state["outbox"]
+    )
+    assert http.post("/api/v1/projects/proj-gh/sync", headers=headers).json()["updated"] == 0
+    assert http.post("/api/v1/integrations/conn-gh/sync", headers=headers).status_code == 404
+    headers = authenticate(http, "daniel@example.test")
+    assert http.post("/api/v1/projects/proj-gh/sync", headers=headers).status_code == 404
+
+
 def test_invalid_reference_rolls_back(client):
     _, config = client
     db = JsonStore(SEED, config.runtime_file, config.demo_password)
