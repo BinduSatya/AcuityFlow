@@ -1,16 +1,19 @@
 """Repository-scoped GitHub issues, verified writes, and signed webhook ingestion."""
 
+import gzip
 import hashlib
 import hmac
 import json
 import re
-from datetime import datetime
+from datetime import UTC, datetime
+from urllib.parse import quote
 from uuid import uuid4
 
 import httpx
 from fastapi import HTTPException
 
 from .audit_service import append_audit
+from .object_storage import ObjectReference, S3Storage
 from .services import active_project_grant, find, now, require_project, ticket_view
 
 REPO_PART = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
@@ -31,13 +34,17 @@ def _client(token: str) -> httpx.Client:
     )
 
 
-def _get(client: httpx.Client, path: str, params: dict | None = None):
+def _get_with_body(client: httpx.Client, path: str, params: dict | None = None):
     try:
         response = client.get(path, params=params)
         response.raise_for_status()
-        return response.json()
+        return response.json(), response.content
     except (httpx.HTTPError, ValueError) as exc:
         raise HTTPException(502, "GitHub request failed") from exc
+
+
+def _get(client: httpx.Client, path: str, params: dict | None = None):
+    return _get_with_body(client, path, params)[0]
 
 
 def connect_repository(
@@ -596,7 +603,13 @@ def update_issue(tables, actor, ticket, join, changes, token):
 
 
 def sync_repository(
-    store, actor: dict, connection_id: str, token: str, client: httpx.Client | None = None
+    store,
+    actor: dict,
+    connection_id: str,
+    token: str,
+    client: httpx.Client | None = None,
+    *,
+    object_storage: S3Storage | None = None,
 ) -> dict:
     tables = store.snapshot()["tables"]
     connection, repository, project_id = _context(tables, connection_id)
@@ -612,10 +625,14 @@ def sync_repository(
         if t.get("connection_id") == connection_id
     }
     issues = []
+    pages = []
+    run_id = str(uuid4())
+    date = now().astimezone(UTC).date()
+    archive_prefix = f"raw/github/{quote(connection_id, safe='')}/{date}/{run_id}"
 
     def fetch(live_client):
         for page in range(1, 12):
-            batch = _get(
+            batch, raw = _get_with_body(
                 live_client,
                 f"/repos/{owner}/{repo}/issues",
                 {"state": "all", "per_page": 100, "page": page},
@@ -624,6 +641,8 @@ def sync_repository(
                 raise HTTPException(502, "GitHub issue response is invalid")
             if page == 11 and batch:
                 raise HTTPException(422, "Repository exceeds the 1,000 issue sync limit")
+            if object_storage:
+                pages.append(object_storage.archive_json(f"{archive_prefix}/{page}.json.gz", raw))
             issues.extend(batch)
             if len(batch) < 100:
                 return
@@ -653,6 +672,16 @@ def sync_repository(
                 )
             ] += 1
         connection["last_success_at"] = stamp.isoformat()
+        if pages:
+            tables.setdefault("provider_raw_runs", []).append(
+                {
+                    "id": run_id,
+                    "organisation_id": connection["organisation_id"],
+                    "connection_id": connection_id,
+                    "pages": pages,
+                    "created_at": stamp.isoformat(),
+                }
+            )
         append_audit(
             tables,
             actor["organisationId"],
@@ -671,6 +700,68 @@ def sync_repository(
         }
 
 
+def _delivery_exists(tables: dict, connection_id: str, delivery_id: str) -> bool:
+    return any(
+        row.get("connection_id") == connection_id and row.get("delivery_id") == delivery_id
+        for row in tables["webhook_inbox"]
+    )
+
+
+def _verify_repository(repository: dict, payload: dict) -> None:
+    remote_repo = payload.get("repository")
+    if (
+        not isinstance(remote_repo, dict)
+        or str(remote_repo.get("id")) != repository["external_repo_id"]
+    ):
+        raise HTTPException(403, "Webhook repository mismatch")
+
+
+def _apply_webhook(
+    store,
+    connection_id: str,
+    delivery_id: str,
+    event: str,
+    payload: dict,
+    stamp: datetime,
+    reference: ObjectReference | None = None,
+) -> dict:
+    with store.transaction() as tables:
+        connection, repository, project_id = _context(tables, connection_id)
+        if _delivery_exists(tables, connection_id, delivery_id):
+            return {"status": "DUPLICATE"}
+        _verify_repository(repository, payload)
+        status = "IGNORED"
+        if event == "issues" and isinstance(payload.get("issue"), dict):
+            status = _upsert_issue(
+                tables, connection, repository, project_id, payload["issue"], stamp
+            ).upper()
+        receipt = {
+            "id": str(uuid4()),
+            "organisation_id": connection["organisation_id"],
+            "connection_id": connection_id,
+            "delivery_id": delivery_id,
+            "event": event,
+            "status": status,
+            "received_at": stamp.isoformat(),
+        }
+        if reference:
+            receipt["raw_object"] = reference
+        tables["webhook_inbox"].append(receipt)
+        return {"status": status}
+
+
+def _webhook_archive_date(payload: dict, received_at: datetime):
+    issue = payload.get("issue")
+    if isinstance(issue, dict):
+        try:
+            updated = datetime.fromisoformat(issue.get("updated_at"))
+            if updated.tzinfo is not None:
+                return updated.astimezone(UTC).date()
+        except (TypeError, ValueError):
+            pass
+    return received_at.astimezone(UTC).date()
+
+
 def ingest_webhook(
     store,
     connection_id: str,
@@ -680,6 +771,8 @@ def ingest_webhook(
     event: str,
     raw: bytes,
     payload: dict,
+    *,
+    object_storage: S3Storage | None = None,
 ) -> dict:
     if not secret:
         raise HTTPException(503, "GitHub webhook secret is not configured")
@@ -689,29 +782,64 @@ def ingest_webhook(
     if not hmac.compare_digest(signature, expected):
         raise HTTPException(401, "Invalid GitHub webhook signature")
     stamp = now()
-    with store.transaction() as tables:
-        connection, repository, project_id = _context(tables, connection_id)
-        if any(
-            row.get("connection_id") == connection_id and row.get("delivery_id") == delivery_id
-            for row in tables["webhook_inbox"]
-        ):
-            return {"status": "DUPLICATE"}
-        if str((payload.get("repository") or {}).get("id")) != repository["external_repo_id"]:
-            raise HTTPException(403, "Webhook repository mismatch")
-        status = "IGNORED"
-        if event == "issues" and isinstance(payload.get("issue"), dict):
-            status = _upsert_issue(
-                tables, connection, repository, project_id, payload["issue"], stamp
-            ).upper()
-        tables["webhook_inbox"].append(
-            {
-                "id": str(uuid4()),
-                "organisation_id": connection["organisation_id"],
-                "connection_id": connection_id,
-                "delivery_id": delivery_id,
-                "event": event,
-                "status": status,
-                "received_at": stamp.isoformat(),
-            }
+    if not object_storage or event != "issues" or not isinstance(payload.get("issue"), dict):
+        return _apply_webhook(store, connection_id, delivery_id, event, payload, stamp)
+
+    tables = store.snapshot()["tables"]
+    _, repository, _ = _context(tables, connection_id)
+    _verify_repository(repository, payload)
+    if _delivery_exists(tables, connection_id, delivery_id):
+        return {"status": "DUPLICATE"}
+
+    queue = None
+    pool = getattr(store, "pool", None)
+    if pool is not None:
+        from .job_queue import JobQueue
+
+        queue = JobQueue(pool)
+        dedupe_key = f"github:{connection_id}:{delivery_id}"
+
+    date = _webhook_archive_date(payload, stamp)
+    key = f"raw/github/{quote(connection_id, safe='')}/{date}/{quote(delivery_id, safe='')}.json.gz"
+    reference = object_storage.archive_json(key, raw)
+    if queue is None:
+        return _apply_webhook(store, connection_id, delivery_id, event, payload, stamp, reference)
+
+    receipt = queue.enqueue(
+        kind="webhook",
+        dedupe_key=dedupe_key,
+        payload={
+            "connection_id": connection_id,
+            "delivery_id": delivery_id,
+            "event": event,
+            "received_at": stamp.isoformat(),
+            "raw_object": reference,
+        },
+    )
+    return {"status": "ACCEPTED" if receipt.inserted else "DUPLICATE"}
+
+
+def process_queued_webhook(store, object_storage: S3Storage, payload: dict) -> dict:
+    from .job_queue import PermanentJobError
+
+    reference = payload["raw_object"]
+    try:
+        raw = gzip.decompress(object_storage.read(reference))
+        event_payload = json.loads(raw)
+        if not isinstance(event_payload, dict):
+            raise ValueError("Expected a webhook object")
+        return _apply_webhook(
+            store,
+            payload["connection_id"],
+            payload["delivery_id"],
+            payload["event"],
+            event_payload,
+            datetime.fromisoformat(payload["received_at"]),
+            reference,
         )
-        return {"status": status}
+    except (ValueError, UnicodeError, gzip.BadGzipFile, EOFError) as exc:
+        raise PermanentJobError("INVALID_WEBHOOK_ARCHIVE") from exc
+    except HTTPException as exc:
+        if exc.status_code in {403, 409, 422, 502}:
+            raise PermanentJobError("INVALID_WEBHOOK_PAYLOAD") from exc
+        raise

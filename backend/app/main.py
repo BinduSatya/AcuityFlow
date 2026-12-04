@@ -1,7 +1,6 @@
 import asyncio
 import hmac
 import json
-import logging
 from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -12,7 +11,7 @@ from uuid import uuid4
 
 from fastapi import Cookie, Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from .audit_service import append_audit
@@ -24,7 +23,7 @@ from .ai_actions_service import (
 )
 from .analytics import project_dashboard
 from .assistant_service import ask
-from .attachments_service import MAX_BYTES
+from .attachments_service import MAX_BYTES, MIME_EXTENSIONS
 from .attachments_service import download as attachment_download
 from .attachments_service import upload as attachment_upload
 from .api_contract import install_api_contract
@@ -43,7 +42,7 @@ from .delivery import (
     worklog_history,
 )
 from .evidence_service import list_evidence
-from .exports_service import MIME, create_export, get_export
+from .exports_service import MIME, create_export, export_details, get_export
 from .github_service import (
     connect_repository,
     create_issue,
@@ -64,6 +63,7 @@ from .identity_service import (
     verify_signup,
 )
 from .jobs_service import run_job, submit_checkin
+from .object_storage import build_s3_storage, stored_file_response
 from .projects_service import create_manual_project
 from .retention_service import run_retention
 from .retro_service import (
@@ -123,7 +123,8 @@ from .sprint_service import (
     update_remaining_effort,
 )
 from .sprint_snapshots_service import burndown_series, capture_snapshot
-from .store import JsonStore
+from .store import Store, open_store
+from .worker import run_scheduler
 from .ticket_ops import (
     add_comment,
     add_dependency,
@@ -498,51 +499,57 @@ class RetroActionCreate(BaseModel):
 def create_app(settings: Settings | None = None) -> FastAPI:
     config = settings or Settings()
 
-    def business_now():
-        return (
-            datetime.fromisoformat(config.demo_now)
-            if config.clock_mode == "fixed"
-            else datetime.now().astimezone()
-        )
+    business_now = config.business_now
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         config.validate_deployment()
-        app.state.store = JsonStore(
-            config.absolute(config.seed_file),
-            config.absolute(config.runtime_file),
-            config.demo_password,
-        )
-        stopped = asyncio.Event()
+        app.state.object_storage = build_s3_storage(config)
+        if config.legacy_api_enabled:
+            store_context = open_store(config)
+        else:
+            from .postgres_store import PostgresStore
 
-        async def scheduled_loop():
-            while not stopped.is_set():
-                try:
-                    await asyncio.to_thread(run_due, app.state.store, business_now())
-                    await asyncio.to_thread(
-                        run_retention,
-                        app.state.store,
-                        datetime.now(UTC),
-                        config.absolute(config.exports_dir),
-                    )
-                except Exception:
-                    logging.getLogger(__name__).exception("Local scheduler iteration failed")
-                try:
-                    await asyncio.wait_for(
-                        stopped.wait(), timeout=config.scheduler_interval_seconds
-                    )
-                except TimeoutError:
-                    pass
-
-        scheduled_task = asyncio.create_task(scheduled_loop()) if config.scheduler_enabled else None
-        try:
-            yield
-        finally:
-            stopped.set()
-            if scheduled_task:
-                await scheduled_task
+            store_context = PostgresStore(config.database_url)
+        with store_context as db:
+            app.state.store = db
+            stopped = asyncio.Event()
+            scheduled_task = None
+            if config.scheduler_enabled:
+                scheduled_task = asyncio.create_task(
+                    run_scheduler(db, config, stopped, object_storage=app.state.object_storage)
+                )
+            try:
+                yield
+            finally:
+                stopped.set()
+                if scheduled_task:
+                    await scheduled_task
 
     app = FastAPI(title="AcuityFlow API", version="0.1.0", lifespan=lifespan)
+    if config.database_url:
+        from .relational_files import router as native_files_router
+        from .relational_github import native_github_router
+        from .relational_github_outbound import native_github_outbound_router
+        from .relational_github_poll import native_github_poll_router
+        from .relational_handover_routes import native_handover_router
+        from .relational_identity_routes import native_identity_router
+        from .relational_notifications import router as native_notifications_router
+        from .relational_reporting import router as native_reporting_router
+        from .relational_reviews import router as native_review_router
+        from .relational_work import router as native_work_router
+
+        app.include_router(native_identity_router(config))
+        app.include_router(native_handover_router())
+        app.include_router(native_work_router)
+        app.include_router(native_review_router)
+        app.include_router(native_files_router)
+        app.include_router(native_github_router(config))
+        app.include_router(native_github_poll_router(config))
+        app.include_router(native_github_outbound_router(config))
+        app.include_router(native_notifications_router)
+        app.include_router(native_reporting_router)
+
     failed_logins: dict[tuple[str, str], list[float]] = {}
     reset_requests: dict[tuple[str, str], list[float]] = {}
     signup_requests: dict[str, list[float]] = {}
@@ -562,7 +569,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             content={"code": f"HTTP_{exc.status_code}", "message": str(exc.detail)},
         )
 
-    def store(request: Request) -> JsonStore:
+    def store(request: Request) -> Store:
         return request.app.state.store
 
     def actor(request: Request, af_session: str | None = Cookie(default=None)) -> dict:
@@ -576,13 +583,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 return JSONResponse(
                     status_code=403, content={"code": "HTTP_403", "message": "Origin rejected"}
                 )
-            if request.url.path not in {"/api/v1/auth/login"} and request.cookies.get("af_session"):
+            if (
+                request.url.path.startswith("/api/v1/")
+                and request.url.path != "/api/v1/auth/login"
+                and request.cookies.get("af_session")
+            ):
                 csrf = request.headers.get("x-csrf-token", "")
                 if not csrf or csrf != request.cookies.get("af_csrf"):
                     return JSONResponse(
                         status_code=403, content={"code": "HTTP_403", "message": "CSRF rejected"}
                     )
-                sessions = request.app.state.store.snapshot()["tables"]["auth_sessions"]
+                snapshot = await asyncio.to_thread(request.app.state.store.snapshot)
+                sessions = snapshot["tables"]["auth_sessions"]
                 session = next(
                     (
                         row
@@ -604,11 +616,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"status": "ok", "provider": "simulated", "ai": "deterministic"}
 
     @app.get("/ready")
-    def ready(db: JsonStore = Depends(store)):
-        return {"status": "ready", "schemaVersion": db.snapshot()["metadata"]["schema_version"]}
+    def ready(db: Store = Depends(store)):
+        if config.legacy_api_enabled:
+            return {"status": "ready", "schemaVersion": db.snapshot()["metadata"]["schema_version"]}
+        with db.pool.connection() as conn:
+            conn.execute("SELECT 1 FROM people.roles LIMIT 1")
+        return {"status": "ready", "schemaVersion": "relational"}
 
     @app.post("/api/v1/auth/signup", status_code=201)
-    def signup_route(payload: SignupIn, request: Request, db: JsonStore = Depends(store)):
+    def signup_route(payload: SignupIn, request: Request, db: Store = Depends(store)):
         host = request.client.host if request.client else "local"
         current = monotonic()
         with login_lock:
@@ -621,12 +637,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return signup_organisation(db, payload.name, payload.email, payload.organisation_name)
 
     @app.post("/api/v1/auth/verify-email")
-    def verify_email_route(payload: SignupVerify, db: JsonStore = Depends(store)):
+    def verify_email_route(payload: SignupVerify, db: Store = Depends(store)):
         return verify_signup(db, payload.token, payload.email, payload.password)
 
     @app.post("/api/v1/auth/login")
     def login_route(
-        payload: LoginIn, response: Response, request: Request, db: JsonStore = Depends(store)
+        payload: LoginIn, response: Response, request: Request, db: Store = Depends(store)
     ):
         key = (request.client.host if request.client else "local", payload.email.strip().casefold())
         current = monotonic()
@@ -645,13 +661,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise
         with login_lock:
             failed_logins.pop(key, None)
-        response.set_cookie("af_session", session, httponly=True, samesite="lax", secure=False)
-        response.set_cookie("af_csrf", csrf, httponly=False, samesite="lax", secure=False)
+        response.set_cookie(
+            "af_session", session, httponly=True, samesite="lax", secure=config.cookie_secure
+        )
+        response.set_cookie(
+            "af_csrf", csrf, httponly=False, samesite="lax", secure=config.cookie_secure
+        )
         return principal
 
     @app.post("/api/v1/auth/password-reset/request")
     def password_reset_request(
-        payload: PasswordResetRequest, request: Request, db: JsonStore = Depends(store)
+        payload: PasswordResetRequest, request: Request, db: Store = Depends(store)
     ):
         key = (request.client.host if request.client else "local", payload.email.strip().casefold())
         current = monotonic()
@@ -663,7 +683,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return request_password_reset(db, payload.email)
 
     @app.post("/api/v1/auth/password-reset/complete")
-    def password_reset_complete(payload: PasswordResetComplete, db: JsonStore = Depends(store)):
+    def password_reset_complete(payload: PasswordResetComplete, db: Store = Depends(store)):
         return complete_password_reset(db, payload.token, payload.password)
 
     @app.get("/api/v1/auth/me")
@@ -673,7 +693,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/v1/invitations", status_code=201)
     def invitation_issue(
-        payload: InvitationIssue, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+        payload: InvitationIssue, principal: dict = Depends(actor), db: Store = Depends(store)
     ):
         return issue_invitation(db, principal, payload.employee_id, payload.role)
 
@@ -681,20 +701,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def invitation_bulk_issue(
         payload: BulkInvitationIssue,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
         return issue_bulk_invitations(
             db, principal, [entry.model_dump() for entry in payload.invitations]
         )
 
     @app.get("/api/v1/invitations/{invite_token}")
-    def invitation_inspect(invite_token: str, db: JsonStore = Depends(store)):
+    def invitation_inspect(invite_token: str, db: Store = Depends(store)):
         return inspect_invitation(db, invite_token)
 
     @app.post("/api/v1/invitations/{invite_token}/accept")
-    def invitation_accept(
-        invite_token: str, payload: InvitationAccept, db: JsonStore = Depends(store)
-    ):
+    def invitation_accept(invite_token: str, payload: InvitationAccept, db: Store = Depends(store)):
         return accept_invitation(db, invite_token, payload.email, payload.password)
 
     @app.post("/api/v1/auth/logout", status_code=204)
@@ -702,7 +720,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         response: Response,
         request: Request,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
         digest = token_digest(request.cookies["af_session"])
         with db.transaction() as tables:
@@ -720,7 +738,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         response: Response,
         request: Request,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
         session, csrf, switched = switch_organisation(
             db,
@@ -729,12 +747,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             payload.organisation_id,
             config.session_ttl_minutes,
         )
-        response.set_cookie("af_session", session, httponly=True, samesite="lax", secure=False)
-        response.set_cookie("af_csrf", csrf, httponly=False, samesite="lax", secure=False)
+        response.set_cookie(
+            "af_session", session, httponly=True, samesite="lax", secure=config.cookie_secure
+        )
+        response.set_cookie(
+            "af_csrf", csrf, httponly=False, samesite="lax", secure=config.cookie_secure
+        )
         return switched
 
     @app.get("/api/v1/projects")
-    def projects(principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+    def projects(principal: dict = Depends(actor), db: Store = Depends(store)):
         tables = db.snapshot()["tables"]
         result = []
         for project in tables["projects"]:
@@ -766,7 +788,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return result
 
     @app.get("/api/v1/work-calendars")
-    def work_calendars(principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+    def work_calendars(principal: dict = Depends(actor), db: Store = Depends(store)):
         if principal["role"] != "ADMIN":
             raise HTTPException(403, "Admin calendar access required")
         return [
@@ -779,7 +801,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def project_create(
         payload: ManualProjectCreate,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
         return create_manual_project(
             db, principal, **payload.model_dump(), business_now=business_now()
@@ -787,19 +809,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/projects/{project_id}")
     def project_detail(
-        project_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+        project_id: str, principal: dict = Depends(actor), db: Store = Depends(store)
     ):
         tables = db.snapshot()["tables"]
         return require_project(tables, principal, project_id)
 
     @app.get("/api/v1/dashboard")
-    def dashboard(
-        project_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
-    ):
+    def dashboard(project_id: str, principal: dict = Depends(actor), db: Store = Depends(store)):
         return project_dashboard(db.snapshot()["tables"], principal, project_id, business_now())
 
     @app.get("/api/v1/employees")
-    def employees(principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+    def employees(principal: dict = Depends(actor), db: Store = Depends(store)):
         tables = db.snapshot()["tables"]
         if principal["role"] == "ADMIN":
             visible = {
@@ -850,7 +870,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/v1/employees", status_code=201)
     def employee_create(
-        payload: EmployeeCreate, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+        payload: EmployeeCreate, principal: dict = Depends(actor), db: Store = Depends(store)
     ):
         return create_employee(db, principal, payload.name, payload.email)
 
@@ -859,7 +879,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         project_id: str | None = None,
         sprint_id: str | None = None,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
         tables = db.snapshot()["tables"]
         result = []
@@ -880,9 +900,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return result
 
     @app.get("/api/v1/tickets/{ticket_id}")
-    def ticket_detail(
-        ticket_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
-    ):
+    def ticket_detail(ticket_id: str, principal: dict = Depends(actor), db: Store = Depends(store)):
         tables = db.snapshot()["tables"]
         ticket, join = project_ticket(tables, principal, ticket_id)
         return ticket_view(tables, ticket, join)
@@ -892,7 +910,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ticket_id: str,
         payload: TicketPatch,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
         values = payload.model_dump(exclude_unset=True, exclude={"version"})
         if "status" in values:
@@ -911,7 +929,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/tickets/{ticket_id}/comments")
     def ticket_comments(
-        ticket_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+        ticket_id: str, principal: dict = Depends(actor), db: Store = Depends(store)
     ):
         return list_comments(db, principal, ticket_id)
 
@@ -920,7 +938,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ticket_id: str,
         payload: TicketCommentCreate,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
         return add_comment(db, principal, ticket_id, payload.body, business_now())
 
@@ -929,7 +947,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ticket_id: str,
         payload: TicketAssignmentUpdate,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
         return assign_ticket(
             db, principal, ticket_id, payload.version, payload.employee_ids, business_now()
@@ -937,7 +955,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/tickets/{ticket_id}/dependencies")
     def ticket_dependencies(
-        ticket_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+        ticket_id: str, principal: dict = Depends(actor), db: Store = Depends(store)
     ):
         return list_dependencies(db, principal, ticket_id)
 
@@ -946,7 +964,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ticket_id: str,
         payload: TicketDependencyCreate,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
         return add_dependency(
             db, principal, ticket_id, payload.blocked_by_id, payload.version, business_now()
@@ -958,7 +976,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         dependency_id: str,
         payload: TicketDependencyRemove,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
         return remove_dependency(
             db, principal, ticket_id, dependency_id, payload.version, business_now()
@@ -968,7 +986,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def ticket_create(
         payload: TicketCreate,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
         idempotency_key: str | None = Header(
             default=None, alias="Idempotency-Key", min_length=1, max_length=128
         ),
@@ -1074,7 +1092,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return ticket_view(tables, ticket, join)
 
     @app.get("/api/v1/sprints")
-    def sprints(principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+    def sprints(principal: dict = Depends(actor), db: Store = Depends(store)):
         tables = db.snapshot()["tables"]
         result = []
         for sprint in tables["sprints"]:
@@ -1087,7 +1105,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/v1/sprints", status_code=201)
     def sprint_create(
-        payload: SprintCreate, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+        payload: SprintCreate, principal: dict = Depends(actor), db: Store = Depends(store)
     ):
         return create_sprint(
             db,
@@ -1100,9 +1118,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     @app.get("/api/v1/sprints/{sprint_id}")
-    def sprint_detail(
-        sprint_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
-    ):
+    def sprint_detail(sprint_id: str, principal: dict = Depends(actor), db: Store = Depends(store)):
         tables = db.snapshot()["tables"]
         sprint = find(tables["sprints"], sprint_id)
         if not sprint or sprint["organisation_id"] != principal["organisationId"]:
@@ -1112,13 +1128,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/sprints/{sprint_id}/team-retro")
     def sprint_team_retro(
-        sprint_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+        sprint_id: str, principal: dict = Depends(actor), db: Store = Depends(store)
     ):
         return team_retro_view(db.snapshot()["tables"], principal, sprint_id)
 
     @app.get("/api/v1/sprints/{sprint_id}/tickets")
     def sprint_ticket_list(
-        sprint_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+        sprint_id: str, principal: dict = Depends(actor), db: Store = Depends(store)
     ):
         return list_sprint_tickets(db, principal, sprint_id)
 
@@ -1127,7 +1143,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         sprint_id: str,
         payload: SprintTicketAdd,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
         return add_ticket(
             db, principal, sprint_id, payload.ticket_id, payload.estimate_minutes, business_now()
@@ -1139,7 +1155,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ticket_id: str,
         payload: RemainingEffortUpdate,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
         return update_remaining_effort(
             db,
@@ -1152,9 +1168,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     @app.post("/api/v1/sprints/{sprint_id}/start")
-    def sprint_start(
-        sprint_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
-    ):
+    def sprint_start(sprint_id: str, principal: dict = Depends(actor), db: Store = Depends(store)):
         return start_sprint(db, principal, sprint_id, business_now())
 
     @app.post("/api/v1/sprints/{sprint_id}/close")
@@ -1162,7 +1176,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         sprint_id: str,
         payload: SprintClose,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
         return close_sprint(db, principal, sprint_id, business_now(), payload.exception_reason)
 
@@ -1171,14 +1185,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         sprint_id: str,
         payload: SprintReopen,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
         return reopen_sprint(
             db, principal, sprint_id, payload.version, payload.reason, business_now()
         )
 
     @app.get("/api/v1/integrations")
-    def integrations(principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+    def integrations(principal: dict = Depends(actor), db: Store = Depends(store)):
         tables = db.snapshot()["tables"]
         result = []
         for connection in tables["integration_connections"]:
@@ -1216,7 +1230,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/v1/integrations/github", status_code=201)
     def github_connect(
-        payload: GithubConnect, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+        payload: GithubConnect, principal: dict = Depends(actor), db: Store = Depends(store)
     ):
         return connect_repository(
             db,
@@ -1234,7 +1248,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         employee_id: str,
         payload: GithubIdentity,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
         return verify_identity(
             db,
@@ -1247,31 +1261,39 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/v1/integrations/{connection_id}/sync")
     def integration_sync(
-        connection_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+        connection_id: str, principal: dict = Depends(actor), db: Store = Depends(store)
     ):
         connection = find(db.snapshot()["tables"]["integration_connections"], connection_id)
         if connection and connection["status"] == "ACTIVE" and connection["provider"] == "github":
-            return sync_repository(db, principal, connection_id, config.github_token)
+            return sync_repository(
+                db,
+                principal,
+                connection_id,
+                config.github_token,
+                object_storage=app.state.object_storage,
+            )
         return sync_simulated(db, principal, connection_id, business_now())
 
     @app.post("/api/v1/projects/{project_id}/sync")
-    def project_sync(
-        project_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
-    ):
+    def project_sync(project_id: str, principal: dict = Depends(actor), db: Store = Depends(store)):
         return refresh_simulated_project(db, principal, project_id, business_now())
 
     @app.post("/api/v1/integrations/{connection_id}/webhook")
-    async def github_webhook(connection_id: str, request: Request, db: JsonStore = Depends(store)):
-        raw = await request.body()
-        if len(raw) > 1024 * 1024:
-            raise HTTPException(413, "Webhook payload too large")
+    async def github_webhook(connection_id: str, request: Request, db: Store = Depends(store)):
+        content = bytearray()
+        async for chunk in request.stream():
+            content.extend(chunk)
+            if len(content) > 1024 * 1024:
+                raise HTTPException(413, "Webhook payload too large")
+        raw = bytes(content)
         try:
             payload = json.loads(raw)
         except (ValueError, UnicodeDecodeError) as exc:
             raise HTTPException(422, "Invalid webhook JSON") from exc
         if not isinstance(payload, dict):
             raise HTTPException(422, "Invalid webhook payload")
-        return ingest_webhook(
+        return await asyncio.to_thread(
+            ingest_webhook,
             db,
             connection_id,
             config.github_webhook_secret,
@@ -1280,10 +1302,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             request.headers.get("x-github-event", ""),
             raw,
             payload,
+            object_storage=app.state.object_storage,
         )
 
     @app.get("/api/v1/sprints/{sprint_id}/snapshots")
-    def snapshots(sprint_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+    def snapshots(sprint_id: str, principal: dict = Depends(actor), db: Store = Depends(store)):
         tables = db.snapshot()["tables"]
         sprint = find(tables["sprints"], sprint_id)
         if not sprint:
@@ -1293,7 +1316,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/v1/sprints/{sprint_id}/snapshots/run-now")
     def snapshot_run_now(
-        sprint_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+        sprint_id: str, principal: dict = Depends(actor), db: Store = Depends(store)
     ):
         return capture_snapshot(db, principal, sprint_id, business_now())
 
@@ -1302,12 +1325,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         sprint_id: str,
         unit: Literal["TICKETS", "HOURS"] = "TICKETS",
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
         return burndown_series(db.snapshot()["tables"], principal, sprint_id, unit)
 
     @app.get("/api/v1/sprints/{sprint_id}/capacity")
-    def capacity(sprint_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+    def capacity(sprint_id: str, principal: dict = Depends(actor), db: Store = Depends(store)):
         tables = db.snapshot()["tables"]
         sprint = find(tables["sprints"], sprint_id)
         if not sprint:
@@ -1333,7 +1356,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         sprint_id: str,
         payload: SprintCapacityWrite,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
         return set_sprint_capacity(
             db,
@@ -1346,7 +1369,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     @app.get("/api/v1/leaves")
-    def leaves(principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+    def leaves(principal: dict = Depends(actor), db: Store = Depends(store)):
         tables = db.snapshot()["tables"]
         if principal["role"] == "ADMIN":
             visible = {
@@ -1376,7 +1399,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/v1/leaves", status_code=201)
     def leave_create(
-        payload: LeaveCreate, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+        payload: LeaveCreate, principal: dict = Depends(actor), db: Store = Depends(store)
     ):
         return create_leave(
             db,
@@ -1392,7 +1415,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         leave_id: str,
         payload: LeaveDecision,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
         return decide_leave(db, principal, leave_id, payload.decision, payload.version)
 
@@ -1401,7 +1424,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         leave_id: str,
         payload: LeaveCancellationRequest,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
         return request_leave_cancellation(db, principal, leave_id, payload.version)
 
@@ -1410,7 +1433,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         leave_id: str,
         payload: LeaveCancellationDecision,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
         return decide_leave_cancellation(db, principal, leave_id, payload.version, payload.approve)
 
@@ -1418,7 +1441,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def worklogs(
         ticket_id: str | None = None,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
         tables = db.snapshot()["tables"]
         result = []
@@ -1436,7 +1459,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/v1/worklogs", status_code=201)
     def worklog_create(
-        payload: WorklogCreate, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+        payload: WorklogCreate, principal: dict = Depends(actor), db: Store = Depends(store)
     ):
         return create_worklog(
             db,
@@ -1453,7 +1476,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         worklog_id: str,
         payload: WorklogUpdate,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
         return update_worklog(
             db,
@@ -1468,26 +1491,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def worklog_history_route(
         worklog_id: str,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
         return worklog_history(db, principal, worklog_id)
 
     @app.post("/api/v1/jobs/run-now")
-    def job_run(
-        payload: JobRunIn, principal: dict = Depends(actor), db: JsonStore = Depends(store)
-    ):
+    def job_run(payload: JobRunIn, principal: dict = Depends(actor), db: Store = Depends(store)):
         return run_job(
             db, principal, payload.project_id, payload.job_type, payload.local_date, business_now()
         )
 
     @app.post("/api/v1/jobs/run-due")
-    def jobs_run_due(principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+    def jobs_run_due(principal: dict = Depends(actor), db: Store = Depends(store)):
         if principal["role"] != "ADMIN":
             raise HTTPException(403, "Admin scheduler access required")
         return run_due(db, business_now(), principal["organisationId"])
 
     @app.post("/api/v1/retention/run-now")
-    def retention_run_now(principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+    def retention_run_now(principal: dict = Depends(actor), db: Store = Depends(store)):
         if principal["role"] != "ADMIN":
             raise HTTPException(403, "Admin retention access required")
         return run_retention(
@@ -1496,10 +1517,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             config.absolute(config.exports_dir),
             principal["organisationId"],
             principal["employeeId"],
+            object_storage=app.state.object_storage,
         )
 
     @app.get("/api/v1/jobs/{job_id}")
-    def job_detail(job_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+    def job_detail(job_id: str, principal: dict = Depends(actor), db: Store = Depends(store)):
         tables = db.snapshot()["tables"]
         job = find(tables["job_runs"], job_id)
         if not job or job["organisation_id"] != principal["organisationId"]:
@@ -1511,7 +1533,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def checkins(
         project_id: str | None = None,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
         tables = db.snapshot()["tables"]
         return [
@@ -1527,7 +1549,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         checkin_id: str,
         payload: CheckinSubmit,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
         return submit_checkin(
             db,
@@ -1545,7 +1567,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def reports(
         project_id: str | None = None,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
         tables = db.snapshot()["tables"]
         return [
@@ -1562,7 +1584,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         start_date: date | None = None,
         end_date: date | None = None,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
         return list_evidence(
             db.snapshot()["tables"],
@@ -1573,7 +1595,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     @app.get("/api/v1/retrospectives")
-    def retrospectives(principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+    def retrospectives(principal: dict = Depends(actor), db: Store = Depends(store)):
         tables = db.snapshot()["tables"]
         result = []
         for retro in tables["retrospectives"]:
@@ -1585,13 +1607,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/v1/retrospectives", status_code=201)
     def retrospective_create(
-        payload: RetroCreate, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+        payload: RetroCreate, principal: dict = Depends(actor), db: Store = Depends(store)
     ):
         return create_retro(db, principal, payload.sprint_id)
 
     @app.get("/api/v1/retrospectives/{retro_id}")
     def retrospective_detail(
-        retro_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+        retro_id: str, principal: dict = Depends(actor), db: Store = Depends(store)
     ):
         return retro_view(db.snapshot()["tables"], principal, retro_id)
 
@@ -1601,7 +1623,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         question_key: str,
         payload: RetroResponseWrite,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
         return save_retro_response(
             db,
@@ -1618,19 +1640,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         retro_id: str,
         payload: RetroSubmit,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
         return submit_retro(db, principal, retro_id, payload.version, business_now())
 
     @app.post("/api/v1/retro-actions", status_code=201)
     def retro_action_create(
-        payload: RetroActionCreate, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+        payload: RetroActionCreate, principal: dict = Depends(actor), db: Store = Depends(store)
     ):
         return create_action(db, principal, **payload.model_dump(), business_now=business_now())
 
     @app.get("/api/v1/retro-actions/{action_id}/history")
     def retro_action_history(
-        action_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+        action_id: str, principal: dict = Depends(actor), db: Store = Depends(store)
     ):
         return action_history(db.snapshot()["tables"], principal, action_id)
 
@@ -1639,14 +1661,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         action_id: str,
         payload: RetroActionUpdate,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
         return update_action(
             db, principal, action_id, payload.status, payload.version, business_now()
         )
 
     @app.get("/api/v1/retro-actions")
-    def retro_actions(principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+    def retro_actions(principal: dict = Depends(actor), db: Store = Depends(store)):
         tables = db.snapshot()["tables"]
         result = []
         for action in tables["retro_actions"]:
@@ -1665,7 +1687,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return result
 
     @app.get("/api/v1/notifications")
-    def notifications(principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+    def notifications(principal: dict = Depends(actor), db: Store = Depends(store)):
         tables = db.snapshot()["tables"]
         return [
             row
@@ -1676,7 +1698,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/v1/notifications/{notification_id}/read")
     def notification_read(
-        notification_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+        notification_id: str, principal: dict = Depends(actor), db: Store = Depends(store)
     ):
         with db.transaction() as tables:
             notification = find(tables["notifications"], notification_id)
@@ -1691,7 +1713,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/v1/ai/messages")
     def ai_message(
-        payload: AssistantQuestion, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+        payload: AssistantQuestion, principal: dict = Depends(actor), db: Store = Depends(store)
     ):
         return ask(
             db,
@@ -1703,7 +1725,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     @app.get("/api/v1/ai/conversations")
-    def ai_conversations(principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+    def ai_conversations(principal: dict = Depends(actor), db: Store = Depends(store)):
         tables = db.snapshot()["tables"]
         return [
             row
@@ -1713,14 +1735,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ]
 
     @app.get("/api/v1/ai/actions/proposals")
-    def ai_action_proposals(principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+    def ai_action_proposals(principal: dict = Depends(actor), db: Store = Depends(store)):
         return list_proposals(db, principal)
 
     @app.post("/api/v1/ai/actions/proposals", status_code=201)
     def ai_action_propose(
         payload: AssistantTicketStatusProposal,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
         return propose_ticket_status(
             db,
@@ -1733,18 +1755,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/v1/ai/actions/proposals/{proposal_id}/confirm")
     def ai_action_confirm(
-        proposal_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+        proposal_id: str, principal: dict = Depends(actor), db: Store = Depends(store)
     ):
         return confirm_proposal(db, principal, proposal_id, business_now())
 
     @app.post("/api/v1/ai/actions/proposals/{proposal_id}/dismiss")
     def ai_action_dismiss(
-        proposal_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+        proposal_id: str, principal: dict = Depends(actor), db: Store = Depends(store)
     ):
         return dismiss_proposal(db, principal, proposal_id)
 
     @app.get("/api/v1/review-cycles")
-    def review_cycles(principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+    def review_cycles(principal: dict = Depends(actor), db: Store = Depends(store)):
         tables = db.snapshot()["tables"]
         visible_cycle_ids = {row["cycle_id"] for row in visible_assignments(tables, principal)}
         return [
@@ -1755,12 +1777,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ]
 
     @app.get("/api/v1/review-templates")
-    def review_templates(principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+    def review_templates(principal: dict = Depends(actor), db: Store = Depends(store)):
         return visible_templates(db.snapshot()["tables"], principal)
 
     @app.get("/api/v1/review-templates/{template_id}")
     def review_template_detail(
-        template_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+        template_id: str, principal: dict = Depends(actor), db: Store = Depends(store)
     ):
         tables = db.snapshot()["tables"]
         template = next(
@@ -1779,26 +1801,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def review_template_create(
         payload: ReviewTemplateCreate,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
         values = payload.model_dump()
         return create_template(db, principal, **values, business_now=business_now())
 
     @app.post("/api/v1/review-cycles", status_code=201)
     def review_cycle_create(
-        payload: ReviewCycleCreate, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+        payload: ReviewCycleCreate, principal: dict = Depends(actor), db: Store = Depends(store)
     ):
         return create_cycle(db, principal, **payload.model_dump(), business_now=business_now())
 
     @app.post("/api/v1/review-cycles/{cycle_id}/activate")
     def review_cycle_activate(
-        cycle_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+        cycle_id: str, principal: dict = Depends(actor), db: Store = Depends(store)
     ):
         return activate_cycle(db, principal, cycle_id, business_now())
 
     @app.get("/api/v1/review-cycles/{cycle_id}/exceptions")
     def review_exception_list(
-        cycle_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+        cycle_id: str, principal: dict = Depends(actor), db: Store = Depends(store)
     ):
         return list_reviewer_exceptions(db, principal, cycle_id)
 
@@ -1808,7 +1830,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         exception_id: str,
         payload: ReviewerExceptionResolution,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
         return resolve_reviewer_exception(
             db,
@@ -1826,18 +1848,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         assignment_id: str,
         payload: ReviewerReassignment,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
         return reassign_reviewer(
             db, principal, assignment_id, payload.reviewer_id, payload.reason, business_now()
         )
 
     @app.get("/api/v1/reviews")
-    def review_assignments(principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+    def review_assignments(principal: dict = Depends(actor), db: Store = Depends(store)):
         return visible_assignments(db.snapshot()["tables"], principal)
 
     @app.get("/api/v1/reviews/results")
-    def review_results(principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+    def review_results(principal: dict = Depends(actor), db: Store = Depends(store)):
         tables = db.snapshot()["tables"]
         assignments = visible_assignments(tables, principal)
         permitted = {
@@ -1862,13 +1884,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/reviews/{assignment_id}")
     def review_assignment_detail(
-        assignment_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+        assignment_id: str, principal: dict = Depends(actor), db: Store = Depends(store)
     ):
         return review_detail(db.snapshot()["tables"], principal, assignment_id)
 
     @app.get("/api/v1/reviews/{assignment_id}/evidence")
     def review_evidence(
-        assignment_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+        assignment_id: str, principal: dict = Depends(actor), db: Store = Depends(store)
     ):
         return evidence_for_assignment(db.snapshot()["tables"], principal, assignment_id)
 
@@ -1877,7 +1899,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         assignment_id: str,
         metric_id: str,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
         return field_draft(db.snapshot()["tables"], principal, assignment_id, metric_id)
 
@@ -1887,7 +1909,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         metric_id: str,
         payload: ReviewResponseWrite,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
         return save_response(
             db,
@@ -1906,7 +1928,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         form_id: str,
         payload: ReviewSubmit,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
         return submit_form(db, principal, form_id, payload.version, business_now())
 
@@ -1915,7 +1937,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         form_id: str,
         payload: ReviewReturn,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
         return return_form(
             db, principal, form_id, payload.expected_version, payload.reason, business_now()
@@ -1927,7 +1949,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         employee_id: str,
         payload: ReviewApproval,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
         return approve_result(
             db,
@@ -1941,7 +1963,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/v1/reviews/results/{result_id}/publish")
     def review_publish(
-        result_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+        result_id: str, principal: dict = Depends(actor), db: Store = Depends(store)
     ):
         return publish_result(db, principal, result_id, business_now())
 
@@ -1950,7 +1972,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         result_id: str,
         payload: ReviewCorrection,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
         return correct_result(
             db,
@@ -1964,7 +1986,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/reviews/results/{result_id}/history")
     def review_result_history(
-        result_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+        result_id: str, principal: dict = Depends(actor), db: Store = Depends(store)
     ):
         tables = db.snapshot()["tables"]
         result = find(tables["review_results"], result_id)
@@ -1984,7 +2006,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/reviews/results/{result_id}")
     def review_result_detail(
-        result_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+        result_id: str, principal: dict = Depends(actor), db: Store = Depends(store)
     ):
         tables = db.snapshot()["tables"]
         result = find(tables["review_results"], result_id)
@@ -2008,7 +2030,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/v1/exports", status_code=201)
     def export_create(
-        payload: ExportCreate, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+        payload: ExportCreate, principal: dict = Depends(actor), db: Store = Depends(store)
     ):
         return create_export(
             db,
@@ -2016,6 +2038,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             payload.result_id,
             payload.format.lower(),
             config.absolute(config.exports_dir),
+            object_storage=app.state.object_storage,
         )
 
     @app.post("/api/v1/review-cycles/{cycle_id}/exports", status_code=201)
@@ -2023,7 +2046,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         cycle_id: str,
         payload: CycleExportCreate,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
         return create_export(
             db,
@@ -2032,22 +2055,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             payload.format,
             config.absolute(config.exports_dir),
             resource_type="review_cycle",
+            object_storage=app.state.object_storage,
         )
 
     @app.get("/api/v1/exports/{export_id}")
-    def export_detail(
-        export_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
-    ):
-        job, _ = get_export(db, principal, export_id, config.absolute(config.exports_dir))
-        return job
+    def export_detail(export_id: str, principal: dict = Depends(actor), db: Store = Depends(store)):
+        return export_details(
+            db,
+            principal,
+            export_id,
+            config.absolute(config.exports_dir),
+            object_storage=app.state.object_storage,
+        )
 
     @app.get("/api/v1/exports/{export_id}/download")
     def export_download(
-        export_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+        export_id: str, principal: dict = Depends(actor), db: Store = Depends(store)
     ):
-        job, path = get_export(db, principal, export_id, config.absolute(config.exports_dir))
-        return FileResponse(
-            path, media_type=MIME[job["format"]], filename=f"acuityflow-review.{job['format']}"
+        job, content = get_export(
+            db,
+            principal,
+            export_id,
+            config.absolute(config.exports_dir),
+            object_storage=app.state.object_storage,
+        )
+        return stored_file_response(
+            content, media_type=MIME[job["format"]], filename=f"acuityflow-review.{job['format']}"
         )
 
     @app.post("/api/v1/review-forms/{form_id}/attachments", status_code=201)
@@ -2055,39 +2088,44 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         form_id: str,
         request: Request,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
         content = bytearray()
         async for chunk in request.stream():
             content.extend(chunk)
             if len(content) > MAX_BYTES:
                 raise HTTPException(413, "Attachment exceeds 2 MB")
-        return attachment_upload(
+        return await asyncio.to_thread(
+            attachment_upload,
             db,
             principal,
             form_id,
             bytes(content),
             request.headers.get("content-type", ""),
             config.absolute(config.attachments_dir),
+            object_storage=app.state.object_storage,
         )
 
     @app.get("/api/v1/attachments/{attachment_id}/download")
     def attachment_download_route(
         attachment_id: str,
         principal: dict = Depends(actor),
-        db: JsonStore = Depends(store),
+        db: Store = Depends(store),
     ):
-        attachment, path = attachment_download(
-            db, principal, attachment_id, config.absolute(config.attachments_dir)
+        attachment, content = attachment_download(
+            db,
+            principal,
+            attachment_id,
+            config.absolute(config.attachments_dir),
+            object_storage=app.state.object_storage,
         )
-        return FileResponse(
-            path, media_type=attachment["media_type"], filename=f"review-attachment{path.suffix}"
+        suffix = MIME_EXTENSIONS[attachment["media_type"]]
+        return stored_file_response(
+            content, media_type=attachment["media_type"], filename=f"review-attachment{suffix}"
         )
 
     @app.get("/api/v1/audit")
-    def audit_events(
-        limit: int = 50, principal: dict = Depends(actor), db: JsonStore = Depends(store)
-    ):
+    def audit_events(limit: int = 50, principal: dict = Depends(actor), db: Store = Depends(store)):
         if principal["role"] != "ADMIN":
             raise HTTPException(403, "Admin audit access required")
         if not 1 <= limit <= 100:
@@ -2099,6 +2137,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ]
         return sorted(events, key=lambda row: (row["occurred_at"], row["id"]), reverse=True)[:limit]
 
+    if not config.legacy_api_enabled:
+        app.router.routes[:] = [
+            route for route in app.routes if not getattr(route, "path", "").startswith("/api/v1/")
+        ]
     install_api_contract(app)
     return app
 

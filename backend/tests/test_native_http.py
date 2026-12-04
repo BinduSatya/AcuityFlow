@@ -1,0 +1,401 @@
+"""Integration coverage against a disposable Compose API with a bootstrapped Admin."""
+
+import hmac
+import io
+import json
+import os
+from time import monotonic, sleep
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
+
+import httpx
+import pytest
+from PIL import Image
+
+API = os.getenv("ACF_NATIVE_TEST_URL")
+pytestmark = pytest.mark.skipif(API is None, reason="Requires a disposable native HTTP deployment")
+
+
+def call(client, method, path, expected=200, **kwargs):
+    headers = kwargs.pop("headers", {})
+    if client.cookies.get("af_native_csrf"):
+        headers.setdefault("X-CSRF-Token", client.cookies["af_native_csrf"])
+    response = client.request(method, path, headers=headers, **kwargs)
+    assert response.status_code == expected, (
+        method,
+        path,
+        response.status_code,
+        response.text[:200],
+    )
+    return (
+        response.json() if response.headers.get("content-type") == "application/json" else response
+    )
+
+
+def login(client, email, password):
+    return call(client, "POST", "/auth/login", json={"email": email, "password": password})
+
+
+def invite(admin, client, tag, role, password):
+    email = f"{role.lower()}-{tag}@example.test"
+    invitation = call(
+        admin,
+        "POST",
+        "/invitations",
+        201,
+        json={
+            "email": email,
+            "employee_no": f"{role}-{tag}",
+            "display_name": f"Test {role}",
+            "role_code": role,
+            "reason": "Isolated HTTP verification",
+        },
+    )
+    acceptance = {"token": invitation["invitationToken"], "password": password}
+    call(client, "POST", "/invitations/accept", json=acceptance)
+    assert login(client, email, password)["userId"] == invitation["userId"]
+    return invitation["userId"]
+
+
+def test_native_work_review_and_private_files():
+    tag = uuid4().hex[:10]
+    password = os.environ["ACF_NATIVE_TEST_PASSWORD"]
+    now = datetime.now(UTC)
+    today = now.date().isoformat()
+    with (
+        httpx.Client(base_url=API, timeout=30) as admin,
+        httpx.Client(base_url=API, timeout=30) as manager,
+        httpx.Client(base_url=API, timeout=30) as employee,
+        httpx.Client(base_url=API, timeout=30) as outsider,
+    ):
+        login(admin, os.environ["ACF_NATIVE_TEST_EMAIL"], password)
+        assert "ADMIN" in call(admin, "GET", "/me")["roles"]
+        mid = invite(admin, manager, tag, "MANAGER", password)
+        eid = invite(admin, employee, tag, "EMPLOYEE", password)
+        invite(admin, outsider, tag + "x", "EMPLOYEE", password)
+        unit = call(
+            admin,
+            "POST",
+            "/org-units",
+            201,
+            json={
+                "kind": "department",
+                "code": tag,
+                "name": "Verification department",
+            },
+        )
+        for user_id in (mid, eid):
+            call(
+                admin,
+                "POST",
+                "/memberships/department",
+                201,
+                json={
+                    "department_id": unit["id"],
+                    "user_id": user_id,
+                },
+            )
+        project = call(
+            admin,
+            "POST",
+            "/projects",
+            201,
+            json={
+                "name": "Verification project",
+                "department_id": unit["id"],
+                "manager_id": mid,
+                "code": tag,
+                "timezone": "UTC",
+            },
+        )
+        project_path = f"/projects/{project['id']}"
+        call(manager, "POST", project_path + "/memberships", 201, json={"user_id": eid})
+        members = call(employee, "GET", project_path + "/memberships")
+        assert {member["user_id"] for member in members} == {mid, eid}
+        assert call(manager, "GET", "/handovers") == []
+        assert call(outsider, "GET", "/projects") == []
+        call(outsider, "GET", project_path + "/work-items", 404)
+        call(outsider, "GET", project_path + "/memberships", 404)
+
+        sprint = call(
+            manager,
+            "POST",
+            project_path + "/sprints",
+            201,
+            json={
+                "name": "Verification sprint",
+                "start_date": today,
+                "end_date": today,
+            },
+        )
+        sprint_path = f"/sprints/{sprint['id']}"
+        sprint = call(manager, "PATCH", sprint_path, json={"state": "active", "version": 1})
+        item = call(
+            employee, "POST", project_path + "/work-items", 201, json={"title": "Test item"}
+        )
+        item_path = f"/work-items/{item['id']}"
+        call(manager, "POST", item_path + "/assignments", 201, json={"user_id": eid})
+        call(employee, "POST", item_path + "/comments", 201, json={"body": "Verified."})
+        call(
+            manager,
+            "POST",
+            sprint_path + "/items",
+            201,
+            json={
+                "item_id": item["id"],
+                "initial_minutes": 60,
+            },
+        )
+        update = {"title": "Test item", "status": "done", "version": item["version"]}
+        call(employee, "PATCH", item_path, json=update)
+        call(employee, "PATCH", item_path, 409, json=update)
+        call(outsider, "GET", item_path, 404)
+        entry = call(
+            employee,
+            "POST",
+            "/work-entries",
+            201,
+            json={
+                "kind": "worklog",
+                "business_date": today,
+                "project_id": project["id"],
+                "sprint_id": sprint["id"],
+                "item_id": item["id"],
+                "minutes": 45,
+            },
+        )
+        decision = f"/work-entries/{entry['id']}/decision"
+        call(employee, "PATCH", decision, 403, json={"state": "approved", "version": 1})
+        call(manager, "PATCH", decision, json={"state": "approved", "version": 1})
+        evidence = call(employee, "GET", f"/evidence?project_id={project['id']}")
+        assert evidence[0]["source_id"] == entry["id"]
+        assert call(outsider, "GET", f"/evidence?employee_id={eid}") == []
+        call(manager, "PATCH", sprint_path, json={"state": "closed", "version": sprint["version"]})
+        snapshot = call(employee, "GET", sprint_path + "/snapshots")[0]
+        assert snapshot["completed_count"] == 1 and snapshot["logged_minutes"] == 45
+        overview = call(employee, "GET", sprint_path + "/dashboard/overview")[0]
+        assert overview["completed_count"] == 1 and overview["logged_minutes"] == 45
+        call(outsider, "GET", sprint_path + "/dashboard/overview", 404)
+        policy = call(manager, "GET", project_path + "/checkin-policy")
+        assert policy["revision"] == 0
+        policy = call(
+            manager,
+            "PUT",
+            project_path + "/checkin-policy",
+            json={
+                "revision": 0,
+                "enabled": True,
+                "local_time": "00:00",
+            },
+        )
+        assert policy["enabled"] and policy["revision"] == 1
+        retro = call(
+            manager,
+            "POST",
+            sprint_path + "/retrospective",
+            201,
+            json={
+                "observations": ["Verification complete"],
+                "actions": [{"title": "Follow-up"}],
+            },
+        )
+        assert retro["work_items"][0]["kind"] == "action"
+
+        template = call(
+            admin,
+            "POST",
+            "/review-templates",
+            201,
+            json={
+                "name": "Verification template",
+                "questions": [{"code": "delivery", "prompt": "What shipped?", "scored": True}],
+            },
+        )
+        cycle = call(
+            admin,
+            "POST",
+            "/review-cycles",
+            201,
+            json={
+                "kind": "monthly",
+                "name": "Verification cycle",
+                "period_start": today,
+                "period_end": today,
+                "deadline": (now + timedelta(days=2)).isoformat(),
+                "template_id": template["id"],
+                "employee_ids": [eid],
+            },
+        )
+        review_id = next(
+            record["id"]
+            for record in call(employee, "GET", "/reviews")
+            if record["cycle_id"] == cycle["id"]
+        )
+        review_path = f"/reviews/{review_id}"
+        call(outsider, "GET", review_path, 404)
+        self_submission = call(
+            employee,
+            "POST",
+            review_path + "/self",
+            201,
+            json={"answers": {"delivery": "Shipped the test item."}},
+        )
+        feedback = call(manager, "GET", review_path)["submissions"][0]
+        call(
+            manager,
+            "PUT",
+            review_path + f"/feedback/{feedback['id']}",
+            json={"answers": {"delivery": "Verified completion."}},
+        )
+        formal = {"answers": {"delivery": "Verified work."}, "scores": {"delivery": 4}}
+        call(manager, "POST", review_path + "/formal", 403, json=formal)
+        call(admin, "POST", review_path + "/formal", 201, json=formal)
+
+        s3 = os.getenv("ACF_NATIVE_TEST_S3") == "true"
+        if s3:
+            source = io.BytesIO()
+            Image.new("RGB", (12, 12), "white").save(source, format="PNG")
+            attachment = call(
+                employee,
+                "POST",
+                review_path + f"/submissions/{self_submission['id']}/attachments",
+                201,
+                content=source.getvalue(),
+                headers={"Content-Type": "image/png"},
+            )
+            download = f"/review-files/{attachment['id']}/download"
+            assert call(employee, "GET", download).content.startswith(b"\x89PNG")
+            call(outsider, "GET", download, 404)
+
+        publication = call(
+            admin,
+            "POST",
+            review_path + "/publications",
+            201,
+            json={"version": 1, "rationale": "Verification result"},
+        )
+        assert publication["publication"]["scores"]["weighted_score"] == 4
+        assert publication["publication"]["answers"]["evidence"][0]["id"] == evidence[0]["id"]
+        call(employee, "POST", review_path + "/acknowledgments", 201)
+        if s3:
+            export = call(
+                employee,
+                "POST",
+                review_path + f"/publications/{publication['publication']['id']}/exports",
+                201,
+                json={"format": "pdf"},
+            )
+            assert call(
+                employee, "GET", f"/review-files/{export['id']}/download"
+            ).content.startswith(b"%PDF")
+
+        formal["scores"]["delivery"] = 5
+        call(admin, "POST", review_path + "/formal", 201, json=formal)
+        call(
+            admin,
+            "POST",
+            review_path + "/publications",
+            201,
+            json={"version": publication["review"]["version"], "rationale": "Correction test"},
+        )
+        history = call(employee, "GET", review_path)["submissions"]
+        assert [r["scores"]["weighted_score"] for r in history if r["kind"] == "publication"] == [
+            4,
+            5,
+        ]
+
+        webhook_secret = os.getenv("ACF_NATIVE_TEST_WEBHOOK_SECRET")
+        if webhook_secret:
+            verify_webhook(admin, manager, project, now, webhook_secret)
+
+
+def wait_for(load, select):
+    deadline = monotonic() + 25
+    while monotonic() < deadline:
+        value = select(load())
+        if value is not None:
+            return value
+        sleep(0.25)
+    pytest.fail("The worker did not apply the expected job")
+
+
+def verify_webhook(admin, manager, project, now, secret):
+    repo_id = uuid4().int % (2**62)
+    connection = call(
+        admin,
+        "POST",
+        "/integrations/github/connections",
+        201,
+        json={
+            "project_id": project["id"],
+            "repository_id": repo_id,
+            "full_name": "example/verification",
+        },
+    )
+    base = f"/integrations/github/connections/{connection['id']}"
+    work_path = f"/projects/{project['id']}/work-items"
+    issue_id = uuid4().int % (2**62)
+
+    def deliver(action, title, updated_at, delivery_id, expected=202):
+        raw = json.dumps(
+            {
+                "action": action,
+                "repository": {"id": repo_id},
+                "issue": {
+                    "id": issue_id,
+                    "number": 1,
+                    "title": title,
+                    "body": None,
+                    "state": "open",
+                    "updated_at": updated_at.isoformat(),
+                },
+            }
+        ).encode()
+        signature = hmac.digest(secret.encode(), raw, "sha256").hex()
+        return call(
+            admin,
+            "POST",
+            base + "/webhook",
+            expected,
+            content=raw,
+            headers={
+                "Content-Type": "application/json",
+                "X-GitHub-Delivery": delivery_id,
+                "X-GitHub-Event": "issues",
+                "X-Hub-Signature-256": f"sha256={signature}",
+            },
+        )
+
+    initial_delivery_id = uuid4().hex
+    assert deliver("opened", "Provider issue", now, initial_delivery_id)["status"] == "accepted"
+    assert deliver("opened", "Provider issue", now, initial_delivery_id)["status"] == "duplicate"
+    item = wait_for(
+        lambda: call(manager, "GET", work_path),
+        lambda items: next((item for item in items if item["title"] == "Provider issue"), None),
+    )
+    item_path = f"/work-items/{item['id']}"
+    call(
+        manager,
+        "PATCH",
+        item_path,
+        json={"version": item["version"], "title": "Local edit", "status": "open"},
+    )
+    deliver("edited", "Provider edit", now + timedelta(seconds=1), uuid4().hex)
+    conflict = wait_for(
+        lambda: call(admin, "GET", base + "/conflicts"),
+        lambda conflicts: next(
+            (record for record in conflicts if record["state"] == "awaiting_resolution"), None
+        ),
+    )
+    assert call(manager, "GET", item_path)["title"] == "Local edit"
+    call(
+        admin,
+        "POST",
+        base + f"/conflicts/{conflict['id']}/resolve",
+        json={
+            "version": conflict["version"],
+            "choice": "use_provider",
+            "reason": "Synthetic verified delivery",
+        },
+    )
+    assert call(manager, "GET", item_path)["title"] == "Provider edit"

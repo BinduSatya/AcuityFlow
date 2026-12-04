@@ -4,6 +4,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .audit_service import append_audit
+from .object_storage import S3Storage, find_local_file, object_reference, require_s3
 
 
 def run_retention(
@@ -12,9 +13,12 @@ def run_retention(
     exports_dir: Path,
     organisation_id: str | None = None,
     actor_id: str = "SYSTEM",
+    *,
+    object_storage: S3Storage | None = None,
 ) -> dict:
     counts = {"sessions": 0, "resetTokens": 0, "invitations": 0, "exports": 0, "filesDeleted": 0}
     expired_files = []
+    expired_objects = []
     by_organisation = {}
     with store.transaction() as tables:
         for row in tables["auth_sessions"]:
@@ -50,7 +54,11 @@ def run_retention(
                     row["status"] = "EXPIRED"
                     counts["exports"] += 1
                     by_organisation[row["organisation_id"]] = True
-                expired_files.append(row["filename"])
+                reference = object_reference(tables, row["id"])
+                if reference is None:
+                    expired_files.append(row["filename"])
+                elif "deleted_at" not in reference:
+                    expired_objects.append(reference)
         for org_id in by_organisation:
             append_audit(
                 tables,
@@ -62,14 +70,20 @@ def run_retention(
                 after={key: value for key, value in counts.items() if key != "filesDeleted"},
                 occurred_at=current,
             )
-    root = exports_dir.resolve()
     for filename in expired_files:
-        target = (root / filename).resolve()
-        if (
-            target.parent == root
-            and target.suffix in {".pdf", ".docx", ".xlsx"}
-            and target.is_file()
-        ):
+        target = find_local_file(exports_dir, filename, {".pdf", ".docx", ".xlsx"})
+        if target is None:
+            continue
+        try:
             target.unlink()
-            counts["filesDeleted"] += 1
+        except FileNotFoundError:
+            continue
+        counts["filesDeleted"] += 1
+    for reference in expired_objects:
+        require_s3(object_storage).delete(reference["object"])
+        with store.transaction() as tables:
+            persisted = object_reference(tables, reference["id"])
+            if persisted and "deleted_at" not in persisted:
+                persisted["deleted_at"] = current.isoformat()
+                counts["filesDeleted"] += 1
     return counts

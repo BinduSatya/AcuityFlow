@@ -49,3 +49,8 @@ button { cursor: pointer; }
 @media (max-width: 1050px) { .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .app-shell { grid-template-columns: 210px minmax(0, 1fr); } }
 @media (max-width: 760px) { .app-shell { display: block; } .app-sidebar { position: relative; width: 100%; height: auto; min-height: 0; } .app-brand { padding: 14px 18px; } .app-sidebar nav { display: flex; overflow-x: auto; padding: 0 8px; } .nav-group-label, .sidebar-footer { display: none; } .nav-item { width: auto; white-space: nowrap; border-left: 0; border-bottom: 3px solid transparent; padding: 12px; } .nav-item.active { border-left: 0; border-bottom-color: #20282b; } .workspace-topbar { padding: 14px 18px; flex-wrap: wrap; } .workspace-content { padding: 24px 18px 50px; } .login-shell { display: block; } .login-aside { padding: 24px; min-height: 150px; } .login-aside .login-description { display: none; } }
 @media (max-width: 520px) { .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } .metric-card { padding: 15px; } .metric-value { font-size: 25px; } .page-heading { display: block; } }
+.table-scroll { overflow-x: auto; }
+.workspace-table { width: 100%; border-collapse: collapse; font-size: 13px; text-align: left; }
+.workspace-table th, .workspace-table td { padding: 10px 12px; border-bottom: 1px solid #e8eeeb; vertical-align: top; }
+.workspace-table th { white-space: nowrap; }
+.breakable { overflow-wrap: anywhere; }

@@ -1,7 +1,5 @@
 import hashlib
 import io
-import os
-import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
@@ -9,6 +7,14 @@ from uuid import uuid4
 from fastapi import HTTPException
 from PIL import Image, UnidentifiedImageError
 
+from .object_storage import (
+    S3Storage,
+    find_local_file,
+    object_reference,
+    record_reference,
+    require_s3,
+    write_local_file,
+)
 from .reviews_service import assignment_context, form_context
 from .services import find
 
@@ -38,7 +44,14 @@ def validate_image(content: bytes, media_type: str) -> str:
 
 
 def upload(
-    store, actor: dict, form_id: str, content: bytes, media_type: str, directory: Path
+    store,
+    actor: dict,
+    form_id: str,
+    content: bytes,
+    media_type: str,
+    directory: Path,
+    *,
+    object_storage: S3Storage | None = None,
 ) -> dict:
     extension = validate_image(content, media_type)
     tables = store.snapshot()["tables"]
@@ -47,15 +60,13 @@ def upload(
         raise HTTPException(409, "Review form is not open for attachments")
     attachment_id = str(uuid4())
     filename = attachment_id + extension
-    directory.mkdir(parents=True, exist_ok=True)
-    target = directory / filename
-    fd, temporary = tempfile.mkstemp(dir=directory, suffix=".tmp")
+    reference = None
+    target = None
+    if object_storage:
+        reference = object_storage.put(f"files/{attachment_id}/{filename}", content, media_type)
+    else:
+        target = write_local_file(directory, filename, content)
     try:
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(content)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, target)
         row = {
             "id": attachment_id,
             "organisation_id": actor["organisationId"],
@@ -72,6 +83,8 @@ def upload(
             if current_form["state"] != "DRAFT" or current_cycle["state"] != "ACTIVE":
                 raise HTTPException(409, "Review form closed during upload")
             current["attachments"].append(row)
+            if reference:
+                record_reference(current, row, reference)
             current["review_attachment_links"].append(
                 {
                     "id": str(uuid4()),
@@ -81,14 +94,22 @@ def upload(
                 }
             )
         return row
-    except Exception:
-        target.unlink(missing_ok=True)
+    except Exception as exc:
+        if target:
+            target.unlink(missing_ok=True)
+        if isinstance(exc, HTTPException) and object_storage and reference:
+            object_storage.discard(reference)
         raise
-    finally:
-        Path(temporary).unlink(missing_ok=True)
 
 
-def download(store, actor: dict, attachment_id: str, directory: Path) -> tuple[dict, Path]:
+def download(
+    store,
+    actor: dict,
+    attachment_id: str,
+    directory: Path,
+    *,
+    object_storage: S3Storage | None = None,
+) -> tuple[dict, Path | bytes]:
     tables = store.snapshot()["tables"]
     attachment = find(tables["attachments"], attachment_id)
     if not attachment or attachment["organisation_id"] != actor["organisationId"]:
@@ -118,11 +139,10 @@ def download(store, actor: dict, attachment_id: str, directory: Path) -> tuple[d
     )
     if not allowed:
         raise HTTPException(404, "Attachment not found")
-    path = (directory / attachment["filename"]).resolve()
-    if (
-        path.parent != directory.resolve()
-        or path.suffix not in MIME_EXTENSIONS.values()
-        or not path.is_file()
-    ):
+    reference = object_reference(tables, attachment_id)
+    if reference:
+        return attachment, require_s3(object_storage).read(reference["object"])
+    path = find_local_file(directory, attachment["filename"], MIME_EXTENSIONS.values())
+    if path is None:
         raise HTTPException(404, "Attachment file unavailable")
     return attachment, path

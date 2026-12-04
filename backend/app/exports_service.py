@@ -1,6 +1,4 @@
 import io
-import os
-import tempfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from textwrap import wrap
@@ -13,6 +11,14 @@ from reportlab.lib.pagesizes import A4
 from reportlab.pdfgen import canvas
 
 from .audit_service import append_audit
+from .object_storage import (
+    S3Storage,
+    find_local_file,
+    object_reference,
+    record_reference,
+    require_s3,
+    write_local_file,
+)
 from .services import find
 
 MIME = {
@@ -226,6 +232,8 @@ def create_export(
     file_format: str,
     directory: Path,
     resource_type: str = "review_result",
+    *,
+    object_storage: S3Storage | None = None,
 ) -> dict:
     if file_format not in MIME:
         raise HTTPException(422, "Unsupported export format")
@@ -235,17 +243,17 @@ def create_export(
     rows = rows_for_resource(store.snapshot()["tables"], actor, result_id)
     rows.append(("Exported at", datetime.now(UTC).isoformat()))
     content = render(rows, file_format)
-    directory.mkdir(parents=True, exist_ok=True)
     export_id = str(uuid4())
     filename = f"{export_id}.{file_format}"
-    target = directory / filename
-    fd, temporary = tempfile.mkstemp(dir=directory, suffix=".tmp")
+    reference = None
+    target = None
+    if object_storage:
+        reference = object_storage.put(
+            f"reports/{export_id}/1.{file_format}", content, MIME[file_format]
+        )
+    else:
+        target = write_local_file(directory, filename, content)
     try:
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(content)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, target)
         now = datetime.now(UTC)
         job = {
             "id": export_id,
@@ -263,6 +271,8 @@ def create_export(
         with store.transaction() as tables:
             rows_for_resource(tables, actor, result_id)
             tables["export_jobs"].append(job)
+            if reference:
+                record_reference(tables, job, reference)
             append_audit(
                 tables,
                 actor["organisationId"],
@@ -273,14 +283,15 @@ def create_export(
                 after={"format": file_format, "export_id": export_id},
             )
         return job
-    except Exception:
-        target.unlink(missing_ok=True)
+    except Exception as exc:
+        if target:
+            target.unlink(missing_ok=True)
+        if isinstance(exc, HTTPException) and object_storage and reference:
+            object_storage.discard(reference)
         raise
-    finally:
-        Path(temporary).unlink(missing_ok=True)
 
 
-def get_export(store, actor: dict, export_id: str, directory: Path) -> tuple[dict, Path]:
+def _authorized_export(store, actor: dict, export_id: str) -> tuple[dict, dict | None]:
     tables = store.snapshot()["tables"]
     job = find(tables["export_jobs"], export_id)
     if (
@@ -295,11 +306,41 @@ def get_export(store, actor: dict, export_id: str, directory: Path) -> tuple[dic
         cycle_export_rows(tables, actor, job["resource_id"])
     else:
         review_export_rows(tables, actor, job["resource_id"])
-    path = (directory / job["filename"]).resolve()
-    if (
-        path.parent != directory.resolve()
-        or path.suffix != "." + job["format"]
-        or not path.is_file()
-    ):
+    return job, object_reference(tables, export_id)
+
+
+def _local_export(directory: Path, job: dict) -> Path:
+    path = find_local_file(directory, job["filename"], {"." + job["format"]})
+    if path is None:
         raise HTTPException(404, "Export file unavailable")
-    return job, path
+    return path
+
+
+def get_export(
+    store,
+    actor: dict,
+    export_id: str,
+    directory: Path,
+    *,
+    object_storage: S3Storage | None = None,
+) -> tuple[dict, Path | bytes]:
+    job, reference = _authorized_export(store, actor, export_id)
+    if reference:
+        return job, require_s3(object_storage).read(reference["object"])
+    return job, _local_export(directory, job)
+
+
+def export_details(
+    store,
+    actor: dict,
+    export_id: str,
+    directory: Path,
+    *,
+    object_storage: S3Storage | None = None,
+) -> dict:
+    job, reference = _authorized_export(store, actor, export_id)
+    if reference:
+        require_s3(object_storage).check(reference["object"])
+    else:
+        _local_export(directory, job)
+    return job

@@ -16,6 +16,8 @@ def main() -> None:
         parser.error("Pass --confirm RESET_DEMO after stopping the backend")
     config = Settings()
     config.validate_deployment()
+    if config.database_url:
+        parser.error("Use a separate Compose project for a fresh PostgreSQL demo")
     runtime = config.absolute(config.runtime_file).resolve()
     allowed = (config.absolute(config.seed_file).parent.parent / "runtime").resolve()
     if runtime.parent != allowed or runtime.name != "state.json":
