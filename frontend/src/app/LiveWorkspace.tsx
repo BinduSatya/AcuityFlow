@@ -158,7 +158,6 @@ export default function LiveWorkspace() {
 
   useEffect(() => {
     if (!session || !projectId) return;
-    setBlockerNotes(''); setNonTicketNotes(''); setTomorrowPlan('');
     setReply(null); setConversationId(''); setActionProposal(null); setActionTicketId('');
     refreshProject(projectId).catch(error => setError(message(error)));
   }, [session, projectId]);
@@ -290,7 +289,6 @@ export default function LiveWorkspace() {
     setBusy(true); setError(''); setNotice('');
     try {
       const result = await api<{ created: number; deduplicated: boolean }>('/jobs/run-now', { method: 'POST', body: JSON.stringify({ project_id: projectId, local_date: dashboard.localDate, job_type: jobType }) });
-      setInboxRevision(revision => revision + 1);
       setNotice(`${jobType === 'DAILY_CHECKIN' ? 'Check-in' : 'Report'} job ${result.deduplicated ? 'already ran' : `created ${result.created} record(s)`}. Local delivery only.`);
       await refreshProject(projectId);
     } catch (error) { setError(message(error)); }
