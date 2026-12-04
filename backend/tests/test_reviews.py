@@ -1,3 +1,5 @@
+import json
+
 from fastapi.testclient import TestClient
 
 from app.config import Settings
@@ -26,6 +28,57 @@ def fill_form(http, headers, form_id, scores):
     assert submitted.status_code == 200, submitted.text
 
 
+def test_required_narrative_must_have_text_before_submission(tmp_path):
+    seed = json.loads(SEED.read_text())
+    metrics = seed["tables"]["review_metrics"]
+    for key, required in [("reflection", True), ("notes", False)]:
+        metrics.append(
+            {
+                **metrics[0],
+                "id": key,
+                "metric_key": key,
+                "title": key.title(),
+                "field_type": "TEXT",
+                "max_score": None,
+                "weight": 0,
+                "required": required,
+                "sort_order": len(metrics),
+            }
+        )
+    seed_file = tmp_path / "review-seed.json"
+    seed_file.write_text(json.dumps(seed))
+    settings = Settings(
+        demo_password="synthetic-password-123",
+        seed_file=seed_file,
+        runtime_file=tmp_path / "state.json",
+    )
+    with TestClient(create_app(settings)) as http:
+        headers = authenticate(http, "mira@example.test")
+        form = "/api/v1/review-forms/as-nov-m2-self"
+        version = 1
+        for metric in ["metric-delivery", "metric-quality", "metric-learning"]:
+            saved = http.put(
+                f"{form}/responses/{metric}",
+                headers=headers,
+                json={"version": version, "response_text": "Reviewed my work.", "human_score": 8},
+            )
+            assert saved.status_code == 200, saved.text
+            version = saved.json()["formVersion"]
+        for response_text in ["   ", "I applied the review feedback to my next delivery."]:
+            rejected = http.post(f"{form}/submit", headers=headers, json={"version": version})
+            assert rejected.status_code == 422, rejected.text
+            saved = http.put(
+                f"{form}/responses/reflection",
+                headers=headers,
+                json={"version": version, "response_text": response_text},
+            )
+            assert saved.status_code == 200, saved.text
+            version = saved.json()["formVersion"]
+        accepted = http.post(f"{form}/submit", headers=headers, json={"version": version})
+        assert accepted.status_code == 200, accepted.text
+        assert accepted.json()["coveredWeight"] == "100"
+
+
 def test_review_evidence_links_are_scoped_and_versioned(tmp_path):
     settings = Settings(
         demo_password="synthetic-password-123", seed_file=SEED, runtime_file=tmp_path / "state.json"
@@ -40,9 +93,14 @@ def test_review_evidence_links_are_scoped_and_versioned(tmp_path):
         assert invalid.status_code == 404
         saved = http.put(endpoint, headers=headers, json={**body, "evidence_ids": ["e-manual"]})
         assert saved.status_code == 200, saved.text
-        assert http.put(endpoint, headers=headers, json={**body, "evidence_ids": []}).status_code == 409
+        assert (
+            http.put(endpoint, headers=headers, json={**body, "evidence_ids": []}).status_code
+            == 409
+        )
         current = http.get("/api/v1/reviews/as-nov-m2").json()["forms"][0]
-        response = next(row for row in current["responses"] if row["metric_id"] == "metric-delivery")
+        response = next(
+            row for row in current["responses"] if row["metric_id"] == "metric-delivery"
+        )
         assert response["evidence_ids"] == ["e-manual"]
         headers = authenticate(http, "priya@example.test")
         scoped = http.get("/api/v1/reviews/as-nov-m1").json()

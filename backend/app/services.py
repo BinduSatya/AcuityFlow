@@ -213,12 +213,28 @@ def ticket_view(tables: dict, ticket: dict, join: dict) -> dict:
         "createdBy": ticket.get("created_by"),
         "version": ticket["version"],
         "sourceUrl": ticket.get("source_url"),
-        "sync": "SIMULATED" if ticket.get("connection_id") else "LOCAL",
+        "sync": ticket_sync_mode(tables, ticket),
     }
 
 
+def ticket_sync_mode(tables: dict, ticket: dict) -> str:
+    if not ticket.get("connection_id"):
+        return "LOCAL"
+    connection = find(tables["integration_connections"], ticket["connection_id"])
+    if connection and connection["status"] == "ACTIVE" and connection["provider"] == "github":
+        return "GITHUB" if connection["capabilities"].get("write_tickets") else "GITHUB_READ_ONLY"
+    return "SIMULATED"
+
+
 def update_ticket(
-    store, actor: dict, ticket_id: str, expected_version: int, changes: dict, business_now: datetime
+    store,
+    actor: dict,
+    ticket_id: str,
+    expected_version: int,
+    changes: dict,
+    business_now: datetime,
+    *,
+    github_write=None,
 ) -> dict:
     if not changes:
         raise HTTPException(422, "No changes supplied")
@@ -264,6 +280,10 @@ def update_ticket(
             raise HTTPException(409, "Closed sprint ticket requires an amendment")
         if ticket.get("connection_id"):
             connection = find(tables["integration_connections"], ticket["connection_id"])
+            if connection["status"] == "ACTIVE" and connection["provider"] == "github":
+                if not github_write or not connection["capabilities"].get("write_tickets"):
+                    raise HTTPException(403, "GitHub writes are disabled for this connection")
+                return github_write(tables, actor, ticket, join, changes)
             identity = next(
                 (
                     identity
@@ -381,11 +401,13 @@ def refresh_simulated_project(store, actor: dict, project_id: str, business_now:
         require_project(tables, actor, project_id)
         org_id = actor["organisationId"]
         simulated = {
-            row["id"] for row in tables["integration_connections"]
+            row["id"]
+            for row in tables["integration_connections"]
             if row["organisation_id"] == org_id and row["status"] == "SIMULATED"
         }
         links = {
-            row["connection_id"] for row in tables["project_connections"]
+            row["connection_id"]
+            for row in tables["project_connections"]
             if row["project_id"] == project_id
         } & simulated
         if not links:
@@ -398,8 +420,13 @@ def refresh_simulated_project(store, actor: dict, project_id: str, business_now:
             and row["resource_type"] == "ticket"
         }
         fields = (
-            "title", "description", "canonical_status", "raw_status",
-            "severity", "source_updated_at", "blocker_reason",
+            "title",
+            "description",
+            "canonical_status",
+            "raw_status",
+            "severity",
+            "source_updated_at",
+            "blocker_reason",
         )
         checked = updated = 0
         for join in tables["project_tickets"]:
@@ -414,12 +441,15 @@ def refresh_simulated_project(store, actor: dict, project_id: str, business_now:
             checked += 1
             source_time = source.get("source_updated_at")
             local_time = ticket.get("source_updated_at")
-            if source_time and local_time and (
-                datetime.fromisoformat(source_time) < datetime.fromisoformat(local_time)
+            if (
+                source_time
+                and local_time
+                and (datetime.fromisoformat(source_time) < datetime.fromisoformat(local_time))
             ):
                 continue
             changes = {
-                field: source[field] for field in fields
+                field: source[field]
+                for field in fields
                 if field in source and source[field] != ticket.get(field)
             }
             if not changes:

@@ -10,17 +10,21 @@ from .evidence_service import record_evidence
 from .services import active_project_grant, find, require_project
 
 
-def project_recipients(tables: dict, project_id: str) -> list[str]:
-    active = {employee["id"] for employee in tables["employees"] if employee["status"] == "ACTIVE"}
-    return sorted(
-        {
-            member["employee_id"]
-            for member in tables["project_memberships"]
-            if member["project_id"] == project_id
-            and active_project_grant(member)
-            and member["employee_id"] in active
-        }
-    )
+def project_recipient_roles(tables: dict, project: dict) -> dict[str, str]:
+    active = {
+        employee["id"]
+        for employee in tables["employees"]
+        if employee["organisation_id"] == project["organisation_id"]
+        and employee["status"] == "ACTIVE"
+    }
+    return {
+        member["employee_id"]: member["project_role"]
+        for member in tables["project_memberships"]
+        if member["organisation_id"] == project["organisation_id"]
+        and member["project_id"] == project["id"]
+        and member["employee_id"] in active
+        and active_project_grant(member)
+    }
 
 
 def local_notification(
@@ -129,12 +133,11 @@ def run_job(
         ):
             raise HTTPException(409, "Run the daily check-in job before the report job")
         created = 0
-        recipients = project_recipients(tables, project_id)
+        recipients = project_recipient_roles(tables, project)
         if job_type == "DAILY_REPORT":
-            recipients = sorted(
-                set(recipients)
-                | {
-                    membership["employee_id"]
+            recipients.update(
+                {
+                    membership["employee_id"]: "ADMIN"
                     for membership in tables["memberships"]
                     if membership["organisation_id"] == actor["organisationId"]
                     and membership["role"] == "ADMIN"
@@ -142,7 +145,7 @@ def run_job(
                 }
             )
         dashboard = project_dashboard(tables, actor, project_id, business_now)
-        for recipient_id in recipients:
+        for recipient_id, role in sorted(recipients.items()):
             if job_type == "DAILY_CHECKIN":
                 existing = next(
                     (
@@ -194,16 +197,6 @@ def run_job(
                     business_now,
                 )
             else:
-                role = next(
-                    (
-                        membership["role"]
-                        for membership in tables["memberships"]
-                        if membership["employee_id"] == recipient_id
-                        and membership["organisation_id"] == actor["organisationId"]
-                        and membership["status"] == "ACTIVE"
-                    ),
-                    "CONTRIBUTOR",
-                )
                 own = [
                     ticket
                     for ticket in dashboard["tickets"]

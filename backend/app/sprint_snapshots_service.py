@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 from fastapi import HTTPException
 
 from .audit_service import append_audit
-from .delivery import calculate_capacity
+from .delivery import active_worklogs, calculate_capacity
 from .services import find, require_project
 from .sprint_service import sprint_rows
 
@@ -58,7 +58,7 @@ def capture_snapshot(store, actor: dict, sprint_id: str, business_now: datetime)
         )
         burned = sum(
             row["minutes"]
-            for row in tables["worklogs"]
+            for row in active_worklogs(tables)
             if row.get("sprint_id") == sprint_id and row["work_date"] <= local_date.isoformat()
         )
         capacity = sum(

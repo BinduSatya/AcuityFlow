@@ -1,5 +1,7 @@
 # Backend audit — 3 December 2026
 
+> **Historical audit:** the initial decision table below predates later implementation and is not a current task/status list. Use [backend progress](backend-progress.md) for implementation status and [PRD traceability](product-requirements.md) for current requirements and gaps.
+
 > **Current reconciliation:** This audit began before implementation and the table below records initial decisions. The live frontend now calls identity, dashboard, manual ticket assignment/comments, jobs, check-ins/reports, evidence/retrospectives, deterministic AI, review template/cycle creation, forms and private exports in addition to the original ticket/sync calls. `backend/tests/test_contract.py` checks those live paths against generated OpenAPI. The backend remains incomplete against the pasted prompt; see `docs/backend-progress.md` for current gaps. Existing frontend changes were preserved.
 
 ## Repository findings

@@ -350,9 +350,44 @@ def decide_leave_cancellation(
         return leave
 
 
-def create_worklog(store, actor: dict, ticket_id: str, work_date: date, minutes: int, note: str):
+def active_worklogs(tables: dict) -> list[dict]:
+    superseded = {
+        row.get("supersedes_id") for row in tables["worklogs"] if row.get("supersedes_id")
+    }
+    return [row for row in tables["worklogs"] if row["id"] not in superseded]
+
+
+def _worklog_sprint(tables: dict, project_ticket_id: str, work_date: date) -> dict | None:
+    memberships = [
+        member
+        for member in tables["sprint_tickets"]
+        if member["project_ticket_id"] == project_ticket_id and member.get("removed_at") is None
+    ]
+    return next(
+        (
+            find(tables["sprints"], member["sprint_id"])
+            for member in memberships
+            if find(tables["sprints"], member["sprint_id"])["start_date"]
+            <= work_date.isoformat()
+            <= find(tables["sprints"], member["sprint_id"])["end_date"]
+        ),
+        None,
+    )
+
+
+def create_worklog(
+    store,
+    actor: dict,
+    ticket_id: str,
+    work_date: date,
+    minutes: int,
+    note: str,
+    kind: str = "WORK",
+):
     if minutes <= 0 or minutes > 1440:
         raise HTTPException(422, "Invalid work minutes")
+    if kind not in {"WORK", "PR"}:
+        raise HTTPException(422, "Invalid worklog kind")
     with store.transaction() as tables:
         _, join = project_ticket(tables, actor, ticket_id)
         assignees = {
@@ -362,21 +397,7 @@ def create_worklog(store, actor: dict, ticket_id: str, work_date: date, minutes:
         }
         if actor["role"] != "ADMIN" and actor["employeeId"] not in assignees:
             require_project(tables, actor, join["project_id"], manage=True)
-        memberships = [
-            s
-            for s in tables["sprint_tickets"]
-            if s["project_ticket_id"] == join["id"] and s.get("removed_at") is None
-        ]
-        sprint = next(
-            (
-                find(tables["sprints"], s["sprint_id"])
-                for s in memberships
-                if find(tables["sprints"], s["sprint_id"])["start_date"]
-                <= work_date.isoformat()
-                <= find(tables["sprints"], s["sprint_id"])["end_date"]
-            ),
-            None,
-        )
+        sprint = _worklog_sprint(tables, join["id"], work_date)
         if sprint and sprint["state"] == "CLOSED":
             raise HTTPException(409, "Closed sprint worklog requires amendment")
         row = {
@@ -387,13 +408,14 @@ def create_worklog(store, actor: dict, ticket_id: str, work_date: date, minutes:
             "employee_id": actor["employeeId"],
             "work_date": work_date.isoformat(),
             "minutes": minutes,
-            "kind": "WORK",
+            "kind": kind,
             "external_worklog_id": None,
             "source": "ACUITYFLOW",
             "note": note,
             "version": 1,
             "supersedes_id": None,
             "approved_by": None,
+            "created_by": actor["employeeId"],
         }
         tables["worklogs"].append(row)
         append_audit(
@@ -425,3 +447,124 @@ def create_worklog(store, actor: dict, ticket_id: str, work_date: date, minutes:
             "SELF_REPORTED",
         )
         return row
+
+
+def update_worklog(
+    store,
+    actor: dict,
+    worklog_id: str,
+    expected_version: int,
+    changes: dict,
+    business_now: datetime,
+) -> dict:
+    allowed = {"work_date", "minutes", "kind", "note"}
+    if not changes or not set(changes) <= allowed:
+        raise HTTPException(422, "Invalid worklog changes")
+    if "minutes" in changes and (
+        not isinstance(changes["minutes"], int) or not 0 < changes["minutes"] <= 1440
+    ):
+        raise HTTPException(422, "Invalid work minutes")
+    if "kind" in changes and changes["kind"] not in {"WORK", "PR"}:
+        raise HTTPException(422, "Invalid worklog kind")
+    if "note" in changes and not isinstance(changes["note"], str):
+        raise HTTPException(422, "Invalid worklog note")
+
+    with store.transaction() as tables:
+        current = next((row for row in tables["worklogs"] if row["id"] == worklog_id), None)
+        if not current or current["organisation_id"] != actor["organisationId"]:
+            raise HTTPException(404, "Worklog not found")
+        if current not in active_worklogs(tables):
+            raise HTTPException(409, "Worklog revision has been superseded")
+        if current["version"] != expected_version:
+            raise HTTPException(409, "Worklog version conflict")
+        ticket, join = project_ticket(tables, actor, current["ticket_id"])
+        if actor["employeeId"] != current["employee_id"] and actor["role"] != "ADMIN":
+            require_project(tables, actor, join["project_id"], manage=True)
+        old_sprint = find(tables["sprints"], current["sprint_id"]) if current["sprint_id"] else None
+        if old_sprint and old_sprint["state"] == "CLOSED":
+            raise HTTPException(409, "Closed sprint worklog requires amendment")
+
+        work_date = changes.get("work_date", date.fromisoformat(current["work_date"]))
+        if not isinstance(work_date, date):
+            raise HTTPException(422, "Invalid work date")
+        sprint = _worklog_sprint(tables, join["id"], work_date)
+        if sprint and sprint["state"] == "CLOSED":
+            raise HTTPException(409, "Closed sprint worklog requires amendment")
+        revised = {
+            **current,
+            **changes,
+            "id": str(uuid4()),
+            "work_date": work_date.isoformat(),
+            "sprint_id": sprint["id"] if sprint else None,
+            "version": current["version"] + 1,
+            "supersedes_id": current["id"],
+            "updated_by": actor["employeeId"],
+        }
+        tables["worklogs"].append(revised)
+        append_audit(
+            tables,
+            actor["organisationId"],
+            actor["employeeId"],
+            "WORKLOG_UPDATED",
+            "worklog",
+            revised["id"],
+            before={
+                "work_date": current["work_date"],
+                "minutes": current["minutes"],
+                "kind": current["kind"],
+            },
+            after={
+                "work_date": revised["work_date"],
+                "minutes": revised["minutes"],
+                "kind": revised["kind"],
+                "supersedes_id": current["id"],
+            },
+            occurred_at=business_now,
+        )
+        occurred_at = datetime.combine(
+            work_date,
+            time(12),
+            tzinfo=ZoneInfo(find(tables["projects"], join["project_id"])["timezone"]),
+        )
+        record_evidence(
+            tables,
+            actor["organisationId"],
+            current["employee_id"],
+            join["project_id"],
+            revised["sprint_id"],
+            ticket["id"],
+            "WORKLOG",
+            occurred_at,
+            "worklogs",
+            revised["id"],
+            revised["version"],
+            f"Worklog revision records {revised['minutes']} minutes ({revised['kind']}) on ticket {ticket['id']}; impact is not inferred from time alone.",
+            "SELF_REPORTED",
+        )
+        return revised
+
+
+def worklog_history(store, actor: dict, worklog_id: str) -> list[dict]:
+    tables = store.snapshot()["tables"]
+    target = next((row for row in tables["worklogs"] if row["id"] == worklog_id), None)
+    if not target or target["organisation_id"] != actor["organisationId"]:
+        raise HTTPException(404, "Worklog not found")
+    _, join = project_ticket(tables, actor, target["ticket_id"])
+    if target["employee_id"] != actor["employeeId"] and actor["role"] != "ADMIN":
+        require_project(tables, actor, join["project_id"], manage=True)
+
+    ids = {worklog_id}
+    while True:
+        additions = {
+            row["id"]
+            for row in tables["worklogs"]
+            if row["organisation_id"] == actor["organisationId"]
+            and (row.get("supersedes_id") in ids or row["id"] in ids)
+        }
+        if additions <= ids:
+            break
+        ids.update(additions)
+    return sorted(
+        (row for row in tables["worklogs"] if row["id"] in ids),
+        key=lambda row: (row["version"], row["id"]),
+    )
