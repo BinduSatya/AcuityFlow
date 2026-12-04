@@ -7,7 +7,7 @@ from fastapi import HTTPException
 
 from .analytics import project_dashboard
 from .evidence_service import record_evidence
-from .services import find, require_project
+from .services import active_project_grant, find, require_project
 
 
 def project_recipients(tables: dict, project_id: str) -> list[str]:
@@ -17,7 +17,7 @@ def project_recipients(tables: dict, project_id: str) -> list[str]:
             member["employee_id"]
             for member in tables["project_memberships"]
             if member["project_id"] == project_id
-            and member.get("valid_to") is None
+            and active_project_grant(member)
             and member["employee_id"] in active
         }
     )

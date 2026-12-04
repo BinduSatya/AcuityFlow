@@ -7,7 +7,7 @@ from fastapi import HTTPException
 
 from .audit_service import append_audit
 from .evidence_service import record_evidence
-from .services import find, project_ticket, require_project
+from .services import active_project_grant, find, project_ticket, require_project
 
 
 def days_between(start: date, end: date):
@@ -89,7 +89,7 @@ def set_sprint_capacity(
         if not any(
             row["project_id"] == project["id"]
             and row["employee_id"] == employee_id
-            and row.get("valid_to") is None
+            and active_project_grant(row)
             for row in tables["project_memberships"]
         ):
             raise HTTPException(404, "Active project employee not found")
@@ -202,26 +202,35 @@ def create_leave(
         return row
 
 
+def can_decide_leave(tables: dict, actor: dict, leave: dict) -> bool:
+    if (
+        leave["organisation_id"] != actor["organisationId"]
+        or leave["employee_id"] == actor["employeeId"]
+    ):
+        return False
+    if actor["role"] == "ADMIN":
+        return True
+    if actor["role"] != "MANAGER":
+        return False
+    current = datetime.now(UTC)
+    return any(
+        assignment["organisation_id"] == actor["organisationId"]
+        and assignment["employee_id"] == leave["employee_id"]
+        and assignment["manager_employee_id"] == actor["employeeId"]
+        and datetime.fromisoformat(assignment["valid_from"]) <= current
+        and (
+            assignment.get("valid_to") is None
+            or current < datetime.fromisoformat(assignment["valid_to"])
+        )
+        for assignment in tables["manager_assignments"]
+    )
+
+
 def _require_leave_decider(tables: dict, actor: dict, leave: dict) -> None:
     if leave["employee_id"] == actor["employeeId"]:
         raise HTTPException(403, "Self approval denied")
-    if actor["role"] not in {"ADMIN", "MANAGER"}:
-        raise HTTPException(403, "Manager or Admin role required")
-    if actor["role"] != "ADMIN":
-        managed = {
-            m["project_id"]
-            for m in tables["project_memberships"]
-            if m["employee_id"] == actor["employeeId"]
-            and m["project_role"] == "MANAGER"
-            and m.get("valid_to") is None
-        }
-        employee_projects = {
-            m["project_id"]
-            for m in tables["project_memberships"]
-            if m["employee_id"] == leave["employee_id"] and m.get("valid_to") is None
-        }
-        if not managed & employee_projects:
-            raise HTTPException(404, "Leave not found")
+    if not can_decide_leave(tables, actor, leave):
+        raise HTTPException(404, "Leave not found")
 
 
 def _recalculate_leave_capacities(tables: dict, leave: dict) -> None:

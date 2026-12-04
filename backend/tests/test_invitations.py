@@ -59,3 +59,40 @@ def test_single_use_local_invitation_activates_non_login_employee(tmp_path):
         )
         assert login.status_code == 200
         assert login.json()["role"] == "CONTRIBUTOR"
+
+
+def test_admin_adds_person_and_issues_invitation(tmp_path):
+    settings = Settings(
+        demo_password="synthetic-password-123", seed_file=SEED, runtime_file=tmp_path / "state.json"
+    )
+    with TestClient(create_app(settings)) as http:
+        headers = authenticate(http)
+        created = http.post(
+            "/api/v1/employees",
+            headers=headers,
+            json={"name": "New Colleague", "email": "NEW@example.test"},
+        )
+        assert created.status_code == 201, created.text
+        person = created.json()
+        assert person["email"] == "new@example.test"
+        assert person["status"] == "NOT_INVITED"
+        assert http.post(
+            "/api/v1/employees",
+            headers=headers,
+            json={"name": "Duplicate", "email": "new@example.test"},
+        ).status_code == 409
+        issued = http.post(
+            "/api/v1/invitations",
+            headers=headers,
+            json={"employee_id": person["id"], "role": "CONTRIBUTOR"},
+        )
+        assert issued.status_code == 201, issued.text
+        visible = http.get("/api/v1/employees").json()
+        assert next(row for row in visible if row["id"] == person["id"])["pendingInvite"] is True
+        accepted = http.post(
+            f"/api/v1/invitations/{issued.json()['demoToken']}/accept",
+            headers=headers,
+            json={"email": "new@example.test", "password": "private-new-password"},
+        )
+        assert accepted.status_code == 200, accepted.text
+        assert http.get("/api/v1/employees").json()[-1]["pendingInvite"] is False

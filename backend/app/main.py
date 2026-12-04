@@ -26,6 +26,7 @@ from .attachments_service import upload as attachment_upload
 from .config import Settings
 from .delivery import (
     calculate_capacity,
+    can_decide_leave,
     create_leave,
     create_worklog,
     decide_leave,
@@ -38,6 +39,7 @@ from .exports_service import MIME, create_export, get_export
 from .identity_service import (
     accept_invitation,
     complete_password_reset,
+    create_employee,
     inspect_invitation,
     issue_invitation,
     request_password_reset,
@@ -75,6 +77,7 @@ from .reviews_service import (
 )
 from .security import token_digest
 from .services import (
+    active_project_grant,
     actor_from_session,
     find,
     login,
@@ -116,6 +119,12 @@ class InvitationIssue(BaseModel):
     model_config = ConfigDict(extra="forbid")
     employee_id: str
     role: str
+
+
+class EmployeeCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=160)
+    email: str = Field(min_length=3, max_length=320)
 
 
 class InvitationAccept(BaseModel):
@@ -602,7 +611,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         membership["project_id"] == project["id"]
                         and membership["employee_id"] == principal["employeeId"]
                         and membership["project_role"] == "MANAGER"
-                        and membership.get("valid_to") is None
+                        and active_project_grant(membership)
                         for membership in tables["project_memberships"]
                     )
                     else "CONTRIBUTOR",
@@ -656,12 +665,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             projects = {
                 m["project_id"]
                 for m in tables["project_memberships"]
-                if m["employee_id"] == principal["employeeId"] and m.get("valid_to") is None
+                if m["employee_id"] == principal["employeeId"] and active_project_grant(m)
             }
             visible = {
                 m["employee_id"]
                 for m in tables["project_memberships"]
-                if m["project_id"] in projects and m.get("valid_to") is None
+                if m["project_id"] in projects and active_project_grant(m)
             }
             visible.add(principal["employeeId"])
         return [
@@ -670,6 +679,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "name": e["display_name"],
                 "email": e["corporate_email"],
                 "status": e["status"],
+                "pendingInvite": any(
+                    invitation["employee_id"] == e["id"]
+                    and invitation["organisation_id"] == principal["organisationId"]
+                    and invitation["state"] == "ISSUED"
+                    and not invitation.get("revoked_at")
+                    and not invitation.get("accepted_at")
+                    for invitation in tables["invitations"]
+                ),
                 "role": next(
                     (
                         membership["role"]
@@ -684,6 +701,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             for e in tables["employees"]
             if e["id"] in visible
         ]
+
+    @app.post("/api/v1/employees", status_code=201)
+    def employee_create(
+        payload: EmployeeCreate, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        return create_employee(db, principal, payload.name, payload.email)
 
     @app.get("/api/v1/tickets")
     def tickets(
@@ -791,6 +814,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ):
         with db.transaction() as tables:
             require_project(tables, principal, payload.project_id)
+            if "severity" in payload.model_fields_set:
+                require_project(tables, principal, payload.project_id, manage=True)
             project = find(tables["projects"], payload.project_id)
             if project["provider_type"] != "manual":
                 raise HTTPException(409, "Remote ticket creation is not enabled")
@@ -811,6 +836,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "due_at": None,
                 "source_url": None,
                 "created_at": business_now().isoformat(),
+                "created_by": principal["employeeId"],
                 "source_updated_at": None,
                 "version": 1,
                 "extra": {},
@@ -1043,17 +1069,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 if e["organisation_id"] == principal["organisationId"]
             }
         elif principal["role"] == "MANAGER":
-            managed = {
-                m["project_id"]
-                for m in tables["project_memberships"]
-                if m["employee_id"] == principal["employeeId"]
-                and m["project_role"] == "MANAGER"
-                and m.get("valid_to") is None
-            }
             visible = {
-                m["employee_id"]
-                for m in tables["project_memberships"]
-                if m["project_id"] in managed and m.get("valid_to") is None
+                row["employee_id"]
+                for row in tables["leave_requests"]
+                if can_decide_leave(tables, principal, row)
             }
             visible.add(principal["employeeId"])
         else:
@@ -1064,6 +1083,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 for key, value in row.items()
                 if key != "note" or row["employee_id"] == principal["employeeId"]
             }
+            | {"canDecide": can_decide_leave(tables, principal, row)}
             for row in tables["leave_requests"]
             if row["employee_id"] in visible
         ]
