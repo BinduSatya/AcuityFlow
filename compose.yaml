@@ -25,6 +25,8 @@ services:
   db:
     image: pgvector/pgvector:pg16@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f
     restart: unless-stopped
+    ports:
+      - "127.0.0.1:5432:5432"
     environment:
       POSTGRES_DB: acuityflow
       POSTGRES_USER: acuity_admin
