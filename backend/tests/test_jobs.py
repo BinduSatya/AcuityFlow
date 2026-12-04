@@ -1,0 +1,123 @@
+from fastapi.testclient import TestClient
+
+from app.config import Settings
+from app.main import create_app
+from tests.test_core import SEED, authenticate
+
+
+def test_local_jobs_deduplicate_and_scope_reports(tmp_path):
+    settings = Settings(
+        demo_password="synthetic-password-123", seed_file=SEED, runtime_file=tmp_path / "state.json"
+    )
+    with TestClient(create_app(settings)) as http:
+        headers = authenticate(http, "priya@example.test")
+        report_request = {
+            "project_id": "proj-gh",
+            "job_type": "DAILY_REPORT",
+            "local_date": "2026-12-03",
+        }
+        assert (
+            http.post("/api/v1/jobs/run-now", headers=headers, json=report_request).status_code
+            == 409
+        )
+        checkin_request = {**report_request, "job_type": "DAILY_CHECKIN"}
+        first = http.post("/api/v1/jobs/run-now", headers=headers, json=checkin_request)
+        assert first.status_code == 200, first.text
+        again = http.post("/api/v1/jobs/run-now", headers=headers, json=checkin_request)
+        assert again.json()["deduplicated"] is True
+        assert again.json()["id"] == first.json()["id"]
+        report_run = http.post("/api/v1/jobs/run-now", headers=headers, json=report_request)
+        assert report_run.status_code == 200, report_run.text
+        assert report_run.json()["created"] > 0
+        headers = authenticate(http, "mira@example.test")
+        reports = http.get("/api/v1/reports?project_id=proj-gh").json()
+        assert len(reports) == 1
+        assert reports[0]["recipient_id"] == "emp-c1"
+        assert reports[0]["facts"]["checkinState"] == "SUBMITTED"
+        notifications = http.get("/api/v1/notifications").json()
+        assert all(item["recipient_id"] == "emp-c1" for item in notifications)
+        assert http.get(f"/api/v1/jobs/{report_run.json()['id']}").status_code == 404
+
+
+def test_checkin_submit_preserves_prior_draft(tmp_path):
+    settings = Settings(
+        demo_password="synthetic-password-123", seed_file=SEED, runtime_file=tmp_path / "state.json"
+    )
+    with TestClient(create_app(settings)) as http:
+        headers = authenticate(http, "leo@example.test")
+        checkins = http.get("/api/v1/checkins?project_id=proj-gh").json()
+        if not checkins:
+            headers = authenticate(http, "priya@example.test")
+            http.post(
+                "/api/v1/jobs/run-now",
+                headers=headers,
+                json={
+                    "project_id": "proj-gh",
+                    "job_type": "DAILY_CHECKIN",
+                    "local_date": "2026-12-03",
+                },
+            )
+            headers = authenticate(http, "leo@example.test")
+            checkins = http.get("/api/v1/checkins?project_id=proj-gh").json()
+        checkin = next(row for row in checkins if row["state"] == "DRAFT")
+        submitted = http.post(
+            f"/api/v1/checkins/{checkin['id']}/submit",
+            headers=headers,
+            json={
+                "version": checkin["version"],
+                "summary": "Worked on the validation fix",
+                "non_ticket_notes": "Helped with review",
+                "tomorrow_plan": "Run tests",
+            },
+        )
+        assert submitted.status_code == 200, submitted.text
+        assert submitted.json()["state"] == "SUBMITTED"
+        assert (
+            http.post(
+                f"/api/v1/checkins/{checkin['id']}/submit",
+                headers=headers,
+                json={"version": checkin["version"], "summary": "Overwrite"},
+            ).status_code
+            == 409
+        )
+        assert any(
+            row["checkin_id"] == checkin["id"]
+            for row in http.app.state.store.snapshot()["tables"]["checkin_versions"]
+        )
+
+
+def test_late_checkin_creates_report_revision(tmp_path):
+    settings = Settings(
+        demo_password="synthetic-password-123", seed_file=SEED, runtime_file=tmp_path / "state.json"
+    )
+    with TestClient(create_app(settings)) as http:
+        headers = authenticate(http, "priya@example.test")
+        base = {"project_id": "proj-gh", "local_date": "2026-12-03"}
+        http.post(
+            "/api/v1/jobs/run-now", headers=headers, json={**base, "job_type": "DAILY_CHECKIN"}
+        )
+        first = http.post(
+            "/api/v1/jobs/run-now", headers=headers, json={**base, "job_type": "DAILY_REPORT"}
+        )
+        assert first.status_code == 200, first.text
+        headers = authenticate(http, "leo@example.test")
+        draft = next(
+            row
+            for row in http.get("/api/v1/checkins?project_id=proj-gh").json()
+            if row["state"] == "DRAFT"
+        )
+        http.post(
+            f"/api/v1/checkins/{draft['id']}/submit",
+            headers=headers,
+            json={"version": draft["version"], "summary": "Completed validation work"},
+        )
+        headers = authenticate(http, "priya@example.test")
+        revised = http.post(
+            "/api/v1/jobs/run-now", headers=headers, json={**base, "job_type": "DAILY_REPORT"}
+        )
+        assert revised.status_code == 200, revised.text
+        assert revised.json()["deduplicated"] is False
+        headers = authenticate(http, "leo@example.test")
+        reports = http.get("/api/v1/reports?project_id=proj-gh").json()
+        assert [report["version"] for report in reports] == [1, 2]
+        assert reports[-1]["facts"]["checkinState"] == "SUBMITTED"

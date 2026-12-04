@@ -1,0 +1,126 @@
+from fastapi.testclient import TestClient
+
+from app.config import Settings
+from app.main import create_app
+from tests.test_core import SEED, authenticate
+
+
+def fill_form(http, headers, form_id, scores):
+    version = 1
+    for metric_id, score in scores.items():
+        saved = http.put(
+            f"/api/v1/review-forms/{form_id}/responses/{metric_id}",
+            headers=headers,
+            json={
+                "version": version,
+                "response_text": "Work and impact are described in linked evidence.",
+                "human_score": score,
+                "rationale": "Human assessment with examples",
+            },
+        )
+        assert saved.status_code == 200, saved.text
+        version = saved.json()["formVersion"]
+    submitted = http.post(
+        f"/api/v1/review-forms/{form_id}/submit", headers=headers, json={"version": version}
+    )
+    assert submitted.status_code == 200, submitted.text
+
+
+def test_multi_reviewer_approval_and_period_evidence(tmp_path):
+    settings = Settings(
+        demo_password="synthetic-password-123", seed_file=SEED, runtime_file=tmp_path / "state.json"
+    )
+    with TestClient(create_app(settings)) as http:
+        headers = authenticate(http, "mira@example.test")
+        evidence = http.get("/api/v1/reviews/as-nov-m1/evidence").json()
+        assert {item["id"] for item in evidence} == {"e-130", "e-manual", "e-retro"}
+        draft = http.post(
+            "/api/v1/reviews/as-nov-m1/field-draft?metric_id=metric-delivery", headers=headers
+        )
+        assert draft.status_code == 200, draft.text
+        assert "e-142" not in draft.json()["draftText"]
+        assert draft.json()["suggestedScore"] is None
+        detail = http.get("/api/v1/reviews/as-nov-m2").json()
+        assert all(form["form_type"] == "SELF" for form in detail["forms"])
+        headers = authenticate(http, "daniel@example.test")
+        assert all(
+            form["form_type"] == "MANAGER"
+            for form in http.get("/api/v1/reviews/as-nov-m2").json()["forms"]
+        )
+        headers = authenticate(http, "mira@example.test")
+        fill_form(
+            http,
+            headers,
+            "as-nov-m2-self",
+            {"metric-delivery": 8, "metric-quality": 7, "metric-learning": 8},
+        )
+
+        headers = authenticate(http, "priya@example.test")
+        manager_evidence = http.get("/api/v1/reviews/as-nov-m1/evidence").json()
+        assert {item["id"] for item in manager_evidence} == {"e-130", "e-retro"}
+        assert http.get("/api/v1/reviews/as-nov-m2").status_code == 404
+        fill_form(
+            http,
+            headers,
+            "as-nov-m1-manager",
+            {"metric-delivery": 8, "metric-quality": 7, "metric-learning": 8},
+        )
+
+        headers = authenticate(http, "daniel@example.test")
+        assert any(
+            item["content_ref"] == "as-nov-m2-self"
+            for item in http.get("/api/v1/notifications", headers=headers).json()
+        )
+        manager_evidence = http.get("/api/v1/reviews/as-nov-m2/evidence").json()
+        assert {item["id"] for item in manager_evidence} == {"e-manual"}
+        assert any(
+            form["form_type"] == "SELF"
+            for form in http.get("/api/v1/reviews/as-nov-m2").json()["forms"]
+        )
+        fill_form(
+            http,
+            headers,
+            "as-nov-m2-manager",
+            {"metric-delivery": 7, "metric-quality": 7, "metric-learning": 8},
+        )
+
+        headers = authenticate(http)
+        assert any(
+            item["content_ref"] == "as-nov-m2-manager"
+            for item in http.get("/api/v1/notifications", headers=headers).json()
+        )
+        approved = http.post(
+            "/api/v1/review-cycles/cycle-nov/results/emp-c1/approve",
+            headers=headers,
+            json={
+                "final_score": 7.5,
+                "rationale": "Reviewed both manager submissions and evidence",
+            },
+        )
+        assert approved.status_code == 200, approved.text
+        result = approved.json()
+        assert result["consolidated_manager_score"] > 0
+        assert result["final_score"] == 7.5
+        published = http.post(f"/api/v1/reviews/results/{result['id']}/publish", headers=headers)
+        assert published.status_code == 200, published.text
+        assert published.json()["published_at"]
+        assert (
+            http.post(
+                f"/api/v1/reviews/results/{result['id']}/publish", headers=headers
+            ).status_code
+            == 409
+        )
+
+        headers = authenticate(http, "mira@example.test")
+        assert http.get(f"/api/v1/reviews/results/{result['id']}").status_code == 200
+        assert any(
+            item["content_ref"] == result["id"] for item in http.get("/api/v1/notifications").json()
+        )
+        assert (
+            http.put(
+                "/api/v1/review-forms/as-nov-m2-self/responses/metric-delivery",
+                headers=headers,
+                json={"version": 5, "response_text": "Change", "human_score": 10},
+            ).status_code
+            == 409
+        )

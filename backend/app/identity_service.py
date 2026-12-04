@@ -1,0 +1,281 @@
+from datetime import datetime, timedelta
+from uuid import uuid4
+
+from fastapi import HTTPException
+
+from .audit_service import append_audit
+from .security import hash_password, token, token_digest, verify_password
+from .services import find, now
+
+ROLES = {"ADMIN", "MANAGER", "CONTRIBUTOR"}
+
+
+def issue_invitation(store, actor: dict, employee_id: str, role: str) -> dict:
+    if actor["role"] != "ADMIN":
+        raise HTTPException(403, "Admin invitation required")
+    if role not in ROLES:
+        raise HTTPException(422, "Invalid role")
+    plaintext = token()
+    with store.transaction() as tables:
+        employee = find(tables["employees"], employee_id)
+        if (
+            not employee
+            or employee["organisation_id"] != actor["organisationId"]
+            or employee["status"] not in {"ACTIVE", "NOT_INVITED", "INVITED"}
+        ):
+            raise HTTPException(404, "Employee not found")
+        if any(
+            row["employee_id"] == employee_id
+            and row["organisation_id"] == actor["organisationId"]
+            and row["status"] == "ACTIVE"
+            for row in tables["memberships"]
+        ):
+            raise HTTPException(409, "Employee already has active membership")
+        pending = next(
+            (
+                row
+                for row in tables["invitations"]
+                if row["employee_id"] == employee_id
+                and row["organisation_id"] == actor["organisationId"]
+                and row["state"] == "ISSUED"
+                and not row.get("revoked_at")
+                and not row.get("accepted_at")
+            ),
+            None,
+        )
+        if pending:
+            raise HTTPException(409, "An active invitation already exists")
+        invitation = next(
+            (
+                row
+                for row in tables["invitations"]
+                if row["employee_id"] == employee_id and row["state"] == "NOT_ISSUED"
+            ),
+            None,
+        )
+        if not invitation:
+            invitation = {
+                "id": str(uuid4()),
+                "organisation_id": actor["organisationId"],
+                "employee_id": employee_id,
+            }
+            tables["invitations"].append(invitation)
+        invitation.update(
+            {
+                "email": employee["corporate_email"].casefold(),
+                "intended_role": role,
+                "token_hash": token_digest(plaintext),
+                "expires_at": (now() + timedelta(days=7)).isoformat(),
+                "accepted_at": None,
+                "revoked_at": None,
+                "invited_by": actor["employeeId"],
+                "state": "ISSUED",
+            }
+        )
+        append_audit(
+            tables,
+            actor["organisationId"],
+            actor["employeeId"],
+            "INVITATION_ISSUED",
+            "invitation",
+            invitation["id"],
+            after={"employee_id": employee_id, "role": role},
+        )
+        return {
+            "id": invitation["id"],
+            "employeeId": employee_id,
+            "email": invitation["email"],
+            "role": role,
+            "expiresAt": invitation["expires_at"],
+            "demoToken": plaintext,
+            "delivery": "LOCAL_ONLY",
+        }
+
+
+def invitation_for_token(tables: dict, plaintext: str) -> dict:
+    digest = token_digest(plaintext)
+    invitation = next(
+        (row for row in tables["invitations"] if row.get("token_hash") == digest), None
+    )
+    if (
+        not invitation
+        or invitation["state"] != "ISSUED"
+        or invitation.get("revoked_at")
+        or invitation.get("accepted_at")
+        or not invitation.get("expires_at")
+        or now() >= datetime.fromisoformat(invitation["expires_at"])
+    ):
+        raise HTTPException(404, "Invitation unavailable")
+    return invitation
+
+
+def inspect_invitation(store, plaintext: str) -> dict:
+    tables = store.snapshot()["tables"]
+    invitation = invitation_for_token(tables, plaintext)
+    organisation = find(tables["organisations"], invitation["organisation_id"])
+    employee = find(tables["employees"], invitation["employee_id"])
+    return {
+        "organisationName": organisation["name"],
+        "employeeName": employee["display_name"],
+        "email": invitation["email"],
+        "role": invitation["intended_role"],
+        "expiresAt": invitation["expires_at"],
+    }
+
+
+def accept_invitation(store, plaintext: str, email: str, password: str) -> dict:
+    password_hash = hash_password(password)
+    with store.transaction() as tables:
+        invitation = invitation_for_token(tables, plaintext)
+        if invitation["email"].casefold() != email.strip().casefold():
+            raise HTTPException(403, "Invitation email mismatch")
+        employee = find(tables["employees"], invitation["employee_id"])
+        if not employee or employee["status"] not in {"ACTIVE", "NOT_INVITED", "INVITED"}:
+            raise HTTPException(409, "Employee inactive")
+        user = next(
+            (
+                row
+                for row in tables["users"]
+                if row["email"].casefold() == invitation["email"].casefold()
+            ),
+            None,
+        )
+        if user:
+            if user["status"] != "ACTIVE" or not verify_password(
+                password, user.get("password_hash")
+            ):
+                raise HTTPException(401, "Existing account password required")
+        else:
+            user = {
+                "id": str(uuid4()),
+                "email": invitation["email"],
+                "password_hash": password_hash,
+                "verified_at": now().isoformat(),
+                "status": "ACTIVE",
+            }
+            tables["users"].append(user)
+        if any(
+            row["employee_id"] == employee["id"]
+            and row["organisation_id"] == invitation["organisation_id"]
+            and row["status"] == "ACTIVE"
+            for row in tables["memberships"]
+        ):
+            raise HTTPException(409, "Membership already active")
+        membership = {
+            "id": str(uuid4()),
+            "organisation_id": invitation["organisation_id"],
+            "user_id": user["id"],
+            "employee_id": employee["id"],
+            "role": invitation["intended_role"],
+            "status": "ACTIVE",
+        }
+        tables["memberships"].append(membership)
+        employee["status"] = "ACTIVE"
+        invitation["state"] = "ACCEPTED"
+        invitation["accepted_at"] = now().isoformat()
+        invitation["token_hash"] = None
+        append_audit(
+            tables,
+            invitation["organisation_id"],
+            employee["id"],
+            "INVITATION_ACCEPTED",
+            "invitation",
+            invitation["id"],
+            after={"employee_id": employee["id"], "role": membership["role"]},
+        )
+        return {
+            "employeeId": employee["id"],
+            "organisationId": invitation["organisation_id"],
+            "role": membership["role"],
+            "status": "ACCEPTED",
+        }
+
+
+def request_password_reset(store, email: str) -> dict:
+    """Issue a local-only demo token; no email or external delivery occurs."""
+    plaintext = token()
+    with store.transaction() as tables:
+        user = next(
+            (
+                row
+                for row in tables["users"]
+                if row["email"].casefold() == email.strip().casefold() and row["status"] == "ACTIVE"
+            ),
+            None,
+        )
+        if not user:
+            return {"status": "REQUEST_ACCEPTED", "delivery": "LOCAL_ONLY", "demoToken": None}
+        membership = next(
+            (
+                row
+                for row in tables["memberships"]
+                if row["user_id"] == user["id"] and row["status"] == "ACTIVE"
+            ),
+            None,
+        )
+        if not membership:
+            return {"status": "REQUEST_ACCEPTED", "delivery": "LOCAL_ONLY", "demoToken": None}
+        stamp = now()
+        for prior in tables["password_reset_tokens"]:
+            if prior["user_id"] == user["id"] and prior["state"] == "ISSUED":
+                prior["state"] = "REVOKED"
+                prior["revoked_at"] = stamp.isoformat()
+        tables["password_reset_tokens"].append(
+            {
+                "id": str(uuid4()),
+                "organisation_id": membership["organisation_id"],
+                "user_id": user["id"],
+                "token_digest": token_digest(plaintext),
+                "expires_at": (stamp + timedelta(minutes=30)).isoformat(),
+                "state": "ISSUED",
+                "created_at": stamp.isoformat(),
+                "used_at": None,
+                "revoked_at": None,
+            }
+        )
+        return {"status": "REQUEST_ACCEPTED", "delivery": "LOCAL_ONLY", "demoToken": plaintext}
+
+
+def complete_password_reset(store, plaintext: str, password: str) -> dict:
+    if len(password) < 12:
+        raise HTTPException(422, "Password must have at least 12 characters")
+    hashed = hash_password(password)
+    with store.transaction() as tables:
+        digest = token_digest(plaintext)
+        reset = next(
+            (row for row in tables["password_reset_tokens"] if row["token_digest"] == digest),
+            None,
+        )
+        stamp = now()
+        if (
+            not reset
+            or reset["state"] != "ISSUED"
+            or datetime.fromisoformat(reset["expires_at"]) <= stamp
+        ):
+            raise HTTPException(404, "Password reset token unavailable")
+        user = find(tables["users"], reset["user_id"])
+        if not user or user["status"] != "ACTIVE":
+            raise HTTPException(404, "Account unavailable")
+        user["password_hash"] = hashed
+        reset["state"] = "USED"
+        reset["used_at"] = stamp.isoformat()
+        reset["token_digest"] = None
+        membership_ids = {
+            row["id"] for row in tables["memberships"] if row["user_id"] == user["id"]
+        }
+        for session in tables["auth_sessions"]:
+            if session["membership_id"] in membership_ids and not session.get("revoked_at"):
+                session["revoked_at"] = stamp.isoformat()
+        for membership in tables["memberships"]:
+            if membership["user_id"] == user["id"]:
+                append_audit(
+                    tables,
+                    membership["organisation_id"],
+                    membership["employee_id"],
+                    "PASSWORD_RESET_COMPLETED",
+                    "user",
+                    user["id"],
+                    after={"sessions_revoked": True},
+                    occurred_at=stamp,
+                )
+        return {"status": "PASSWORD_UPDATED", "sessionsRevoked": True}
