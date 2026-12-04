@@ -1,0 +1,114 @@
+x-backend: &backend
+  image: ${ACUITY_BACKEND_IMAGE:-acuityflow-backend:local}
+  build: ./backend
+
+x-db-connection: &db-connection
+  DATABASE_URL: postgresql://
+  PGHOST: db
+  PGDATABASE: acuityflow
+
+x-runtime: &runtime
+  <<: *db-connection
+  APP_ENV: ${APP_ENV:-development}
+  LEGACY_API_ENABLED: ${LEGACY_API_ENABLED:-true}
+  COOKIE_SECURE: ${COOKIE_SECURE:-false}
+  CLOCK_MODE: ${CLOCK_MODE:-fixed}
+  S3_ENABLED: ${S3_ENABLED:-false}
+  S3_BUCKET: ${S3_BUCKET:-${S3_STATE_BUCKET:-}}
+  AWS_REGION: ${AWS_REGION:-${AWS_DEFAULT_REGION:-${S3_REGION:-}}}
+  S3_KMS_KEY_ID: ${S3_KMS_KEY_ID:-}
+  AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+  AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+  AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
+
+services:
+  db:
+    image: pgvector/pgvector:pg16@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5432:5432"
+    environment:
+      POSTGRES_DB: acuityflow
+      POSTGRES_USER: acuity_admin
+      POSTGRES_PASSWORD: ${ACUITY_POSTGRES_PASSWORD:?Set ACUITY_POSTGRES_PASSWORD}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+      ACUITY_MIGRATE_PASSWORD: ${ACUITY_MIGRATE_PASSWORD:?Set ACUITY_MIGRATE_PASSWORD}
+      ACUITY_API_PASSWORD: ${ACUITY_API_PASSWORD:?Set ACUITY_API_PASSWORD}
+      ACUITY_WORKER_PASSWORD: ${ACUITY_WORKER_PASSWORD:?Set ACUITY_WORKER_PASSWORD}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+      - ./backend/deploy/init-postgres.sh:/docker-entrypoint-initdb.d/10-acuityflow.sh:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "acuity_admin", "-d", "acuityflow"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    <<: *backend
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      <<: *db-connection
+      PGUSER: acuity_migrate
+      PGPASSWORD: ${ACUITY_MIGRATE_PASSWORD:?Set ACUITY_MIGRATE_PASSWORD}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    <<: *backend
+    restart: unless-stopped
+    environment:
+      <<: *runtime
+      PGUSER: acuity_api
+      PGPASSWORD: ${ACUITY_API_PASSWORD:?Set ACUITY_API_PASSWORD}
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:5173}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-}
+      SESSION_SIGNING_SECRET: ${SESSION_SIGNING_SECRET:-}
+      SESSION_TTL_MINUTES: ${SESSION_TTL_MINUTES:-480}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-}
+      GITHUB_APP_ID: ${GITHUB_APP_ID:-}
+      GITHUB_PRIVATE_KEY: ${GITHUB_PRIVATE_KEY:-}
+      GITHUB_PRIVATE_KEY_PATH: ${GITHUB_PRIVATE_KEY_PATH:-}
+      GITHUB_INSTALLATION_ID: ${GITHUB_INSTALLATION_ID:-}
+      GITHUB_ORG: ${GITHUB_ORG:-}
+    ports:
+      - "127.0.0.1:${ACUITY_API_PORT:-8000}:8000"
+    volumes:
+      - files:/app/data/runtime
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+
+  worker:
+    <<: *backend
+    command: ["python", "-m", "app.worker"]
+    restart: unless-stopped
+    stop_grace_period: 60s
+    environment:
+      <<: *runtime
+      PGUSER: acuity_worker
+      PGPASSWORD: ${ACUITY_WORKER_PASSWORD:?Set ACUITY_WORKER_PASSWORD}
+      SCHEDULER_INTERVAL_SECONDS: ${SCHEDULER_INTERVAL_SECONDS:-60}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-}
+      GITHUB_APP_ID: ${GITHUB_APP_ID:-}
+      GITHUB_PRIVATE_KEY: ${GITHUB_PRIVATE_KEY:-}
+      GITHUB_PRIVATE_KEY_PATH: ${GITHUB_PRIVATE_KEY_PATH:-}
+      GITHUB_INSTALLATION_ID: ${GITHUB_INSTALLATION_ID:-}
+      GITHUB_ORG: ${GITHUB_ORG:-}
+    volumes:
+      - files:/app/data/runtime
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  postgres:
+  files:

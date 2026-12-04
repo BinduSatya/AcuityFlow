@@ -1,0 +1,126 @@
+﻿ACUITYFLOW  /  ENGINEERING HANDOVER  /  MVP
+Data architecture setup guide
+AcuityFlow MVP  |  Infrastructure owner runbook  |  04 December 2026
+1. Deployment overview and prerequisites
+Vercel hosts the frontend only. HTTPS requests and provider webhooks reach Nginx on EC2, which proxies to FastAPI on loopback. PostgreSQL 16 + pgvector and a supervised Python polling worker run on the same EC2 instance. S3 stores raw payloads, files, reports and restricted database backups. No RDS, Lambda, EventBridge, Redis, SQS or Secrets Manager is required in this proposed deployment.
+Proposed: Ubuntu 24.04 LTS, Mumbai ap-south-1, t3.large (2 vCPU, 8 GiB) or equivalent, encrypted 50–100 GiB gp3 data disk; size after load testing. Single host is not highly available. Use separate staging and production environments, AWS MFA, budget alerts, domain and Vercel access. Owner provisions resources; developer supplies tested code, migrations, service files and acceptance evidence.
+2. Provision EC2 and networking
+* AWS EC2 → Launch instance → Ubuntu LTS, instance type as above, VPC with public subnet and internet gateway route. Attach encrypted EBS data volume; use Elastic IP or stable DNS for API. Enable IMDSv2 and attach scoped IAM instance profile.
+* Security group: inbound 443 from internet; 80 only for redirect/ACME; SSH 22 only from approved administrator IP or use SSM with no SSH. No inbound 5432 or 8000. Outbound HTTPS for S3, providers, AI and package updates; DNS as needed.
+* Create DNS A record api.example.com to Elastic IP; ensure Vercel frontend origin is known. Use a non-root deployment account and restrict sudo. Patch OS regularly.
+sudo apt update && sudo apt upgrade -y
+sudo apt install -y docker.io nginx python3-venv postgresql-client certbot python3-certbot-nginx
+sudo systemctl enable --now docker nginx
+Mount the new encrypted data disk at /srv/acuityflow-data; verify device with lsblk, format only a new empty volume, mount by UUID in /etc/fstab and verify reboot. Never format an existing database volume. Set ownership for container PostgreSQL UID; verify with image documentation.
+3. Start PostgreSQL and initialize schema
+Developer confirms pinned pgvector PostgreSQL 16 image and matching image digest. Create /etc/acuityflow/postgres.env (root-owned 0600) with POSTGRES_DB=acuityflow, POSTGRES_USER=acuity_admin, POSTGRES_PASSWORD=<strong generated password>. Do not commit file. Example Docker deployment; persist volume outside container.
+sudo docker run -d --name acuity-postgres --restart unless-stopped \
+ --env-file /etc/acuityflow/postgres.env \
+ -p 127.0.0.1:5432:5432 \
+ -v /srv/acuityflow-data/pg:/var/lib/postgresql/data \
+ pgvector/pgvector:pg16
+sudo docker exec -it acuity-postgres psql -U acuity_admin -d acuityflow
+SELECT name,default_version FROM pg_available_extensions
+WHERE name IN ('vector','pgcrypto','btree_gist');
+SELECT version();
+Developer creates separate non-superuser migration owner, API and worker roles with least privilege. Runtime cannot create schema or disable triggers. Use SCRAM password authentication; local loopback only; configure TLS with verified certificates for any future remote database connection. Execute Alembic once using migration role, with extensions pre-created by admin if required. The SQL file is a fresh-start baseline, not an upgrade for populated databases; do not execute both raw SQL and equivalent Alembic revision.
+SELECT table_schema,count(*) FROM information_schema.tables
+WHERE table_type='BASE TABLE' AND table_schema IN
+('people','work','integration','review','intelligence','ops')
+GROUP BY table_schema ORDER BY table_schema;
+Expect people 11, work 9, integration 4, review 5, intelligence 5, ops 6; Alembic metadata is extra. Test all new constraints and rollback on disposable database. Verify 5432 is not reachable externally.
+4. S3 and EC2 IAM
+* Create private general purpose bucket per environment; globally unique name. Block all public access; bucket-owner-enforced ownership, versioning and SSE-KMS (or approved encryption), deny insecure transport.
+* Prefixes: raw/github/, raw/jira/, raw/azure-devops/, files/, reports/. Optional dedicated backup bucket or backups/postgres/ restricted prefix; no migration folder. Raw expiry 90 days proposed; files/reports per approved policy, noncurrent versions and multipart lifecycle reviewed.
+* EC2 IAM role trust ec2.amazonaws.com; attach instance profile with only required GetObject/PutObject and narrowly scoped ListBucket prefixes, KMS encrypt/decrypt where required; separate backup permissions. No permanent AWS keys in environment variables. If SSM used, add scoped managed-instance permissions.
+* Configure S3 CORS only for exact frontend origins and required methods/headers when using presigned uploads. Test anonymous denial, scoped role access, encryption, checksums and presigned URLs.
+5. Deploy FastAPI and configure Vercel
+Clone approved release to /opt/acuityflow, create a virtual environment, install pinned dependencies, run migrations as dedicated operator. Create separate /etc/acuityflow/api.env and worker.env with restricted permissions, DATABASE_URL (separate DB login), AWS_REGION, S3_BUCKET, signing keys, provider credentials and AI keys as needed. No secrets in frontend environment or logs. Use systemd services with dedicated OS accounts and root-owned EnvironmentFile. Example service; paths and module names developer confirms.
+[Unit]
+Description=AcuityFlow API
+After=network-online.target docker.service
+[Service]
+User=acuityflow
+WorkingDirectory=/opt/acuityflow
+EnvironmentFile=/etc/acuityflow/api.env
+ExecStart=/opt/acuityflow/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000
+Restart=on-failure
+[Install]
+WantedBy=multi-user.target
+Save as /etc/systemd/system/acuityflow-api.service. Nginx site configuration example (replace hostname); enable site, test, reload, obtain TLS cert via certbot. Configure proxy timeouts and body limits; use presigned S3 for large uploads.
+server {
+   listen 80;
+   server_name api.example.com;
+   location / {
+       proxy_pass http://127.0.0.1:8000;
+       proxy_set_header Host $host;
+       proxy_set_header X-Forwarded-Proto $scheme;
+       proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+   }
+}
+sudo nginx -t && sudo systemctl reload nginx
+sudo certbot --nginx -d api.example.com
+sudo systemctl daemon-reload
+sudo systemctl enable --now acuityflow-api
+Vercel frontend project → Environment Variables → public API base URL (e.g. NEXT_PUBLIC_API_URL=https://api.example.com if Next.js). Redeploy. Configure API CORS allowlist for actual frontend domains, credential/cookie and CSRF policy if using cookies. No PostgreSQL or AWS credentials on Vercel. Test HTTPS health endpoint, login, authenticated calls and denied origin/access.
+6. Continuous background worker
+Developer supplies python -m worker.main, with polling, lease renewal, checkpointing, backoff, dead-letter state, graceful termination and periodic scheduling. Install systemd unit similar to API, with worker.env and ExecStart=/opt/acuityflow/.venv/bin/python -m worker.main. Start one process initially. No Lambda or EventBridge needed; disable previously provisioned schedules only after confirming no outstanding jobs or other dependencies.
+sudo systemctl daemon-reload
+sudo systemctl enable --now acuityflow-worker
+sudo systemctl status acuityflow-api acuityflow-worker
+sudo journalctl -u acuityflow-worker -n 100 --no-pager
+Enqueue safe test job, confirm pending → running → succeeded. Kill worker during staging job and verify expired lease recovery, retry limit, dead state and duplicate webhook behavior. Run two workers in staging to test SKIP LOCKED. Monitor heartbeat, queue age and dead jobs.
+7. Provider setup, backup and operations
+GitHub App webhook points to HTTPS EC2 API, not Vercel. Configure least-privilege issues/PR/checks/content permissions as required, signature secret and installation credentials; test initial and incremental sync. Jira/ADO adapters follow provider-specific auth. AI key stays server-side; approve models, vector dimension, budget and data policy.
+Self-managed PostgreSQL requires explicit backups. Schedule daily pg_dump custom-format via systemd timer, store encrypted in restricted S3 backup bucket/prefix, verify checksum and upload success. Prefer dedicated backup role, protected temporary directory and cleanup after successful upload. Example run as authorized backup operator; credentials via protected pgpass or equivalent.
+umask 077
+backup="/var/tmp/acuity-$(date -u +%Y%m%dT%H%M%SZ).dump"
+pg_dump -h 127.0.0.1 -U acuity_backup -Fc -f "$backup" acuityflow
+# Only after successful dump: upload with scoped instance role
+aws s3 cp "$backup" "s3://<backup-bucket>/backups/postgres/prod/"
+Install AWS CLI for backup; production script must fail fast (set -euo pipefail), verify remote object and checksum before cleanup. Backup roles need read access to all required data; capture role/grant definitions separately without password hashes. Restore with pg_restore to isolated database using same extensions; validate counts and application workflows. Daily backup implies up to 24h data loss; agree RPO/RTO, add WAL archiving if required. EBS snapshots complement but do not replace consistent backups.
+Install CloudWatch agent or approved monitoring for RAM/disk/logs; monitor CPU, disk free, DB connections, query latency, API errors, worker heartbeat, queue age, dead jobs and backup freshness. Set log retention, budget alarms and patch window. Single EC2 host shares CPU, memory and failure domain; scale instance/disk first, then move DB or worker to separate hosts if needed.
+8. Release checklist
+People and handover
+Use SERIALIZABLE transactions with retry on SQLSTATE 40001 for every role, membership, project department and handover mutation; lock affected users/projects in stable order. Set unit_kind to actual org unit kind. The composite FK prevents false classification; exclusion blocks overlap even for different departments. Current/future project memberships and department leads require continuous department coverage; managers/leads require MANAGER. Admin responsibility requires a completed emergency handover with same scope, incoming Admin, Admin requester, effective time and reason. Normal handover requires acceptance by replacement plus submitted required feedback; close/open assignments atomically. Emergency: revoke access, close assignments, reassign unfinished feedback, audit actor and reason. Validate historical/backdated changes in service (the deferred guard checks current/future intervals). Maintain one responsible manager for active projects; exclusion enforces at most one, service enforces existence. Do not allow clients to write handover state or emergency marker directly.
+Work integrity
+Supply project_id on sprint_items and any work_entry linked to a sprint or item. Composite foreign keys reject cross-project links. approved_by cannot equal user_id. In the same transaction validate actor, historical membership, sprint dates, approval authority and permitted state transitions. Project-wide leave may have no project only when not linked to sprint/item. Test real concurrent writes and direct SQL rejection.
+Review integrity
+Insert a new publication row with kind=publication, state=published, submitted_at and positive revision. Lock review row; write frozen scores, answers, rationale and scope, link exact evidence/recipients, then set publication_id in same transaction. Composite FK enforces same review, kind and state; trigger prevents publication updates/deletes and pointer downgrade or clearing. Parent references stay within review. Store frozen evidence and recipient snapshot in publication JSON; validate child links, authorization and immutable historical evidence in service; do not allow mutable child links to redefine past published results. Corrections create a higher revision; prior versions remain accessible according to permissions. Admin alone publishes; test denied draft/other-review pointers and direct update/delete.
+AI and worker release gates
+Resolve authorized IDs before vector retrieval; constrain SQL candidate rows before ranking and prompt construction, recheck citations. AI writes require explicit user confirmation bound to actor, exact payload, expiry and idempotency key; recheck permissions at execution. Worker claims via SKIP LOCKED, commits lease before I/O, checkpoints, finalizes only with current token; retries with jitter, sweeps exhausted leases and reconciles remote effects. Duplicate delivery uses dedupe key; test crash after upload, remote success, lease expiry and concurrent claims. No release until tests pass.
+* HTTPS and auth tested from Vercel; DB not publicly reachable; IAM and S3 deny tests passed.
+* 40 tables and new SQL constraints tested; reviewed Alembic version and restore evidence recorded.
+* Provider sync, retries, AI scopes and all review tests passed; backup restored successfully.
+* Document release commit, resource IDs, environment variable names, rollback procedure, owners and remaining risks; no secrets in shared handover.
+Assumptions: same EC2 instance for API, PostgreSQL and worker; one company per deployment; fresh database. Size, backup cadence, RPO/RTO and worker settings proposed. No resources provisioned; commands and DDL require staging validation.
+________________
+
+
+RBAC extension | 40-table baseline
+Four new tables in people; no new schemas or infrastructure. The original 36 business tables and earlier integrity constraints remain. The former people.users.role column is removed; people.memberships.role remains a scoped assignment type, and intelligence.messages.role remains a chat sender type.
+37 / people.roles
+Role catalog. Built-in ADMIN, MANAGER and EMPLOYEE are protected identities; custom roles (e.g. HR) can be inserted without DDL. Active flag disables custom roles; code is stable. Role does not establish project membership.
+38 / people.permissions
+Catalog of implemented action keys. Unique code and description identify a capability; new keys only become functional when a backend endpoint implements them. No implicit wildcard access.
+39 / people.user_roles
+Many-to-many dated role assignments. Foreign keys identify user, role and assigning actor. Half-open intervals support historical grants; exclusion prevents overlapping grants of the same role. Different roles may overlap. Revoke by ending an assignment, not deleting history. NULL assigned_by reserved for controlled bootstrap.
+40 / people.role_permissions
+Many-to-many capability mapping. Unique role/permission pair prevents duplicate grants. granted_by records actor; audit grant/revoke in ops.history. Deleting a mapping removes capability immediately for future authorization checks.
+Authorization and lifecycle rules
+Deny by default: check authenticated active account, current permission, target membership/scope and workflow constraints. Effective permissions are the union of active roles; no permission bypasses scope. Formal review and publication require ADMIN identity as well as action permission. Emergency takeover requires ADMIN, handover.emergency and matching completed handover. Ordinary manager/lead requires MANAGER and matching department; ADMIN is excluded from ordinary manager assignment even if also MANAGER. Custom HR is not automatically a manager or formal reviewer.
+Use server-side permissions on every request, job, report, S3 presign and AI retrieval/write. Never trust frontend roles or stale JWT role claims. Recheck on execution and before sensitive writes; revoke sessions or invalidate authorization cache on changes. Frontend receives effective capabilities from /me and hides controls only for UX.
+Only active ADMIN with rbac.manage may mutate roles/assignments/mappings. Reserve built-in role grants and privileged permission delegation to the controlled Admin workflow; prohibit self-escalation and removing the final usable Admin. Audit actor, target, before/after and reason in ops.history. Lock affected users/scopes and serialize RBAC mutations with responsibility transitions (e.g. transaction advisory lock shared by both workflows); use the same lock order everywhere. SQL guards alone do not establish actor identity or prevent concurrent write skew.
+Role eligibility guard uses a single role interval covering the remaining responsibility interval; adjacent grants are not automatically merged. Revoke or downgrade only after transferring/closing affected responsibilities in the same transaction. Historical role assignment and permission-change audit must be retained; current role_permissions is not a full historical permission snapshot. Custom role deactivation and grant deletion must be audited.
+Bootstrap one active Admin through an operator-only transaction: insert people.users with required profile/status and secure identity, then insert people.user_roles for ADMIN using its seeded role ID. No default password. NULL assigned_by is allowed only for this bootstrap; restrict DB credentials and document the actor in ops.history. Seeded permissions are a proposed starter matrix; approve scope and permission coverage before release.
+Initial role / permission matrix
+ADMIN: rbac.manage, org.manage, project.manage, work.read, work.write, work.approve, review.feedback, review.formal, review.publish, review.read, handover.emergency, integration.manage, report.read, ai.read, ai.write, audit.read
+MANAGER: project.manage, work.read, work.write, work.approve, review.feedback, review.read, report.read, ai.read, ai.write
+EMPLOYEE: work.read, work.write, review.read, review.self, report.read, ai.read, ai.write
+Owner setup and validation
+* Use updated companion SQL through reviewed Alembic revision; on an existing DB, back up and request a separate migration that seeds roles, backfills user_roles from users.role, replaces trigger functions and only then removes old column. Never rerun fresh DDL on populated DB.
+* Verify 40 application tables: people 11, work 9, integration 4, review 5, intelligence 5, ops 6. Verify three seeded roles and starter permission mappings. Bootstrap Admin via controlled operator command supplied by developer; confirm login, /me and audit event.
+* Grant API/worker only required table privileges; restrict RBAC mutation to trusted authorization service/API path and never expose SQL to clients. Database accounts are separate from application roles. Keep migration owner distinct. No secrets in Vercel; same EC2, S3, IAM, backups and worker setup.
+* Staging gate: run all RBAC and earlier integrity regression tests, verify revoked access promptly, test final Admin safeguards and restore a backup containing RBAC tables. Approve role matrix and release only after developer demonstrates tests.
+Validation status: proposed fresh baseline; not executed against PostgreSQL in this environment. Backend authorization, concurrent transaction discipline, last-Admin protection and deployment tests remain required.
+AcuityFlow  •  Internal implementation guide

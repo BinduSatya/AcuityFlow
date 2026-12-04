@@ -40,6 +40,11 @@ SCHEMES = {
     },
 }
 DOMAIN_ERROR = {"$ref": "#/components/schemas/DomainError"}
+NATIVE_PUBLIC = {
+    "/api/v2/auth/login",
+    "/api/v2/auth/password-reset",
+    "/api/v2/invitations/accept",
+}
 
 
 @lru_cache(maxsize=1)
@@ -128,6 +133,43 @@ def _error_responses(operation: dict):
         }
 
 
+def _native_security(schema: dict, components: dict) -> None:
+    native = {
+        path: operations
+        for path, operations in schema["paths"].items()
+        if path.startswith("/api/v2/")
+    }
+    if not native:
+        return
+    components["securitySchemes"].update(
+        {
+            "NativeSessionCookie": {
+                "type": "apiKey",
+                "in": "cookie",
+                "name": "af_native_session",
+            },
+            "NativeCsrfHeader": {
+                "type": "apiKey",
+                "in": "header",
+                "name": "X-CSRF-Token",
+                "description": "Copy the af_native_csrf cookie into this header.",
+            },
+        }
+    )
+    for path, operations in native.items():
+        for method, operation in operations.items():
+            if path in NATIVE_PUBLIC:
+                operation["security"] = []
+            elif path.endswith("/webhook"):
+                _authentication(operation, "github_webhook", method)
+            else:
+                security = {"NativeSessionCookie": []}
+                if method in WRITE_METHODS:
+                    security["NativeCsrfHeader"] = []
+                operation["security"] = [security]
+            _error_responses(operation)
+
+
 def install_api_contract(app: FastAPI) -> None:
     """Install on a fully registered application. Keep FastAPI's generated input schemas."""
     original_openapi = app.openapi
@@ -141,8 +183,11 @@ def install_api_contract(app: FastAPI) -> None:
         components = schema.setdefault("components", {})
         components.setdefault("securitySchemes", {}).update(SCHEMES)
         components.setdefault("schemas", {}).update(definitions)
+        _native_security(schema, components)
         for route in app.routes:
             if not isinstance(route, APIRoute) or not route.include_in_schema:
+                continue
+            if route.path_format.startswith("/api/v2/"):
                 continue
             name = route.name
             for verb in route.methods:

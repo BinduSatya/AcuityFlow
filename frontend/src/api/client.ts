@@ -1,29 +1,67 @@
-import { env } from '../config/env';
+import { env } from '../config/env.ts';
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string, public details?: unknown, public requestId?: string) {
+  readonly status: number;
+  readonly details?: unknown;
+
+  constructor(status: number, message: string, details?: unknown) {
     super(message);
     this.name = 'ApiError';
+    this.status = status;
+    this.details = details;
   }
 }
 
-export async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  if (env.validationError) throw new Error(env.validationError);
-  if (!path.startsWith('/') || path.startsWith('//')) throw new Error('API path must be relative to the configured base URL.');
-  const csrf = document.cookie.split('; ').find(value => value.startsWith('af_csrf='))?.slice('af_csrf='.length);
-  const response = await fetch(`${env.apiBaseUrl}${path}`, {
-    ...init,
-    headers: { ...(init?.body ? { 'Content-Type': 'application/json' } : {}), ...(csrf ? { 'X-CSRF-Token': decodeURIComponent(csrf) } : {}), ...init?.headers },
-    credentials: 'include',
-  });
-  if (!response.ok) {
-    const details: unknown = await response.json().catch(() => null);
-    const message = typeof details === 'object' && details !== null && 'message' in details && typeof details.message === 'string'
-      ? details.message
-      : typeof details === 'object' && details !== null && 'detail' in details && typeof details.detail === 'string'
-        ? details.detail : `Request failed (${response.status})`;
-    throw new ApiError(response.status, message, details, response.headers.get('x-request-id') ?? undefined);
+async function request(path: string, init: RequestInit = {}) {
+  if (!path.startsWith('/') || path.startsWith('//')) throw new Error('Invalid API path.');
+  const headers = new Headers(init.headers);
+  const method = init.method || 'GET';
+  if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+    const csrf = document.cookie.split(';').map(value => value.trim())
+      .find(value => value.startsWith('af_native_csrf='))?.slice('af_native_csrf='.length);
+    if (csrf) headers.set('X-CSRF-Token', decodeURIComponent(csrf));
   }
-  if (response.status === 204) return undefined as T;
-  return response.json() as Promise<T>;
+  const result = await fetch(`${env.apiBaseUrl}${path}`, { ...init, headers, credentials: 'same-origin' });
+  if (!result.ok) {
+    const details = await result.json().catch(() => null);
+    const validation = Array.isArray(details?.detail) ? details.detail.map(
+      (entry: { loc: string[], msg: string }) => `${entry.loc.slice(1).join('.')}: ${entry.msg}`,
+    ).join('; ') : details?.detail;
+    if (result.status === 401 && !['/me', '/auth/login', '/invitations/accept', '/auth/password-reset'].includes(path)) {
+      window.dispatchEvent(new Event('acuity-session-expired'));
+    }
+    throw new ApiError(result.status, details?.message || validation || `Request failed (${result.status})`, details);
+  }
+  return result;
+}
+
+export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await request(path, init);
+  return response.status === 204 ? undefined as T : response.json();
+}
+
+export function write<T = unknown>(path: string, method: string, data?: unknown) {
+  return api<T>(path, { method, body: data === undefined ? undefined : JSON.stringify(data) });
+}
+
+export async function list<T>(path: string, signal?: AbortSignal): Promise<T[]> {
+  const records: T[] = [];
+  const separator = path.includes('?') ? '&' : '?';
+  const limit = 100;
+  for (let offset = 0; ; offset += limit) {
+    const page = await api<T[]>(`${path}${separator}limit=${limit}&offset=${offset}`, { signal });
+    records.push(...page);
+    if (page.length < limit) return records;
+  }
+}
+
+export async function downloadFile(id: string, filename: string) {
+  const response = await request(`/review-files/${encodeURIComponent(id)}/download`);
+  const objectUrl = URL.createObjectURL(await response.blob());
+  const link = document.createElement('a');
+  link.href = objectUrl;
+  link.download = filename;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
 }

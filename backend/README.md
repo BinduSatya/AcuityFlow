@@ -2,7 +2,74 @@
 
 > **Current status (4 December 2026):** The backend and live workspace support local signup/verification, atomic bulk invitations, password reset, organisation switching, manual project and sprint planning/reopening, ticket assignments/comments/dependencies, explicit remaining effort, leave cancellation, versioned capacity and burndown snapshots, local scheduled check-in/report jobs, deterministic scoped chat with confirmed manual ticket actions, evidence, retrospectives, review template/cycle creation, reviewer exception resolution, scoring, approval/publication, submitted form returns, versioned result corrections, private individual/cycle PDF/DOCX/XLSX exports and image attachments, expired credential/export cleanup, and GitHub issue sync, signed webhooks and optional verified issue writes. Run `python -m pytest -q`, `python -m ruff check .`, and `python -m ruff format --check .` in `backend`; run `npm.cmd test` and `npm.cmd run build` in `frontend`. The full requested backend remains incomplete; see `docs/backend-progress.md`. Signup verification and password reset tokens are shown locally in this development-only demo; they are not emailed.
 
-This JSON-backed local backend reads the immutable supplied seed and writes a separate runtime file. It supports the workflows listed above, along with leave/capacity, worklogs and simulated ticket writes. Simulated writes enter an outbox and become visible after an authorised manager runs local sync. The GitHub adapter contacts GitHub only when explicitly configured and invoked. Do not use this backend in production. Run only one writer process when using the local runtime file.
+The demo reads the immutable supplied seed on first startup. A local launch writes a separate JSON runtime file. Docker Compose uses PostgreSQL. Simulated writes enter an outbox and become visible after an authorised manager runs local sync. The GitHub adapter contacts GitHub when explicitly configured and invoked.
+
+## Docker deployment
+
+Run the following from the repository root. Use distinct generated values and a demo password of at least 12 characters.
+
+```sh
+cp .env.example .env
+# Edit .env before starting the services.
+docker compose up --build -d --wait
+curl -fsS http://localhost:8000/ready
+docker compose ps -a
+```
+
+The API, scheduler, and migration services use the `acuityflow-backend:local` image. Change the image tag with `ACUITY_BACKEND_IMAGE`. Compose waits for PostgreSQL before running `alembic upgrade head` under the migration login. The API starts after migration succeeds, and the leased worker starts after the API is ready. PostgreSQL stays on the Compose network. Nginx on the host can proxy to the API's loopback port. For a hosted demo, configure HTTPS, set `COOKIE_SECURE=true`, set `FRONTEND_ORIGIN` to the exact frontend origin, and point the frontend's same-origin Vercel rewrite at the Nginx endpoint.
+
+On a fresh data volume, PostgreSQL initializes the three extensions and separate login roles for migrations, the API, and the worker. Changes to the password variables after initialization require a corresponding database password rotation. The `postgres` volume holds the database. The `files` volume holds legacy local attachments and exports. `docker compose down` preserves both. A separate Compose project and `ACUITY_API_PORT` give you a fresh demo without touching an existing stack.
+
+### Native API and hosted deployment
+
+The PostgreSQL API exposes native identity, RBAC, projects, handovers, tickets, sprints, work entries, evidence, reviews, and notifications under `/api/v2`. Use `/docs` on the API host for the route contract. The frontend uses this native API and its independently bootstrapped accounts. For a native-only deployment, set `LEGACY_API_ENABLED=false`, `APP_ENV=production`, and `COOKIE_SECURE=true`. Terminate HTTPS on the host reverse proxy and set `FRONTEND_ORIGIN` to the exact origin of a native API client.
+
+Create the first native Admin on a fresh database from the deployment host. The command prompts for the password and records the operator in the audit history.
+
+```sh
+docker compose run --rm --no-deps migrate python -m scripts.bootstrap_admin \
+  --email admin@example.com --employee-no ADMIN-001 \
+  --name "Company Admin" --operator "Deploy operator"
+```
+
+Log in at `POST /api/v2/auth/login`. On native writes, send the `af_native_csrf` cookie value in `X-CSRF-Token`. An Admin creates a department, invites a Manager, assigns the Manager to the department, and creates a project with that Manager as the initial responsible person. The invitation response contains the one-time token for the operator to share privately. Restricted routes recheck the current role grant, capability, and resource scope.
+
+Create a project check-in policy through `PUT /api/v2/projects/{project_id}/checkin-policy`. Use `{"revision":0,"enabled":true,"local_time":"17:00"}` for its first revision. The worker creates deduplicated in-app reminders after the project-local cutoff. Members can read and mark their own notifications through `/api/v2/notifications`.
+
+The scoped sprint dashboard at `/api/v2/sprints/{sprint_id}/dashboard/{view}` provides overview, burndown, ticket, capacity, category, and reviewer views.
+
+### S3 and GitHub configuration
+
+Set `S3_ENABLED=true` along with `S3_BUCKET` and `AWS_REGION`. The backend also accepts `S3_STATE_BUCKET` and `S3_REGION` from an existing environment file. The legacy state-object key is unused. The AWS SDK uses the EC2 instance profile by default and accepts environment credentials for local verification. Set `S3_KMS_KEY_ID` to use a specific customer-managed key. Use a private bucket with public access blocked and versioning enabled.
+
+If the AWS variables are in `backend/.env` and the database passwords are in the root `.env`, run:
+
+```sh
+S3_ENABLED=true docker compose --env-file backend/.env --env-file .env up --build -d --wait
+```
+
+Authorized review images and generated files use private S3 objects with recorded checksums and version IDs. Downloads require API permission for the exact submission or publication. The API decodes and re-encodes permitted image uploads. The legacy API retains local filesystem access when S3 is disabled. Native file routes require S3.
+
+To accept native GitHub issue webhooks, set a dedicated `GITHUB_WEBHOOK_SECRET`, connect a repository to a project via `POST /api/v2/integrations/github/connections`, then configure the GitHub issues webhook at the returned connection's `/webhook` path. Signed payloads are archived before acknowledgment. The worker applies current provider revisions and records conflicts for a scoped Admin decision. Set `GITHUB_TOKEN` for GitHub API polling and outbound writes. Use a repository-scoped token with Issues read permission for polling and Issues write permission for outbound sync. Creating a GitHub issue requires a token that identifies its GitHub user so the worker can verify the author when reconciling an uncertain response. GitHub OAuth application credentials serve a different purpose. Set the token in the backend environment for both the API and worker.
+
+Enable polling on the connection to run the initial import and incremental reconciliation every six hours. An Admin can also queue a run with `POST /api/v2/integrations/github/connections/{connection_id}/sync`. Use `{"full":true}` for a full scan. Inspect the run at `GET /api/v2/integrations/github/connections/{connection_id}/sync/{run_id}`. Archived responses use the configured private bucket.
+
+Enable writes on the connection separately. To publish a native issue or push changes to a linked issue, use `POST /api/v2/integrations/github/connections/{connection_id}/work-items/{item_id}/sync` with the current work item `version`. The worker checks current authorization and compares GitHub and local values against the last agreed version. Use the returned job ID to inspect status at `GET /api/v2/integrations/github/connections/{connection_id}/outbound/{job_id}`. A normal local save updates AcuityFlow. An explicit sync submits a GitHub job.
+
+### Schema and verification
+
+Alembic installs the documented 40 business tables across `people`, `work`, `integration`, `review`, `intelligence`, and `ops`. The migration login runs separately from the API and worker logins. The legacy API uses its compatibility table, while the native API writes the relational tables. The worker leases durable rows in `ops.jobs` and fences updates using the lease token.
+
+```sh
+docker compose run --rm --no-deps migrate alembic current
+docker compose exec -T db psql -U acuity_admin -d acuityflow -c \
+  "SELECT table_schema, count(*) FROM information_schema.tables
+   WHERE table_type = 'BASE TABLE' AND table_schema IN
+     ('people', 'work', 'integration', 'review', 'intelligence', 'ops')
+   GROUP BY table_schema ORDER BY table_schema;"
+```
+
+Integration tests can use a disposable PostgreSQL database via `ACUITY_TEST_JOB_DATABASE_URL` or a running, disposable native API via `ACF_NATIVE_TEST_URL`, `ACF_NATIVE_TEST_EMAIL`, and `ACF_NATIVE_TEST_PASSWORD`. Set `ACF_NATIVE_TEST_S3=true` only for a dedicated test bucket or a test you will clean up. AWS resources require separate lifecycle, backup restore, malware scanning, and access-policy sign-off before production. GitHub sync covers issues. Jira and Azure DevOps parity, PR and commit import, and Bedrock-backed retrieval remain separate release work.
 
 ## Shared JSON state for the Vercel demo
 
@@ -104,7 +171,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
 
 Use `python -m uvicorn` so Uvicorn runs with the active environment's Python. If `deactivate` is not recognized, open a new PowerShell terminal in `backend` and continue with `Resolve-Path .venv`.
 
-The frontend uses the live backend API by default at `http://localhost:8000/api/v1`. Set `VITE_API_BASE_URL` only if the backend runs elsewhere. The former frontend mock mode and fixture data have been removed.
+The standalone JSON server exposes the legacy API. Start the PostgreSQL deployment for the native frontend.
 
 ## Optional GitHub issue import and local scheduler
 
@@ -114,7 +181,7 @@ For new GitHub App connections, follow [GitHub App setup](../docs/github-sign-in
 
 Set `CLOCK_MODE=realtime` and `SCHEDULER_ENABLED=true` to run the single-process local scheduler every `SCHEDULER_INTERVAL_SECONDS` (default 60). It runs due check-ins/reports on project workdays, captures active sprint snapshots, and cleans up expired tokens and one-hour export files. The default fixed demo clock is intended for repeatable tests and walkthroughs. An Admin can trigger the same jobs with `POST /api/v1/jobs/run-due` and cleanup with `POST /api/v1/retention/run-now`. Keep one backend writer process.
 
-The active demo seed has eight accounts: Alex (`admin@example.test`, Admin), Priya (`priya@example.test`, Manager of Nova Demo), Daniel (`daniel@example.test`, Manager of Internal Operations), and five Contributors: Mira, Leo, Sam, Taylor and Jordan. See [frontend sign-ins](../frontend/README.md#local-demo-sign-ins) for every email. Every contributor belongs to both projects. The password is never copied into the seed. If a runtime file exists from an earlier run, it retains the old accounts and password hashes until explicitly reset.
+The active demo seed has eight accounts: Alex (`admin@example.test`, Admin), Priya (`priya@example.test`, Manager of Nova Demo), Daniel (`daniel@example.test`, Manager of Internal Operations), and five Contributors: Mira, Leo, Sam, Taylor and Jordan. See [legacy demo accounts](../docs/frontend-demo.md) for the walkthrough. Every contributor belongs to both projects. The password is never copied into the seed. If a runtime file exists from an earlier run, it retains the old accounts and password hashes until explicitly reset.
 
 ## Verify
 

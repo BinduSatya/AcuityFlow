@@ -1,0 +1,15 @@
+**
+!app/
+!app/*.py
+!scripts/
+!scripts/*.py
+!data/
+!data/seed/
+!data/seed/acuityflow_demo_8_users.json
+!migrations/
+!migrations/env.py
+!migrations/versions/
+!migrations/versions/*.py
+!migrations/versions/*.sql
+!alembic.ini
+!requirements.lock

@@ -3,8 +3,11 @@ import json
 import os
 import tempfile
 import threading
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
+from typing import Protocol
+
+from .config import Settings
 
 REFERENCE_TABLES = {
     "employees": {"organisation_id": "organisations"},
@@ -108,23 +111,38 @@ def validate(data: dict) -> None:
                 raise ValueError(f"{name}/{row['id']}: missing organisation")
 
 
+class Store(Protocol):
+    def snapshot(self) -> dict: ...
+
+    def transaction(self) -> AbstractContextManager[dict]: ...
+
+
+def load_dataset(source: Path) -> dict:
+    with source.open(encoding="utf-8") as stream:
+        data = json.load(stream)
+    validate(data)
+    return data
+
+
+def initial_dataset(seed: Path, demo_password: str) -> dict:
+    from .security import hash_password
+
+    data = load_dataset(seed)
+    for user in data["tables"]["users"]:
+        if user["status"] == "ACTIVE" and user["password_hash"] is None:
+            user["password_hash"] = hash_password(demo_password)
+    return data
+
+
 class JsonStore:
     def __init__(self, seed: Path, runtime: Path, demo_password: str):
-        self.seed = seed
         self.runtime = runtime
         self.lock = threading.RLock()
-        source = runtime if runtime.exists() else seed
-        with source.open(encoding="utf-8") as stream:
-            data = json.load(stream)
-        validate(data)
-        if not runtime.exists():
-            from .security import hash_password
-
-            for user in data["tables"]["users"]:
-                if user["status"] == "ACTIVE" and user["password_hash"] is None:
-                    user["password_hash"] = hash_password(demo_password)
-            self._save(data)
-        self.data = data
+        if runtime.exists():
+            self.data = load_dataset(runtime)
+        else:
+            self.data = initial_dataset(seed, demo_password)
+            self._save(self.data)
 
     def _save(self, data: dict) -> None:
         self.runtime.parent.mkdir(parents=True, exist_ok=True)
@@ -151,3 +169,19 @@ class JsonStore:
             validate(working)
             self._save(working)
             self.data = working
+
+
+@contextmanager
+def open_store(settings: Settings, *, bootstrap: bool = True):
+    seed = settings.absolute(settings.seed_file)
+    if not settings.database_url:
+        yield JsonStore(seed, settings.absolute(settings.runtime_file), settings.demo_password)
+        return
+
+    from .postgres_store import PostgresStore
+
+    with PostgresStore(settings.database_url) as store:
+        if bootstrap:
+            store.bootstrap(seed, settings.demo_password)
+        validate(store.snapshot())
+        yield store

@@ -1,0 +1,156 @@
+﻿ACUITYFLOW  /  ENGINEERING HANDOVER  /  MVP
+Backend developer implementation handover
+AcuityFlow MVP  |  Implementation contract  |  04 December 2026
+1. Scope and ownership
+Implement the data layer using the revised 40-table baseline. Source of truth: AcuityFlow_EC2_RBAC_MVP_DDL_and_S3.docx; AcuityFlow_EC2_RBAC_MVP_DDL.sql. Fresh-start SQL; no production execution claimed.
+* Vercel hosts the frontend only. HTTPS requests and provider webhooks reach Nginx on EC2, which proxies to FastAPI on loopback. PostgreSQL 16 + pgvector and a supervised Python polling worker run on the same EC2 instance. S3 stores raw payloads, files, reports and restricted database backups. No RDS, Lambda, EventBridge, Redis, SQS or Secrets Manager is required in this proposed deployment.
+* One company per deployment; no legacy import. GitHub first, then Jira and Azure DevOps through common adapters; feature parity remains required.
+* Infrastructure owner provisions networking, database, IAM, bucket and runtime environments. Backend developer owns migrations, code, tests, provider integration, job handlers and release evidence.
+* Proposed defaults: one supervised worker, 2–5 second idle poll, 150-second initial lease with renewal, six-hour reconciliation, vector(1536), 90-day raw retention (approval required).
+Deliverables to return
+* Version-controlled SQLAlchemy models and reviewed Alembic revisions; reproducible local setup; OpenAPI contract and environment variable template without secrets.
+* Working API, systemd service definitions or equivalent container deployment, shared provider adapters, automated tests and CI release workflow; documented permissions matrix, sync conflicts, dashboard formulas and review transitions.
+* Staging demo, migration test output, load-test results, operational runbook and known gaps. Do not mark a feature complete just because its table exists.
+________________
+
+
+2. Repository and database foundation
+app/
+ api/  core/  db/  models/  schemas/  repositories/
+ services/  integrations/  jobs/  security/
+worker/main.py
+deploy/{nginx,systemd}/
+migrations/versions/
+tests/{unit,integration,e2e}/
+requirements.txt  alembic.ini  .env.example
+* Use shared Python modules for API and worker; pin dependencies: fastapi, sqlalchemy[asyncio], asyncpg, alembic, pgvector, pydantic-settings, boto3, httpx, pytest. Add authentication and report dependencies as needed.
+* Local PostgreSQL via pgvector/pgvector:pg16; create an empty database and run the companion DDL in a disposable test database first. Convert baseline into one reviewed Alembic revision (remove outer BEGIN/COMMIT when Alembic owns the transaction; execute statements individually). Do not also apply raw SQL to the same production database.
+* Model all six schemas with schema-qualified FKs, UUIDs, timestamptz, JSONB and vector(1536); map partial unique indexes and exclusion constraints. Configure Alembic include_schemas and target_metadata; manually review generated revisions.
+* Separate API, worker and migration roles. PostgreSQL binds loopback/private container network. Use bounded pools, per-request sessions and explicit transactions. Worker owns its own connection pool; close on shutdown. No public DB access.
+* Implement updated_at, optimistic version and HTTP 409 on stale updates. Apply mandatory hardening appendix in revised SQL through Alembic; map new columns and composite FKs. Append-only evidence/history/snapshots and typed JSONB validation remain required.
+Acceptance
+Fresh database upgrade to head succeeds; all 40 tables, extensions, FKs, indexes and temporal constraints present; test upgrade and rollback on disposable DB; application role cannot perform DDL. Test transaction rollback and concurrent stale update.
+________________
+
+
+3. People and work modules
+People: 11 tables
+* users: employee/login lifecycle, status and identity (roles via user_roles); choose SSO or hashed local passwords. auth_tokens: store only token digests, expiry, revocation; never plaintext.
+* org_units: typed department/team/designation with validated hierarchy; projects: department and calendar references. memberships: dated unit/project assignments, role and history. Query as-of date rather than current role for historical metrics.
+* handovers and handover_requirements: manager transition request, checklist, acceptance and emergency override. Close old membership and open new membership atomically; prevent concurrent managers and invalid effective dates. Audit actor/reason.
+Work: 9 tables
+* work_items: tickets and action items; work_assignments: dated ownership; work_links: dependencies and relationships; work_comments: author, content and integration linkage. Validate project scope and prevent invalid links.
+* sprints: lifecycle and capacity rules; sprint_items: historical inclusion/removal; work_entries: worklog, check-in, leave and allocation. Validate units, working calendar, dates and overlap rules.
+* sprint_snapshots: immutable versioned metrics; retrospectives: structured observations and actions with stable entry IDs. Carry open actions into later sprints without duplicating tickets.
+API and acceptance
+Suggested routes: /users, /org-units, /projects, /memberships, /handovers, /work-items, /sprints, /work-entries, /retrospectives. Provide pagination, filters and optimistic updates. Test transfer history, manager replacement, sprint movements, leave, comments, action carryover and cross-project access denial.
+________________
+
+
+4. Integration and S3 workflows
+* connections: provider/account configuration and secret_ref (environment credential identifier, not secret); external_identities: verified mappings to employees; external_records: structured provider entities, raw pointer and agreed_data; external_links: relationships such as repo-project, PR-commit and issue links.
+* GitHub App: least-privilege repository permissions, installation token refresh, signature verification against original webhook bytes, event allowlist and delivery ID. Never trust sender-provided employee IDs. Jira/ADO implement equivalent authentication and verification capabilities supported by provider.
+* Inbound: verify → compress original bytes → put S3 object with checksum → DB transaction upserts durable receipt/job → return 2xx only after success. Duplicate delivery uses unique dedupe_key; object key deterministic. On failure return retryable response; reconcile orphan objects.
+* Worker: fetch pages with bounded timeouts, persist cursors/checkpoints; normalize stable provider IDs, timestamps and repo scope. Upsert by connection/kind/external_id; ignore older events or reconcile when order is uncertain. Store PR/commit/review/CI metadata and link relations.
+* Outbound: write local mutation + job atomically; compare local/provider values with agreed_data; if both changed, create conflict job and require explicit resolution. Avoid echo loops; reconcile remote success after timeout before repeating non-idempotent writes.
+* S3: raw/{provider}/{connection}/{date}/{run}/{page}.json.gz; raw/github/{connection}/{date}/{delivery}.json.gz; optional diffs/{sha}.patch.gz under connection; files/{uuid}/{filename}; reports/{report_id}/{revision}.pdf (or csv). Use environment bucket and stored version/checksum where supported. A raw page may contain multiple entities.
+* Uploads: issue short presigned URLs after scope check, sanitize names, validate size/type/checksum on finalize, scan before serving. Reports use attachment references. No public object ACLs or bucket listing to users.
+Acceptance
+Initial sync, incremental reconciliation, duplicate and out-of-order webhook, provider rate limit, expired credentials, conflict resolution, crash after remote success, S3 upload failure and unauthorized download all tested. GitHub first; Jira/ADO parity tests before declaring scope done.
+________________
+
+
+5. Durable job worker and scheduler
+Use ops.jobs: kind, state, dedupe_key, payload, attempts, max_attempts, next_run_at, lease_until, lease_token and last_error. Proposed states pending/running/succeeded/dead; conflict jobs may need a separate awaiting_resolution state. Validate transitions centrally. Job payload holds S3 pointer, cursor and minimal identifiers, not credentials.
+WITH picked AS (
+SELECT id FROM ops.jobs
+WHERE ((state='pending' AND next_run_at<=now())
+   OR (state='running' AND lease_until<=now()))
+  AND attempts<max_attempts
+ORDER BY next_run_at,id FOR UPDATE SKIP LOCKED LIMIT 1
+) UPDATE ops.jobs j SET state='running',
+attempts=j.attempts+1, lease_token=gen_random_uuid(),
+lease_until=now()+interval '150 seconds',
+updated_at=now(), version=j.version+1
+FROM picked WHERE j.id=picked.id RETURNING j.*;
+* Claim in a short transaction and commit before external calls. Process one bounded unit; finalize in a new transaction WHERE id=:id AND lease_token=:token AND state=running. If lease lost, do not overwrite newer result. External effects still require idempotency.
+* Retry transient failures with exponential backoff + jitter and provider Retry-After; permanent errors go dead. Sweep expired exhausted jobs to dead. Persist cursor and enqueue next page transactionally with deterministic dedupe. Add index for expired running leases after query-plan test.
+* Run python -m worker.main under systemd with Restart=on-failure. Poll every 2–5 seconds with idle backoff; handle SIGTERM, stop claims and finish/checkpoint current work. Use bounded HTTP timeouts and renew leases for longer jobs. Periodic reconciliation via deduped scheduled jobs or systemd timer; no EventBridge required.
+* Job handlers: webhook, outbound, scheduled reconciliation, evidence/AI, reports, notifications, receipts/attempt audit. Alert on worker process failure, stale heartbeat and job failure independently.
+Acceptance
+Start two worker processes in staging to test concurrent claims. Simulate process kill, expired lease, exhausted retry, duplicate webhook and replay. Verify no lost changes or duplicate remote effects.
+________________
+
+
+6. Reviews, analytics and AI
+Review: 5 tables
+* review_templates: versioned questions/rubrics; review_cycles: independent monthly/semiannual periods; reviews: employee/cycle/admin ownership; review_submissions: feedback, self, formal, publication, acknowledgment, recipient and evidence/goal links; goals: employee objectives and progress.
+* Implement template freeze at cycle creation, eligibility and historical manager coverage, multiple manager feedback, admin-only formal review, explicit publication revision and recipients. Publication is immutable; corrections append a revision. Validate child kinds, parent review and recipient scope. Never infer permission from a JSON flag alone.
+Intelligence: 5 tables
+* evidence: immutable source revisions and historical scope; ai_outputs: summary/risk/suggestion with model and evidence provenance; embeddings: chunk text/vector tied to source revision; conversations and messages: scoped Ask Acuity chat.
+* Capture evidence when business facts change; queue generation idempotently. Redact sensitive raw fields and treat provider text as untrusted input. Retrieve only authorized evidence before ranking or prompt construction; filter project/employee visibility, cite evidence IDs, validate structured model output. AI cannot publish reviews or change scores automatically.
+* Use vector(1536) only with matching model; if changed, plan migration and re-embedding. Keep human review of AI suggestions and fallback when provider is unavailable.
+Dashboard views
+Implement and test v_sprint_overview, v_sprint_burndown_series, v_sprint_ticket_details, v_sprint_member_capacity, v_sprint_category_metrics, v_sprint_reviewer_metrics. Agree formulas, timezone, leave/holiday treatment, reopened items and review attribution; use historical records and immutable snapshot revisions, not current membership. Views are not in baseline SQL; add reviewed migrations.
+________________
+
+
+7. Operations, security and release
+* ops.settings: versioned calendars, categories, policies; history: append-only changes; jobs: durable processing; reports: versioned output and recipients; notifications: delivery state; attachments: S3 object metadata and visibility. Implement audit in the same transaction as mutation.
+* Authorization: deny by default. Admin controls org and formal reviews; managers only authorized project/member scope; employees own permitted work and published reviews. Historical visibility and handover behavior require explicit policy. Enforce on every API, background job, report and vector retrieval; test direct ID access. Consider RLS as defense in depth after role/context design; pooled sessions must not leak identity.
+* API: input validation, pagination, safe error envelopes, correlation IDs, rate limits, CORS allowlist, secure auth cookies or token handling; no sensitive fields in logs. Use environment-specific keys; rotate credentials without logging.
+* CI lint/type/unit tests → real PostgreSQL integration tests → backup/migration dry run → staging → smoke tests → production migration once → restart compatible API and worker services. Never migrate on request or worker startup. Use expand/contract upgrades.
+* Operations: CloudWatch agent and systemd logs for CPU, RAM, disk, database connections, HTTP errors, worker heartbeat, queue age/dead jobs. Log IDs/durations, not secrets. Test off-host backup restore and replay.
+Definition of done / decisions to close
+Deliver tested migrations, OpenAPI, IAM requirements, fixtures, provider setup, systemd/Nginx configuration and staging test report. Confirm auth, scoring, calendars, model, retention, worker settings, backup RPO/RTO and EC2 size with owner.
+Reference documents
+AcuityFlow_EC2_RBAC_MVP_DDL_and_S3.docx; AcuityFlow_EC2_RBAC_MVP_DDL.sql. Proposed routes and states are implementation guidance.
+________________
+
+
+8. Mandatory review remediation and acceptance tests
+People and handover
+Use SERIALIZABLE transactions with retry on SQLSTATE 40001 for every role, membership, project department and handover mutation; lock affected users/projects in stable order. Set unit_kind to actual org unit kind. The composite FK prevents false classification; exclusion blocks overlap even for different departments. Current/future project memberships and department leads require continuous department coverage; managers/leads require MANAGER. Admin responsibility requires a completed emergency handover with same scope, incoming Admin, Admin requester, effective time and reason. Normal handover requires acceptance by replacement plus submitted required feedback; close/open assignments atomically. Emergency: revoke access, close assignments, reassign unfinished feedback, audit actor and reason. Validate historical/backdated changes in service (the deferred guard checks current/future intervals). Maintain one responsible manager for active projects; exclusion enforces at most one, service enforces existence. Do not allow clients to write handover state or emergency marker directly.
+Work integrity
+Supply project_id on sprint_items and any work_entry linked to a sprint or item. Composite foreign keys reject cross-project links. approved_by cannot equal user_id. In the same transaction validate actor, historical membership, sprint dates, approval authority and permitted state transitions. Project-wide leave may have no project only when not linked to sprint/item. Test real concurrent writes and direct SQL rejection.
+Review integrity
+Insert a new publication row with kind=publication, state=published, submitted_at and positive revision. Lock review row; write frozen scores, answers, rationale and scope, link exact evidence/recipients, then set publication_id in same transaction. Composite FK enforces same review, kind and state; trigger prevents publication updates/deletes and pointer downgrade or clearing. Parent references stay within review. Store frozen evidence and recipient snapshot in publication JSON; validate child links, authorization and immutable historical evidence in service; do not allow mutable child links to redefine past published results. Corrections create a higher revision; prior versions remain accessible according to permissions. Admin alone publishes; test denied draft/other-review pointers and direct update/delete.
+AI and worker release gates
+Resolve authorized IDs before vector retrieval; constrain SQL candidate rows before ranking and prompt construction, recheck citations. AI writes require explicit user confirmation bound to actor, exact payload, expiry and idempotency key; recheck permissions at execution. Worker claims via SKIP LOCKED, commits lease before I/O, checkpoints, finalizes only with current token; retries with jitter, sweeps exhausted leases and reconciles remote effects. Duplicate delivery uses dedupe key; test crash after upload, remote success, lease expiry and concurrent claims. No release until tests pass.
+Regression test matrix
+* Department: overlapping distinct departments rejected; adjacent half-open dates accepted; concurrent insert loses or retries; department kind spoof rejected.
+* Manager: Employee and wrong-department Manager rejected; role downgrade/transfer with open responsibility rejected; ordinary Admin assignment rejected; audited matching emergency accepted; historical rows retained.
+* Work: cross-project sprint item and worklog rejected, missing project with linked item rejected, self-approval rejected; valid manager approval accepted.
+* Review: cross-review and draft pointer rejected, direct published score edit/delete rejected, lower revision/clear rejected, correction preserves old score; concurrent publish serialized.
+* Workflow: acceptance + feedback required; emergency revokes sessions; authorized retrieval only; confirmation exact payload; duplicated webhook and killed worker recovered.
+Run tests against PostgreSQL 16 with extensions, not SQLite. DDL does not itself authenticate actors or prove handover acceptance, AI authorization or external idempotency. These are release-blocking service tests.
+________________
+
+
+RBAC extension | 40-table baseline
+Four new tables in people; no new schemas or infrastructure. The original 36 business tables and earlier integrity constraints remain. The former people.users.role column is removed; people.memberships.role remains a scoped assignment type, and intelligence.messages.role remains a chat sender type.
+37 / people.roles
+Role catalog. Built-in ADMIN, MANAGER and EMPLOYEE are protected identities; custom roles (e.g. HR) can be inserted without DDL. Active flag disables custom roles; code is stable. Role does not establish project membership.
+38 / people.permissions
+Catalog of implemented action keys. Unique code and description identify a capability; new keys only become functional when a backend endpoint implements them. No implicit wildcard access.
+39 / people.user_roles
+Many-to-many dated role assignments. Foreign keys identify user, role and assigning actor. Half-open intervals support historical grants; exclusion prevents overlapping grants of the same role. Different roles may overlap. Revoke by ending an assignment, not deleting history. NULL assigned_by reserved for controlled bootstrap.
+40 / people.role_permissions
+Many-to-many capability mapping. Unique role/permission pair prevents duplicate grants. granted_by records actor; audit grant/revoke in ops.history. Deleting a mapping removes capability immediately for future authorization checks.
+Authorization and lifecycle rules
+Deny by default: check authenticated active account, current permission, target membership/scope and workflow constraints. Effective permissions are the union of active roles; no permission bypasses scope. Formal review and publication require ADMIN identity as well as action permission. Emergency takeover requires ADMIN, handover.emergency and matching completed handover. Ordinary manager/lead requires MANAGER and matching department; ADMIN is excluded from ordinary manager assignment even if also MANAGER. Custom HR is not automatically a manager or formal reviewer.
+Use server-side permissions on every request, job, report, S3 presign and AI retrieval/write. Never trust frontend roles or stale JWT role claims. Recheck on execution and before sensitive writes; revoke sessions or invalidate authorization cache on changes. Frontend receives effective capabilities from /me and hides controls only for UX.
+Only active ADMIN with rbac.manage may mutate roles/assignments/mappings. Reserve built-in role grants and privileged permission delegation to the controlled Admin workflow; prohibit self-escalation and removing the final usable Admin. Audit actor, target, before/after and reason in ops.history. Lock affected users/scopes and serialize RBAC mutations with responsibility transitions (e.g. transaction advisory lock shared by both workflows); use the same lock order everywhere. SQL guards alone do not establish actor identity or prevent concurrent write skew.
+Role eligibility guard uses a single role interval covering the remaining responsibility interval; adjacent grants are not automatically merged. Revoke or downgrade only after transferring/closing affected responsibilities in the same transaction. Historical role assignment and permission-change audit must be retained; current role_permissions is not a full historical permission snapshot. Custom role deactivation and grant deletion must be audited.
+Bootstrap one active Admin through an operator-only transaction: insert people.users with required profile/status and secure identity, then insert people.user_roles for ADMIN using its seeded role ID. No default password. NULL assigned_by is allowed only for this bootstrap; restrict DB credentials and document the actor in ops.history. Seeded permissions are a proposed starter matrix; approve scope and permission coverage before release.
+Initial role / permission matrix
+ADMIN: rbac.manage, org.manage, project.manage, work.read, work.write, work.approve, review.feedback, review.formal, review.publish, review.read, handover.emergency, integration.manage, report.read, ai.read, ai.write, audit.read
+MANAGER: project.manage, work.read, work.write, work.approve, review.feedback, review.read, report.read, ai.read, ai.write
+EMPLOYEE: work.read, work.write, review.read, review.self, report.read, ai.read, ai.write
+Implementation tasks and acceptance
+* Map four models and relationships; remove users.role from ORM, schemas, login tokens and API contracts; preserve membership role. Review fresh Alembic revision, or create an upgrade if any database already exists.
+* Implement /me, /roles, /permissions, /roles/{id}/permissions and /users/{id}/roles with pagination, validation, audit and Admin-only mutations; permission catalog is code-managed, not arbitrary executable actions.
+* Implement require_permission(action, resource) with scoped repository filters; centralize role checks for formal review, manager eligibility and emergency handover. Apply to jobs and AI pre-retrieval; explicit confirmation for AI writes.
+* Test role creation without DDL, two concurrent roles, overlapping identical role denial, expired/revoked grants, permission removal, disabled user, custom HR denial for manager/formal review, Admin+Manager ordinary assignment denial, emergency acceptance, final Admin protection, self-escalation denial, concurrent role downgrade and handover. Rerun all original cross-project, immutable publication, webhook and lease tests.
+Validation status: proposed fresh baseline; not executed against PostgreSQL in this environment. Backend authorization, concurrent transaction discipline, last-Admin protection and deployment tests remain required.
+AcuityFlow  •  Internal implementation guide

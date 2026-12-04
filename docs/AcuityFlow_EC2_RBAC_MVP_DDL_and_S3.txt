@@ -1,0 +1,1313 @@
+﻿ACUITYFLOW  /  ENGINEERING REFERENCE
+AcuityFlow
+PostgreSQL DDL & S3 storage
+Fresh-start MVP | 40 tables | 6 schemas | EC2 + PostgreSQL 16 + pgvector | Review hardening + RBAC v3
+Single company per deployment; GitHub first, Jira and Azure DevOps through shared adapters. Fresh database: no legacy JSON import or S3 import manifests. The companion SQL is the initial Alembic schema baseline; test it before production.
+people (11): users, org_units, memberships, projects, handovers, handover_requirements, auth_tokens, roles, permissions, user_roles, role_permissions
+work (9): work_items, work_assignments, work_links, work_comments, sprints, sprint_items, work_entries, sprint_snapshots, retrospectives
+integration (4): connections, external_identities, external_records, external_links
+review (5): review_templates, review_cycles, reviews, review_submissions, goals
+intelligence (5): evidence, ai_outputs, embeddings, conversations, messages
+ops (6): settings, history, jobs, reports, notifications, attachments
+MVP components and responsibilities
+Vercel hosts the frontend only. HTTPS requests and provider webhooks reach Nginx on EC2, which proxies to FastAPI on loopback. PostgreSQL 16 + pgvector and a supervised Python polling worker run on the same EC2 instance. S3 stores raw payloads, files, reports and restricted database backups. No RDS, Lambda, EventBridge, Redis, SQS or Secrets Manager is required in this proposed deployment.
+PostgreSQL: self-managed on EC2, persistent encrypted EBS, loopback-only published port; application and worker use separate restricted database roles.
+pgvector: stores embeddings in PostgreSQL for permission-filtered semantic retrieval. Exact numerical metrics come from SQL, not the language model.
+Worker: supervised Python process on EC2; polls ops.jobs and schedules due tasks, no Lambda or EventBridge.
+S3: private bucket per environment; raw integration data, uploads, reports and restricted backups. EC2 instance profile grants scoped IAM access.
+Secrets: root-owned server environment files; never in Vercel frontend, git, S3 payloads or logs.
+Monitoring: systemd/journald, CloudWatch agent, database and disk metrics; owner operates patches and recovery.
+Single EC2 host is a shared failure domain; independent backup and restore testing are mandatory.
+Bootstrap
+BEGIN;
+CREATE EXTENSION IF NOT EXISTS vector;
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+CREATE EXTENSION IF NOT EXISTS btree_gist;
+CREATE SCHEMA IF NOT EXISTS people;
+CREATE SCHEMA IF NOT EXISTS work;
+CREATE SCHEMA IF NOT EXISTS integration;
+CREATE SCHEMA IF NOT EXISTS review;
+CREATE SCHEMA IF NOT EXISTS intelligence;
+CREATE SCHEMA IF NOT EXISTS ops;
+Create all tables first, then apply foreign keys and indexes. UUIDs identify rows; timestamptz stores instants; JSONB holds flexible typed data. Runtime code must update version and updated_at atomically. Default FK deletion is RESTRICT.
+Proposed defaults: 1536 vector dimensions, six-hour reconciliation and 90-day raw retention. Confirm before deployment. SQL is not database-tested; state transitions, authorization, JSON validation, immutability and cross-table rules require additional migrations/services.
+________________
+
+
+01 / people.users
+Login and employee profile; includes people who have not accepted invitations. Access is derived from dated user_roles and role_permissions; designation is separate.
+Table definition
+CREATE TABLE people.users (
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+   created_at timestamptz NOT NULL DEFAULT now(),
+   updated_at timestamptz NOT NULL DEFAULT now(),
+   version integer NOT NULL DEFAULT 1 CHECK (version > 0),
+   employee_no text NOT NULL UNIQUE,
+   email text,
+   display_name text NOT NULL,
+   status text NOT NULL,
+   designation_id uuid,
+   password_hash text,
+   auth_subject text UNIQUE,
+   last_login_at timestamptz
+);
+Foreign keys (apply after table creation)
+ALTER TABLE people.users ADD FOREIGN KEY (designation_id) REFERENCES people.org_units(id) ON DELETE RESTRICT;
+Additional constraints and indexes
+CREATE UNIQUE INDEX users_email_uq ON people.users (lower(email));
+Source design rules: Disable access without deleting history.
+________________
+
+
+02 / people.org_units
+Departments, teams and designations in one hierarchy; parent links represent organizational structure.
+Table definition
+CREATE TABLE people.org_units (
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+   created_at timestamptz NOT NULL DEFAULT now(),
+   updated_at timestamptz NOT NULL DEFAULT now(),
+   version integer NOT NULL DEFAULT 1 CHECK (version > 0),
+   kind text NOT NULL CHECK (kind IN ('department','team','designation')),
+   code text NOT NULL,
+   name text NOT NULL,
+   parent_id uuid,
+   status text NOT NULL,
+   UNIQUE (kind,code)
+);
+Foreign keys (apply after table creation)
+ALTER TABLE people.org_units ADD FOREIGN KEY (parent_id) REFERENCES people.org_units(id) ON DELETE RESTRICT;
+Source design rules: UQ(kind,code); teams require department parent.
+________________
+
+
+03 / people.memberships
+Historical membership of a person in a department, team or project; also stores manager and lead assignments. Transfers close old intervals rather than overwrite them.
+Table definition
+CREATE TABLE people.memberships (
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+   created_at timestamptz NOT NULL DEFAULT now(),
+   updated_at timestamptz NOT NULL DEFAULT now(),
+   version integer NOT NULL DEFAULT 1 CHECK (version > 0),
+   user_id uuid NOT NULL,
+   unit_id uuid,
+   project_id uuid,
+   role text NOT NULL CHECK (role IN ('member','lead','manager')),
+   valid_from timestamptz NOT NULL,
+   valid_to timestamptz,
+   actor_id uuid NOT NULL,
+   end_reason text,
+   CHECK (num_nonnulls(unit_id, project_id) = 1),
+   CHECK (valid_to IS NULL OR valid_to > valid_from)
+);
+Foreign keys (apply after table creation)
+ALTER TABLE people.memberships ADD FOREIGN KEY (user_id) REFERENCES people.users(id) ON DELETE RESTRICT;
+ALTER TABLE people.memberships ADD FOREIGN KEY (unit_id) REFERENCES people.org_units(id) ON DELETE RESTRICT;
+ALTER TABLE people.memberships ADD FOREIGN KEY (project_id) REFERENCES people.projects(id) ON DELETE RESTRICT;
+ALTER TABLE people.memberships ADD FOREIGN KEY (actor_id) REFERENCES people.users(id) ON DELETE RESTRICT;
+Additional constraints and indexes
+ALTER TABLE people.memberships ADD CONSTRAINT membership_overlap EXCLUDE USING gist (user_id WITH =, (coalesce(unit_id,project_id)) WITH =, tstzrange(valid_from,valid_to,'[)') WITH &&);
+ALTER TABLE people.memberships ADD CONSTRAINT manager_overlap EXCLUDE USING gist (project_id WITH =, tstzrange(valid_from,valid_to,'[)') WITH &&) WHERE (role = 'manager' AND project_id IS NOT NULL);
+ALTER TABLE people.memberships ADD CONSTRAINT lead_overlap EXCLUDE USING gist (unit_id WITH =, tstzrange(valid_from,valid_to,'[)') WITH &&) WHERE (role = 'lead' AND unit_id IS NOT NULL);
+Source design rules: Exclude overlapping department memberships and manager/lead assignments using typed scope and tstzrange; enforce target type and eligibility.
+________________
+
+
+04 / people.projects
+Department-owned project with timezone and calendar; manager is resolved through memberships.
+Table definition
+CREATE TABLE people.projects (
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+   created_at timestamptz NOT NULL DEFAULT now(),
+   updated_at timestamptz NOT NULL DEFAULT now(),
+   version integer NOT NULL DEFAULT 1 CHECK (version > 0),
+   department_id uuid NOT NULL,
+   code text NOT NULL UNIQUE,
+   name text NOT NULL,
+   status text NOT NULL,
+   timezone text NOT NULL,
+   calendar_id uuid
+);
+Foreign keys (apply after table creation)
+ALTER TABLE people.projects ADD FOREIGN KEY (department_id) REFERENCES people.org_units(id) ON DELETE RESTRICT;
+ALTER TABLE people.projects ADD FOREIGN KEY (calendar_id) REFERENCES ops.settings(id) ON DELETE RESTRICT;
+Source design rules: One responsible manager via memberships.
+________________
+
+
+05 / people.handovers
+Proposed manager or department lead change, acceptance and effective date; emergency handovers use fallback Admin.
+Table definition
+CREATE TABLE people.handovers (
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+   created_at timestamptz NOT NULL DEFAULT now(),
+   updated_at timestamptz NOT NULL DEFAULT now(),
+   version integer NOT NULL DEFAULT 1 CHECK (version > 0),
+   project_id uuid,
+   unit_id uuid,
+   outgoing_id uuid NOT NULL,
+   incoming_id uuid NOT NULL,
+   requested_by uuid NOT NULL,
+   accepted_at timestamptz,
+   effective_at timestamptz,
+   state text NOT NULL,
+   reason text,
+   CHECK (num_nonnulls(project_id, unit_id) = 1),
+   CHECK (outgoing_id <> incoming_id)
+);
+Foreign keys (apply after table creation)
+ALTER TABLE people.handovers ADD FOREIGN KEY (project_id) REFERENCES people.projects(id) ON DELETE RESTRICT;
+ALTER TABLE people.handovers ADD FOREIGN KEY (unit_id) REFERENCES people.org_units(id) ON DELETE RESTRICT;
+ALTER TABLE people.handovers ADD FOREIGN KEY (outgoing_id) REFERENCES people.users(id) ON DELETE RESTRICT;
+ALTER TABLE people.handovers ADD FOREIGN KEY (incoming_id) REFERENCES people.users(id) ON DELETE RESTRICT;
+ALTER TABLE people.handovers ADD FOREIGN KEY (requested_by) REFERENCES people.users(id) ON DELETE RESTRICT;
+Source design rules: Exactly one scope.
+________________
+
+
+06 / people.handover_requirements
+Links handover to required feedback submission; completion is derived from feedback state.
+Table definition
+CREATE TABLE people.handover_requirements (
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+   created_at timestamptz NOT NULL DEFAULT now(),
+   updated_at timestamptz NOT NULL DEFAULT now(),
+   version integer NOT NULL DEFAULT 1 CHECK (version > 0),
+   handover_id uuid NOT NULL,
+   submission_id uuid NOT NULL,
+   UNIQUE (handover_id,submission_id)
+);
+Foreign keys (apply after table creation)
+ALTER TABLE people.handover_requirements ADD FOREIGN KEY (handover_id) REFERENCES people.handovers(id) ON DELETE RESTRICT;
+ALTER TABLE people.handover_requirements ADD FOREIGN KEY (submission_id) REFERENCES review.review_submissions(id) ON DELETE RESTRICT;
+Source design rules: Completion derived from submission state.
+________________
+
+
+07 / people.auth_tokens
+Hashed invitations, sessions and reset tokens; expiry and revocation prevent reuse.
+Table definition
+CREATE TABLE people.auth_tokens (
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+   created_at timestamptz NOT NULL DEFAULT now(),
+   updated_at timestamptz NOT NULL DEFAULT now(),
+   version integer NOT NULL DEFAULT 1 CHECK (version > 0),
+   user_id uuid NOT NULL,
+   kind text NOT NULL CHECK (kind IN ('invite','session','reset')),
+   token_hash text NOT NULL UNIQUE,
+   expires_at timestamptz NOT NULL,
+   revoked_at timestamptz,
+   used_at timestamptz,
+   invited_by uuid,
+   details jsonb NOT NULL DEFAULT '{}'::jsonb
+);
+Foreign keys (apply after table creation)
+ALTER TABLE people.auth_tokens ADD FOREIGN KEY (user_id) REFERENCES people.users(id) ON DELETE RESTRICT;
+ALTER TABLE people.auth_tokens ADD FOREIGN KEY (invited_by) REFERENCES people.users(id) ON DELETE RESTRICT;
+Source design rules: Never store plaintext tokens.
+________________
+
+
+08 / work.work_items
+Tickets and retrospective action items share one record type; action items retain origin and can move between sprints.
+Table definition
+CREATE TABLE work.work_items (
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+   created_at timestamptz NOT NULL DEFAULT now(),
+   updated_at timestamptz NOT NULL DEFAULT now(),
+   version integer NOT NULL DEFAULT 1 CHECK (version > 0),
+   project_id uuid NOT NULL,
+   kind text NOT NULL CHECK (kind IN ('ticket','action')),
+   title text NOT NULL,
+   description text,
+   status text NOT NULL,
+   severity text,
+   category_id uuid,
+   creator_id uuid NOT NULL,
+   due_date date,
+   closed_at timestamptz,
+   retro_id uuid,
+   retro_entry_key text,
+   details jsonb NOT NULL DEFAULT '{}'::jsonb
+);
+Foreign keys (apply after table creation)
+ALTER TABLE work.work_items ADD FOREIGN KEY (project_id) REFERENCES people.projects(id) ON DELETE RESTRICT;
+ALTER TABLE work.work_items ADD FOREIGN KEY (category_id) REFERENCES ops.settings(id) ON DELETE RESTRICT;
+ALTER TABLE work.work_items ADD FOREIGN KEY (creator_id) REFERENCES people.users(id) ON DELETE RESTRICT;
+ALTER TABLE work.work_items ADD FOREIGN KEY (retro_id) REFERENCES work.retrospectives(id) ON DELETE RESTRICT;
+Additional constraints and indexes
+CREATE INDEX items_project_status ON work.work_items(project_id,status);
+Service validates business rules and permissions before writing.
+________________
+
+
+09 / work.work_assignments
+Historical ticket assignees; multiple employees can contribute without duplicating the ticket.
+Table definition
+CREATE TABLE work.work_assignments (
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+   created_at timestamptz NOT NULL DEFAULT now(),
+   updated_at timestamptz NOT NULL DEFAULT now(),
+   version integer NOT NULL DEFAULT 1 CHECK (version > 0),
+   item_id uuid NOT NULL,
+   user_id uuid NOT NULL,
+   assigned_by uuid NOT NULL,
+   valid_from timestamptz NOT NULL,
+   valid_to timestamptz,
+   CHECK (valid_to IS NULL OR valid_to > valid_from)
+);
+Foreign keys (apply after table creation)
+ALTER TABLE work.work_assignments ADD FOREIGN KEY (item_id) REFERENCES work.work_items(id) ON DELETE RESTRICT;
+ALTER TABLE work.work_assignments ADD FOREIGN KEY (user_id) REFERENCES people.users(id) ON DELETE RESTRICT;
+ALTER TABLE work.work_assignments ADD FOREIGN KEY (assigned_by) REFERENCES people.users(id) ON DELETE RESTRICT;
+Additional constraints and indexes
+ALTER TABLE work.work_assignments ADD CONSTRAINT assignment_overlap EXCLUDE USING gist (item_id WITH =, user_id WITH =, tstzrange(valid_from,valid_to,'[)') WITH &&);
+Source design rules: No overlapping same item/user assignments.
+________________
+
+
+10 / work.work_links
+Ticket dependencies and related-item links; service checks dependency cycles.
+Table definition
+CREATE TABLE work.work_links (
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+   created_at timestamptz NOT NULL DEFAULT now(),
+   updated_at timestamptz NOT NULL DEFAULT now(),
+   version integer NOT NULL DEFAULT 1 CHECK (version > 0),
+   item_id uuid NOT NULL,
+   related_id uuid NOT NULL,
+   kind text NOT NULL,
+   UNIQUE (item_id,related_id,kind),
+   CHECK (item_id <> related_id)
+);
+Foreign keys (apply after table creation)
+ALTER TABLE work.work_links ADD FOREIGN KEY (item_id) REFERENCES work.work_items(id) ON DELETE RESTRICT;
+ALTER TABLE work.work_links ADD FOREIGN KEY (related_id) REFERENCES work.work_items(id) ON DELETE RESTRICT;
+Service validates business rules and permissions before writing.
+________________
+
+
+11 / work.work_comments
+Local and imported comments with original author identity and timestamps.
+Table definition
+CREATE TABLE work.work_comments (
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+   created_at timestamptz NOT NULL DEFAULT now(),
+   updated_at timestamptz NOT NULL DEFAULT now(),
+   version integer NOT NULL DEFAULT 1 CHECK (version > 0),
+   item_id uuid NOT NULL,
+   author_id uuid,
+   external_author_id uuid,
+   body text NOT NULL,
+   posted_at timestamptz NOT NULL,
+   edited_at timestamptz,
+   source text NOT NULL,
+   CHECK (num_nonnulls(author_id, external_author_id) >= 1)
+);
+Foreign keys (apply after table creation)
+ALTER TABLE work.work_comments ADD FOREIGN KEY (item_id) REFERENCES work.work_items(id) ON DELETE RESTRICT;
+ALTER TABLE work.work_comments ADD FOREIGN KEY (author_id) REFERENCES people.users(id) ON DELETE RESTRICT;
+ALTER TABLE work.work_comments ADD FOREIGN KEY (external_author_id) REFERENCES integration.external_identities(id) ON DELETE RESTRICT;
+Source design rules: At least one author.
+________________
+
+
+12 / work.sprints
+Project sprint dates, lifecycle and capacity configuration.
+Table definition
+CREATE TABLE work.sprints (
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+   created_at timestamptz NOT NULL DEFAULT now(),
+   updated_at timestamptz NOT NULL DEFAULT now(),
+   version integer NOT NULL DEFAULT 1 CHECK (version > 0),
+   project_id uuid NOT NULL,
+   name text NOT NULL,
+   start_date date NOT NULL,
+   end_date date NOT NULL,
+   state text NOT NULL,
+   started_at timestamptz,
+   closed_at timestamptz,
+   capacity_rules jsonb NOT NULL DEFAULT '{}'::jsonb,
+   CHECK (end_date >= start_date)
+);
+Foreign keys (apply after table creation)
+ALTER TABLE work.sprints ADD FOREIGN KEY (project_id) REFERENCES people.projects(id) ON DELETE RESTRICT;
+Additional constraints and indexes
+CREATE UNIQUE INDEX one_active_sprint ON work.sprints(project_id) WHERE state = 'active';
+Source design rules: Partial unique active sprint per project.
+________________
+
+
+13 / work.sprint_items
+Ticket participation in a sprint; estimates, remaining effort and detailed metrics; moving a ticket preserves old participation.
+Table definition
+CREATE TABLE work.sprint_items (
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+   created_at timestamptz NOT NULL DEFAULT now(),
+   updated_at timestamptz NOT NULL DEFAULT now(),
+   version integer NOT NULL DEFAULT 1 CHECK (version > 0),
+   sprint_id uuid NOT NULL,
+   item_id uuid NOT NULL,
+   added_at timestamptz NOT NULL,
+   removed_at timestamptz,
+   initial_minutes integer NOT NULL,
+   remaining_minutes integer NOT NULL,
+   metrics jsonb NOT NULL DEFAULT '{}'::jsonb,
+   UNIQUE (sprint_id,item_id,added_at),
+   CHECK (initial_minutes >= 0 AND remaining_minutes >= 0),
+   CHECK (removed_at IS NULL OR removed_at > added_at)
+);
+Foreign keys (apply after table creation)
+ALTER TABLE work.sprint_items ADD FOREIGN KEY (sprint_id) REFERENCES work.sprints(id) ON DELETE RESTRICT;
+ALTER TABLE work.sprint_items ADD FOREIGN KEY (item_id) REFERENCES work.work_items(id) ON DELETE RESTRICT;
+Additional constraints and indexes
+CREATE UNIQUE INDEX open_sprint_item ON work.sprint_items(sprint_id,item_id) WHERE removed_at IS NULL;
+Source design rules: UQ(sprint_id,item_id,added_at); one open membership per item/sprint.
+________________
+
+
+14 / work.work_entries
+Worklogs, leave, check-ins and capacity allocations in one typed table; business date and minutes support reporting.
+Table definition
+CREATE TABLE work.work_entries (
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+   created_at timestamptz NOT NULL DEFAULT now(),
+   updated_at timestamptz NOT NULL DEFAULT now(),
+   version integer NOT NULL DEFAULT 1 CHECK (version > 0),
+   kind text NOT NULL CHECK (kind IN ('worklog','checkin','leave','allocation')),
+   user_id uuid NOT NULL,
+   project_id uuid,
+   sprint_id uuid,
+   item_id uuid,
+   business_date date NOT NULL,
+   minutes integer,
+   state text NOT NULL,
+   approved_by uuid,
+   request_key uuid,
+   notes text,
+   details jsonb NOT NULL DEFAULT '{}'::jsonb,
+   CHECK (minutes IS NULL OR minutes >= 0),
+   CHECK (kind NOT IN ('worklog','checkin') OR project_id IS NOT NULL),
+   CHECK (kind NOT IN ('worklog','leave','allocation') OR minutes IS NOT NULL),
+   CHECK (kind <> 'allocation' OR sprint_id IS NOT NULL)
+);
+Foreign keys (apply after table creation)
+ALTER TABLE work.work_entries ADD FOREIGN KEY (user_id) REFERENCES people.users(id) ON DELETE RESTRICT;
+ALTER TABLE work.work_entries ADD FOREIGN KEY (project_id) REFERENCES people.projects(id) ON DELETE RESTRICT;
+ALTER TABLE work.work_entries ADD FOREIGN KEY (sprint_id) REFERENCES work.sprints(id) ON DELETE RESTRICT;
+ALTER TABLE work.work_entries ADD FOREIGN KEY (item_id) REFERENCES work.work_items(id) ON DELETE RESTRICT;
+ALTER TABLE work.work_entries ADD FOREIGN KEY (approved_by) REFERENCES people.users(id) ON DELETE RESTRICT;
+Additional constraints and indexes
+CREATE UNIQUE INDEX checkin_uq ON work.work_entries(user_id,project_id,business_date) WHERE kind = 'checkin';
+Source design rules: Unique checkin per user/project/date; typed required fields.
+________________
+
+
+15 / work.sprint_snapshots
+Immutable daily sprint totals and employee totals; corrected snapshots create a new revision.
+Table definition
+CREATE TABLE work.sprint_snapshots (
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+   created_at timestamptz NOT NULL DEFAULT now(),
+   sprint_id uuid NOT NULL,
+   business_date date NOT NULL,
+   user_id uuid,
+   scope text NOT NULL,
+   revision integer NOT NULL,
+   completed_count integer NOT NULL,
+   remaining_minutes integer NOT NULL,
+   logged_minutes integer NOT NULL,
+   capacity_minutes integer NOT NULL,
+   metrics jsonb NOT NULL DEFAULT '{}'::jsonb,
+   UNIQUE NULLS NOT DISTINCT (sprint_id,business_date,user_id,scope,revision),
+   CHECK (completed_count >= 0 AND remaining_minutes >= 0 AND logged_minutes >= 0 AND capacity_minutes >= 0)
+);
+Foreign keys (apply after table creation)
+ALTER TABLE work.sprint_snapshots ADD FOREIGN KEY (sprint_id) REFERENCES work.sprints(id) ON DELETE RESTRICT;
+ALTER TABLE work.sprint_snapshots ADD FOREIGN KEY (user_id) REFERENCES people.users(id) ON DELETE RESTRICT;
+Source design rules: UQ NULLS NOT DISTINCT(sprint_id,business_date,user_id,scope,revision); immutable.
+________________
+
+
+16 / work.retrospectives
+One retrospective per sprint; structured entries with stable IDs link to action tickets.
+Table definition
+CREATE TABLE work.retrospectives (
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+   created_at timestamptz NOT NULL DEFAULT now(),
+   updated_at timestamptz NOT NULL DEFAULT now(),
+   version integer NOT NULL DEFAULT 1 CHECK (version > 0),
+   sprint_id uuid NOT NULL UNIQUE,
+   state text NOT NULL,
+   entries jsonb NOT NULL DEFAULT '[]'::jsonb,
+   published_at timestamptz
+);
+Foreign keys (apply after table creation)
+ALTER TABLE work.retrospectives ADD FOREIGN KEY (sprint_id) REFERENCES work.sprints(id) ON DELETE RESTRICT;
+Source design rules: Action items link to retro and entry.
+________________
+
+
+17 / integration.connections
+Provider installation/account configuration and secret reference; never stores credentials.
+Table definition
+CREATE TABLE integration.connections (
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+   created_at timestamptz NOT NULL DEFAULT now(),
+   updated_at timestamptz NOT NULL DEFAULT now(),
+   version integer NOT NULL DEFAULT 1 CHECK (version > 0),
+   provider text NOT NULL CHECK (provider IN ('github','jira','ado')),
+   account_key text NOT NULL,
+   secret_ref text NOT NULL,
+   state text NOT NULL,
+   sync_config jsonb NOT NULL DEFAULT '{}'::jsonb,
+   last_success_at timestamptz,
+   UNIQUE (provider,account_key)
+);
+Source design rules: secret_ref identifies a server-only credential configuration key available to the runtime that needs it, never a credential value. Dynamic per-account secrets need a separate secure design if required.
+________________
+
+
+18 / integration.external_identities
+Maps provider accounts to employees; unmapped external authors remain visible.
+Table definition
+CREATE TABLE integration.external_identities (
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+   created_at timestamptz NOT NULL DEFAULT now(),
+   updated_at timestamptz NOT NULL DEFAULT now(),
+   version integer NOT NULL DEFAULT 1 CHECK (version > 0),
+   connection_id uuid NOT NULL,
+   external_account_id text NOT NULL,
+   login text NOT NULL,
+   user_id uuid,
+   verified_by uuid,
+   verified_at timestamptz,
+   UNIQUE (connection_id,external_account_id)
+);
+Foreign keys (apply after table creation)
+ALTER TABLE integration.external_identities ADD FOREIGN KEY (connection_id) REFERENCES integration.connections(id) ON DELETE RESTRICT;
+ALTER TABLE integration.external_identities ADD FOREIGN KEY (user_id) REFERENCES people.users(id) ON DELETE RESTRICT;
+ALTER TABLE integration.external_identities ADD FOREIGN KEY (verified_by) REFERENCES people.users(id) ON DELETE RESTRICT;
+Source design rules: UQ(connection_id,external_account_id).
+________________
+
+
+19 / integration.external_records
+Normalized repository, issue, PR, commit, review, CI and comment records; stores S3 pointer and last agreed data for sync.
+Table definition
+CREATE TABLE integration.external_records (
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+   created_at timestamptz NOT NULL DEFAULT now(),
+   updated_at timestamptz NOT NULL DEFAULT now(),
+   version integer NOT NULL DEFAULT 1 CHECK (version > 0),
+   connection_id uuid NOT NULL,
+   kind text NOT NULL CHECK (kind IN ('repository','project','issue','comment','pr','commit','pr_review','check_run')),
+   external_id text NOT NULL,
+   parent_id uuid,
+   project_id uuid,
+   item_id uuid,
+   comment_id uuid,
+   author_identity_id uuid,
+   title text,
+   state text,
+   occurred_at timestamptz,
+   provider_updated_at timestamptz,
+   synced_at timestamptz NOT NULL,
+   cursor text,
+   data jsonb NOT NULL DEFAULT '{}'::jsonb,
+   agreed_data jsonb NOT NULL DEFAULT '{}'::jsonb,
+   raw_payload_key text,
+   raw_payload_version text,
+   UNIQUE (connection_id,kind,external_id)
+);
+Foreign keys (apply after table creation)
+ALTER TABLE integration.external_records ADD FOREIGN KEY (connection_id) REFERENCES integration.connections(id) ON DELETE RESTRICT;
+ALTER TABLE integration.external_records ADD FOREIGN KEY (parent_id) REFERENCES integration.external_records(id) ON DELETE RESTRICT;
+ALTER TABLE integration.external_records ADD FOREIGN KEY (project_id) REFERENCES people.projects(id) ON DELETE RESTRICT;
+ALTER TABLE integration.external_records ADD FOREIGN KEY (item_id) REFERENCES work.work_items(id) ON DELETE RESTRICT;
+ALTER TABLE integration.external_records ADD FOREIGN KEY (comment_id) REFERENCES work.work_comments(id) ON DELETE RESTRICT;
+ALTER TABLE integration.external_records ADD FOREIGN KEY (author_identity_id) REFERENCES integration.external_identities(id) ON DELETE RESTRICT;
+Source design rules: Use provider-qualified IDs for repo-scoped records.
+________________
+
+
+20 / integration.external_links
+Connects PRs to commits/issues and repositories to projects without separate join tables.
+Table definition
+CREATE TABLE integration.external_links (
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+   created_at timestamptz NOT NULL DEFAULT now(),
+   updated_at timestamptz NOT NULL DEFAULT now(),
+   version integer NOT NULL DEFAULT 1 CHECK (version > 0),
+   kind text NOT NULL CHECK (kind IN ('pr_commit','pr_issue','project_repository','project_provider')),
+   source_id uuid NOT NULL,
+   target_id uuid,
+   project_id uuid,
+   details jsonb NOT NULL DEFAULT '{}'::jsonb,
+   CHECK (num_nonnulls(target_id, project_id) = 1)
+);
+Foreign keys (apply after table creation)
+ALTER TABLE integration.external_links ADD FOREIGN KEY (source_id) REFERENCES integration.external_records(id) ON DELETE RESTRICT;
+ALTER TABLE integration.external_links ADD FOREIGN KEY (target_id) REFERENCES integration.external_records(id) ON DELETE RESTRICT;
+ALTER TABLE integration.external_links ADD FOREIGN KEY (project_id) REFERENCES people.projects(id) ON DELETE RESTRICT;
+Additional constraints and indexes
+CREATE UNIQUE INDEX external_link_uq ON integration.external_links(kind,source_id,target_id,project_id) NULLS NOT DISTINCT;
+CREATE UNIQUE INDEX repository_owner_uq ON integration.external_links(source_id) WHERE kind = 'project_repository';
+Source design rules: Exactly one target; unique typed pair; partial unique owning project per repository.
+________________
+
+
+21 / review.review_templates
+Versioned review form with sections, field IDs, options, weights and rating bands in JSONB.
+Table definition
+CREATE TABLE review.review_templates (
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+   created_at timestamptz NOT NULL DEFAULT now(),
+   updated_at timestamptz NOT NULL DEFAULT now(),
+   version integer NOT NULL DEFAULT 1 CHECK (version > 0),
+   template_key uuid NOT NULL,
+   revision integer NOT NULL,
+   name text NOT NULL,
+   state text NOT NULL,
+   applicability jsonb NOT NULL DEFAULT '{}'::jsonb,
+   definition jsonb NOT NULL DEFAULT '{}'::jsonb,
+   published_at timestamptz,
+   UNIQUE (template_key,revision)
+);
+Source design rules: UQ(template_key,revision); immutable after publication.
+________________
+
+
+22 / review.review_cycles
+Independent monthly or semiannual review period referencing a specific template version.
+Table definition
+CREATE TABLE review.review_cycles (
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+   created_at timestamptz NOT NULL DEFAULT now(),
+   updated_at timestamptz NOT NULL DEFAULT now(),
+   version integer NOT NULL DEFAULT 1 CHECK (version > 0),
+   kind text NOT NULL CHECK (kind IN ('monthly','semiannual')),
+   name text NOT NULL,
+   period_start date NOT NULL,
+   period_end date NOT NULL,
+   deadline timestamptz NOT NULL,
+   template_id uuid NOT NULL,
+   state text NOT NULL,
+   created_by uuid NOT NULL,
+   CHECK (period_end >= period_start)
+);
+Foreign keys (apply after table creation)
+ALTER TABLE review.review_cycles ADD FOREIGN KEY (template_id) REFERENCES review.review_templates(id) ON DELETE RESTRICT;
+ALTER TABLE review.review_cycles ADD FOREIGN KEY (created_by) REFERENCES people.users(id) ON DELETE RESTRICT;
+Service validates business rules and permissions before writing.
+________________
+
+
+23 / review.reviews
+One formal review per employee per cycle, assigned Admin and current publication pointer.
+Table definition
+CREATE TABLE review.reviews (
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+   created_at timestamptz NOT NULL DEFAULT now(),
+   updated_at timestamptz NOT NULL DEFAULT now(),
+   version integer NOT NULL DEFAULT 1 CHECK (version > 0),
+   cycle_id uuid NOT NULL,
+   employee_id uuid NOT NULL,
+   admin_id uuid NOT NULL,
+   state text NOT NULL,
+   draft_results jsonb NOT NULL DEFAULT '{}'::jsonb,
+   publication_id uuid,
+   UNIQUE (cycle_id,employee_id)
+);
+Foreign keys (apply after table creation)
+ALTER TABLE review.reviews ADD FOREIGN KEY (cycle_id) REFERENCES review.review_cycles(id) ON DELETE RESTRICT;
+ALTER TABLE review.reviews ADD FOREIGN KEY (employee_id) REFERENCES people.users(id) ON DELETE RESTRICT;
+ALTER TABLE review.reviews ADD FOREIGN KEY (admin_id) REFERENCES people.users(id) ON DELETE RESTRICT;
+ALTER TABLE review.reviews ADD FOREIGN KEY (publication_id) REFERENCES review.review_submissions(id) ON DELETE RESTRICT;
+Service validates business rules and permissions before writing.
+________________
+
+
+24 / review.review_submissions
+Typed feedback, self-assessment, formal response, publication, acknowledgment, recipient and evidence/goal links; freezes published results.
+Table definition
+CREATE TABLE review.review_submissions (
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+   created_at timestamptz NOT NULL DEFAULT now(),
+   updated_at timestamptz NOT NULL DEFAULT now(),
+   version integer NOT NULL DEFAULT 1 CHECK (version > 0),
+   review_id uuid NOT NULL,
+   kind text NOT NULL CHECK (kind IN ('feedback','self','formal','publication','ack','recipient','evidence_link','goal_link')),
+   parent_id uuid,
+   project_id uuid,
+   author_id uuid,
+   assignee_id uuid,
+   recipient_id uuid,
+   evidence_id uuid,
+   goal_id uuid,
+   period_start date,
+   period_end date,
+   deadline timestamptz,
+   submitted_at timestamptz,
+   state text NOT NULL,
+   revision integer NOT NULL,
+   answers jsonb NOT NULL DEFAULT '{}'::jsonb,
+   scores jsonb NOT NULL DEFAULT '{}'::jsonb,
+   rationale text,
+   access_scope jsonb NOT NULL DEFAULT '{}'::jsonb,
+   CHECK (kind NOT IN ('ack','recipient','evidence_link','goal_link') OR parent_id IS NOT NULL),
+   CHECK (kind <> 'recipient' OR recipient_id IS NOT NULL),
+   CHECK (kind <> 'evidence_link' OR evidence_id IS NOT NULL),
+   CHECK (kind <> 'goal_link' OR goal_id IS NOT NULL)
+);
+Foreign keys (apply after table creation)
+ALTER TABLE review.review_submissions ADD FOREIGN KEY (review_id) REFERENCES review.reviews(id) ON DELETE RESTRICT;
+ALTER TABLE review.review_submissions ADD FOREIGN KEY (parent_id) REFERENCES review.review_submissions(id) ON DELETE RESTRICT;
+ALTER TABLE review.review_submissions ADD FOREIGN KEY (project_id) REFERENCES people.projects(id) ON DELETE RESTRICT;
+ALTER TABLE review.review_submissions ADD FOREIGN KEY (author_id) REFERENCES people.users(id) ON DELETE RESTRICT;
+ALTER TABLE review.review_submissions ADD FOREIGN KEY (assignee_id) REFERENCES people.users(id) ON DELETE RESTRICT;
+ALTER TABLE review.review_submissions ADD FOREIGN KEY (recipient_id) REFERENCES people.users(id) ON DELETE RESTRICT;
+ALTER TABLE review.review_submissions ADD FOREIGN KEY (evidence_id) REFERENCES intelligence.evidence(id) ON DELETE RESTRICT;
+ALTER TABLE review.review_submissions ADD FOREIGN KEY (goal_id) REFERENCES review.goals(id) ON DELETE RESTRICT;
+Additional constraints and indexes
+CREATE UNIQUE INDEX publication_revision_uq ON review.review_submissions(review_id,revision) WHERE kind = 'publication';
+Source design rules: Publication rows immutable; unique publication revision per review.
+________________
+
+
+25 / review.goals
+Employee development objective and progress; changes are recorded in history.
+Table definition
+CREATE TABLE review.goals (
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+   created_at timestamptz NOT NULL DEFAULT now(),
+   updated_at timestamptz NOT NULL DEFAULT now(),
+   version integer NOT NULL DEFAULT 1 CHECK (version > 0),
+   employee_id uuid NOT NULL,
+   objective text NOT NULL,
+   target jsonb NOT NULL DEFAULT '{}'::jsonb,
+   due_date date,
+   state text NOT NULL,
+   progress numeric(12,4),
+   details jsonb NOT NULL DEFAULT '{}'::jsonb
+);
+Foreign keys (apply after table creation)
+ALTER TABLE review.goals ADD FOREIGN KEY (employee_id) REFERENCES people.users(id) ON DELETE RESTRICT;
+Source design rules: Goal history in ops.history; review links via typed submissions.
+________________
+
+
+26 / intelligence.evidence
+Immutable versioned contribution evidence with historical department, manager and project attribution.
+Table definition
+CREATE TABLE intelligence.evidence (
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+   created_at timestamptz NOT NULL DEFAULT now(),
+   evidence_key uuid NOT NULL,
+   revision integer NOT NULL,
+   employee_id uuid NOT NULL,
+   project_id uuid,
+   sprint_id uuid,
+   department_id uuid,
+   manager_id uuid,
+   assigner_id uuid,
+   source_kind text NOT NULL,
+   source_id uuid NOT NULL,
+   source_revision integer NOT NULL,
+   occurred_at timestamptz NOT NULL,
+   visibility text NOT NULL,
+   content jsonb NOT NULL DEFAULT '{}'::jsonb,
+   UNIQUE (evidence_key,revision)
+);
+Foreign keys (apply after table creation)
+ALTER TABLE intelligence.evidence ADD FOREIGN KEY (employee_id) REFERENCES people.users(id) ON DELETE RESTRICT;
+ALTER TABLE intelligence.evidence ADD FOREIGN KEY (project_id) REFERENCES people.projects(id) ON DELETE RESTRICT;
+ALTER TABLE intelligence.evidence ADD FOREIGN KEY (sprint_id) REFERENCES work.sprints(id) ON DELETE RESTRICT;
+ALTER TABLE intelligence.evidence ADD FOREIGN KEY (department_id) REFERENCES people.org_units(id) ON DELETE RESTRICT;
+ALTER TABLE intelligence.evidence ADD FOREIGN KEY (manager_id) REFERENCES people.users(id) ON DELETE RESTRICT;
+ALTER TABLE intelligence.evidence ADD FOREIGN KEY (assigner_id) REFERENCES people.users(id) ON DELETE RESTRICT;
+Additional constraints and indexes
+CREATE INDEX evidence_employee_date ON intelligence.evidence(employee_id,occurred_at);
+Source design rules: Immutable; source pointer validated by service.
+________________
+
+
+27 / intelligence.ai_outputs
+AI summaries, risk signals, review suggestions and generation metadata in one typed table; humans retain rating authority.
+Table definition
+CREATE TABLE intelligence.ai_outputs (
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+   created_at timestamptz NOT NULL DEFAULT now(),
+   updated_at timestamptz NOT NULL DEFAULT now(),
+   version integer NOT NULL DEFAULT 1 CHECK (version > 0),
+   kind text NOT NULL CHECK (kind IN ('ticket_summary','daily_summary','employee_sprint_summary','sprint_summary','risk','review_suggestion','generation')),
+   employee_id uuid,
+   project_id uuid,
+   sprint_id uuid,
+   item_id uuid,
+   review_id uuid,
+   business_date date,
+   model text NOT NULL,
+   prompt_version text NOT NULL,
+   state text NOT NULL,
+   content jsonb NOT NULL DEFAULT '{}'::jsonb,
+   citations jsonb NOT NULL DEFAULT '[]'::jsonb,
+   feedback jsonb NOT NULL DEFAULT '{}'::jsonb,
+   input_hash text NOT NULL,
+   generated_at timestamptz
+);
+Foreign keys (apply after table creation)
+ALTER TABLE intelligence.ai_outputs ADD FOREIGN KEY (employee_id) REFERENCES people.users(id) ON DELETE RESTRICT;
+ALTER TABLE intelligence.ai_outputs ADD FOREIGN KEY (project_id) REFERENCES people.projects(id) ON DELETE RESTRICT;
+ALTER TABLE intelligence.ai_outputs ADD FOREIGN KEY (sprint_id) REFERENCES work.sprints(id) ON DELETE RESTRICT;
+ALTER TABLE intelligence.ai_outputs ADD FOREIGN KEY (item_id) REFERENCES work.work_items(id) ON DELETE RESTRICT;
+ALTER TABLE intelligence.ai_outputs ADD FOREIGN KEY (review_id) REFERENCES review.reviews(id) ON DELETE RESTRICT;
+Source design rules: Validate scope per kind; deduplicate by input hash and scope.
+________________
+
+
+28 / intelligence.embeddings
+Text chunks and vectors for evidence or AI output; supports permission-filtered semantic retrieval.
+Table definition
+CREATE TABLE intelligence.embeddings (
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+   created_at timestamptz NOT NULL DEFAULT now(),
+   evidence_id uuid,
+   output_id uuid,
+   chunk_no integer NOT NULL,
+   chunk_text text NOT NULL,
+   embedding vector(1536) NOT NULL,
+   model text NOT NULL,
+   source_revision integer NOT NULL,
+   content_hash text NOT NULL,
+   CHECK (num_nonnulls(evidence_id, output_id) = 1),
+   CHECK (chunk_no >= 0)
+);
+Foreign keys (apply after table creation)
+ALTER TABLE intelligence.embeddings ADD FOREIGN KEY (evidence_id) REFERENCES intelligence.evidence(id) ON DELETE RESTRICT;
+ALTER TABLE intelligence.embeddings ADD FOREIGN KEY (output_id) REFERENCES intelligence.ai_outputs(id) ON DELETE RESTRICT;
+Additional constraints and indexes
+CREATE UNIQUE INDEX embedding_chunk_uq ON intelligence.embeddings(evidence_id,output_id,model,source_revision,chunk_no) NULLS NOT DISTINCT;
+CREATE INDEX embedding_hnsw ON intelligence.embeddings USING hnsw (embedding vector_cosine_ops);
+Source design rules: Dimension 1536 is an example pending model selection.
+________________
+
+
+29 / intelligence.conversations
+Ask Acuity conversation owned by an employee with optional project scope.
+Table definition
+CREATE TABLE intelligence.conversations (
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+   created_at timestamptz NOT NULL DEFAULT now(),
+   updated_at timestamptz NOT NULL DEFAULT now(),
+   version integer NOT NULL DEFAULT 1 CHECK (version > 0),
+   owner_id uuid NOT NULL,
+   title text NOT NULL,
+   project_id uuid,
+   scope jsonb NOT NULL DEFAULT '{}'::jsonb,
+   archived_at timestamptz
+);
+Foreign keys (apply after table creation)
+ALTER TABLE intelligence.conversations ADD FOREIGN KEY (owner_id) REFERENCES people.users(id) ON DELETE RESTRICT;
+ALTER TABLE intelligence.conversations ADD FOREIGN KEY (project_id) REFERENCES people.projects(id) ON DELETE RESTRICT;
+Service validates business rules and permissions before writing.
+________________
+
+
+30 / intelligence.messages
+Ordered chat messages, citations and feedback; citations must be checked against access permissions.
+Table definition
+CREATE TABLE intelligence.messages (
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+   created_at timestamptz NOT NULL DEFAULT now(),
+   updated_at timestamptz NOT NULL DEFAULT now(),
+   version integer NOT NULL DEFAULT 1 CHECK (version > 0),
+   conversation_id uuid NOT NULL,
+   role text NOT NULL CHECK (role IN ('user','assistant','system')),
+   content text NOT NULL,
+   citations jsonb NOT NULL DEFAULT '[]'::jsonb,
+   feedback jsonb NOT NULL DEFAULT '{}'::jsonb,
+   model text,
+   metadata jsonb NOT NULL DEFAULT '{}'::jsonb,
+   sequence integer NOT NULL,
+   UNIQUE (conversation_id,sequence)
+);
+Foreign keys (apply after table creation)
+ALTER TABLE intelligence.messages ADD FOREIGN KEY (conversation_id) REFERENCES intelligence.conversations(id) ON DELETE RESTRICT;
+Service validates business rules and permissions before writing.
+________________
+
+
+31 / ops.settings
+Versioned company settings, calendars, categories and report/notification policies; configuration is validated by kind.
+Table definition
+CREATE TABLE ops.settings (
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+   created_at timestamptz NOT NULL DEFAULT now(),
+   updated_at timestamptz NOT NULL DEFAULT now(),
+   version integer NOT NULL DEFAULT 1 CHECK (version > 0),
+   kind text NOT NULL CHECK (kind IN ('company','calendar','category','report_policy','notification_policy','preference')),
+   setting_key text NOT NULL,
+   revision integer NOT NULL,
+   state text NOT NULL,
+   config jsonb NOT NULL DEFAULT '{}'::jsonb,
+   owner_id uuid,
+   UNIQUE (kind,setting_key,revision)
+);
+Foreign keys (apply after table creation)
+ALTER TABLE ops.settings ADD FOREIGN KEY (owner_id) REFERENCES people.users(id) ON DELETE RESTRICT;
+Source design rules: Company config has timezone, fallback Admin; calendar has weekdays, hours, holidays; validate referenced IDs.
+________________
+
+
+32 / ops.history
+Append-only audit and revision history for transfers, ticket edits, worklog corrections and other sensitive changes.
+Table definition
+CREATE TABLE ops.history (
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+   created_at timestamptz NOT NULL DEFAULT now(),
+   entity_kind text NOT NULL,
+   entity_id uuid NOT NULL,
+   entity_revision integer NOT NULL,
+   event_type text NOT NULL,
+   actor_id uuid,
+   occurred_at timestamptz NOT NULL,
+   reason text,
+   before_data jsonb NOT NULL DEFAULT '{}'::jsonb,
+   after_data jsonb NOT NULL DEFAULT '{}'::jsonb
+);
+Foreign keys (apply after table creation)
+ALTER TABLE ops.history ADD FOREIGN KEY (actor_id) REFERENCES people.users(id) ON DELETE RESTRICT;
+Additional constraints and indexes
+CREATE INDEX history_entity ON ops.history(entity_kind,entity_id,occurred_at);
+Source design rules: Service validates polymorphic pointer; redact secrets.
+________________
+
+
+33 / ops.jobs
+Database-backed queue, webhook receipts, outbox, conflicts and delivery attempts; leases and dedupe keys support safe retries.
+Table definition
+CREATE TABLE ops.jobs (
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+   created_at timestamptz NOT NULL DEFAULT now(),
+   updated_at timestamptz NOT NULL DEFAULT now(),
+   version integer NOT NULL DEFAULT 1 CHECK (version > 0),
+   kind text NOT NULL CHECK (kind IN ('webhook','outbound','conflict','scheduled','outbox','receipt','ai','delivery','attempt')),
+   parent_id uuid,
+   connection_id uuid,
+   notification_id uuid,
+   report_id uuid,
+   dedupe_key text NOT NULL UNIQUE,
+   state text NOT NULL,
+   payload jsonb NOT NULL DEFAULT '{}'::jsonb,
+   attempts integer NOT NULL DEFAULT 0,
+   max_attempts integer NOT NULL,
+   next_run_at timestamptz NOT NULL,
+   lease_until timestamptz,
+   lease_token uuid,
+   last_error text,
+   completed_at timestamptz,
+   CHECK (attempts >= 0 AND max_attempts > 0)
+);
+Foreign keys (apply after table creation)
+ALTER TABLE ops.jobs ADD FOREIGN KEY (parent_id) REFERENCES ops.jobs(id) ON DELETE RESTRICT;
+ALTER TABLE ops.jobs ADD FOREIGN KEY (connection_id) REFERENCES integration.connections(id) ON DELETE RESTRICT;
+ALTER TABLE ops.jobs ADD FOREIGN KEY (notification_id) REFERENCES ops.notifications(id) ON DELETE RESTRICT;
+ALTER TABLE ops.jobs ADD FOREIGN KEY (report_id) REFERENCES ops.reports(id) ON DELETE RESTRICT;
+Additional constraints and indexes
+CREATE INDEX jobs_due ON ops.jobs(next_run_at) WHERE state = 'pending';
+Source design rules: Partial index on due runnable jobs.
+________________
+
+
+34 / ops.reports
+Versioned generated reports, source references and recipients; export file linked through attachments.
+Table definition
+CREATE TABLE ops.reports (
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+   created_at timestamptz NOT NULL DEFAULT now(),
+   updated_at timestamptz NOT NULL DEFAULT now(),
+   version integer NOT NULL DEFAULT 1 CHECK (version > 0),
+   policy_id uuid NOT NULL,
+   period_start date NOT NULL,
+   period_end date NOT NULL,
+   revision integer NOT NULL,
+   state text NOT NULL,
+   content jsonb NOT NULL DEFAULT '{}'::jsonb,
+   source_refs jsonb NOT NULL DEFAULT '[]'::jsonb,
+   recipients jsonb NOT NULL DEFAULT '[]'::jsonb,
+   attachment_id uuid,
+   generated_at timestamptz,
+   UNIQUE (policy_id,period_start,period_end,revision),
+   CHECK (period_end >= period_start)
+);
+Foreign keys (apply after table creation)
+ALTER TABLE ops.reports ADD FOREIGN KEY (policy_id) REFERENCES ops.settings(id) ON DELETE RESTRICT;
+ALTER TABLE ops.reports ADD FOREIGN KEY (attachment_id) REFERENCES ops.attachments(id) ON DELETE RESTRICT;
+Source design rules: Validate recipients and enforce access.
+________________
+
+
+35 / ops.notifications
+Private recipient-specific notifications and delivery status; attempts use jobs.
+Table definition
+CREATE TABLE ops.notifications (
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+   created_at timestamptz NOT NULL DEFAULT now(),
+   updated_at timestamptz NOT NULL DEFAULT now(),
+   version integer NOT NULL DEFAULT 1 CHECK (version > 0),
+   recipient_id uuid NOT NULL,
+   policy_id uuid,
+   channel text NOT NULL,
+   state text NOT NULL,
+   subject text NOT NULL,
+   content text NOT NULL,
+   scheduled_at timestamptz NOT NULL,
+   sent_at timestamptz,
+   read_at timestamptz,
+   dedupe_key text NOT NULL UNIQUE
+);
+Foreign keys (apply after table creation)
+ALTER TABLE ops.notifications ADD FOREIGN KEY (recipient_id) REFERENCES people.users(id) ON DELETE RESTRICT;
+ALTER TABLE ops.notifications ADD FOREIGN KEY (policy_id) REFERENCES ops.settings(id) ON DELETE RESTRICT;
+Source design rules: Delivery attempts in jobs.
+________________
+
+
+36 / ops.attachments
+Metadata and access scope for S3 files; actual bytes remain in object storage.
+Table definition
+CREATE TABLE ops.attachments (
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+   created_at timestamptz NOT NULL DEFAULT now(),
+   updated_at timestamptz NOT NULL DEFAULT now(),
+   version integer NOT NULL DEFAULT 1 CHECK (version > 0),
+   owner_id uuid NOT NULL,
+   source_kind text NOT NULL,
+   source_id uuid NOT NULL,
+   bucket text NOT NULL,
+   object_key text NOT NULL,
+   object_version text,
+   filename text NOT NULL,
+   mime_type text NOT NULL,
+   size_bytes bigint NOT NULL,
+   checksum text NOT NULL,
+   scan_state text NOT NULL,
+   access_scope jsonb NOT NULL DEFAULT '{}'::jsonb,
+   UNIQUE (bucket,object_key),
+   CHECK (size_bytes >= 0)
+);
+Foreign keys (apply after table creation)
+ALTER TABLE ops.attachments ADD FOREIGN KEY (owner_id) REFERENCES people.users(id) ON DELETE RESTRICT;
+Source design rules: UQ(bucket,object_key); nonnegative size; validate source and permissions.
+________________
+
+
+Amazon S3 storage structure
+One private bucket per environment. Store original provider payloads and file bytes, not relational application data. PostgreSQL stores searchable records, object keys and access metadata.
+Bucket layout: raw/github/, raw/jira/, raw/azure-devops/, files/, reports/. No migration/ prefix. Use provider-specific connection IDs, dates and immutable delivery or run IDs to avoid overwrites.
+raw/github/{connection}/{date}/{delivery}.json.gz
+Original signed-webhook body after verification; ops.jobs.payload stores key, checksum, delivery ID and object version.
+raw/{provider}/{connection}/{date}/{run}/{page}.json.gz
+API response pages for GitHub, Jira, ADO; jobs store page manifest and cursor; external_records.raw_payload_key points to source page.
+raw/github/{connection}/diffs/{sha}.patch.gz
+Optional commit/PR diffs only when needed and authorized; external_records.data holds reference.
+files/{uuid}/{filename}
+User attachments; ops.attachments holds metadata, scan state and source access.
+reports/{report_id}/{revision}.pdf
+Generated report exports (PDF/CSV); reports.attachment_id references attachment metadata.
+Example raw webhook object
+raw/github/connection-uuid/2026-12-04/delivery-id.json.gz
+Store the original verified request body compressed with gzip. Record delivery ID, checksum, object version and key in ops.jobs.payload. Normalized records reference the source object in integration.external_records. API page keys include a run ID and page number. Do not store authorization headers.
+Security and lifecycle
+Block public access, enforce TLS and SSE-KMS, use least-privilege EC2 instance profile and short-lived presigned URLs after authorization. Scan uploads; version and lifecycle raw objects; preserve frozen evidence independently. Archive first then commit DB references; reconcile orphan objects. Store encrypted DB backups in a separate restricted prefix/bucket; raw data is not a backup.
+________________
+
+
+Implementation rules and release gates
+Transfer transaction: lock user and affected scopes, close old memberships/assignments, create new membership, append history. Emergency handover revokes sessions and assigns fallback Admin atomically. Use btree_gist exclusion constraints with a denormalized, validated scope kind for historical overlap checks.
+All minutes nonnegative; end dates after starts. Worklogs require project and minutes; leave requires minutes and approval state; allocations require sprint and minutes; checkins require project. Validate same-project links and historical membership. Corrections append history; closed sprint snapshots get new revisions.
+Receive signed webhook → archive raw payload → enqueue unique delivery job → normalize and upsert → commit cursor only after successful processing. Local edits and outbound jobs commit together. Keep last agreed values for three-way comparison. Conflicts are jobs with field, base/local/remote values, assignee, proposal and manager approval; record each attempt as a child job. Reconcile every six hours initially; use pagination, rate-limit backoff and overlap windows.
+Use SQL views for exact counts and time metrics. Filter accessible source rows before vector retrieval and model calls; recheck cited sources. Use cosine distance and an HNSW index when volume warrants it. Regenerate embeddings on source changes; preserve frozen evidence for published reviews. Do not send raw repositories or sensitive review content to AI without authorization. Store generation status, model, prompt version and human feedback.
+Jobs: claim with FOR UPDATE SKIP LOCKED, set lease token and expiry, commit, do bounded work outside transaction, finalize only with matching lease token. Recover expired leases; backoff, dead state and manual replay. Supervised EC2 worker polls continuously, checkpoints and handles SIGTERM. Provider calls require idempotency/reconciliation.
+Index work_items(project_id,status), work_entries(user_id,business_date), sprint_items(sprint_id,item_id), external_records(connection_id,kind,provider_updated_at), reviews(cycle_id,state), evidence(employee_id,occurred_at), jobs(state,next_run_at). Add partial unique indexes for active assignments and typed records; use exclusion constraints for overlapping time ranges. Validate JSONB shapes in Pydantic and basic jsonb_typeof checks in SQL. Test concurrent updates and permissions using real PostgreSQL, not SQLite.
+Verify transfers and emergency handovers; multi-manager feedback; ticket movement and burndown corrections; leave and capacity; retro action carryover; duplicate webhook and failed outbound replay; conflict approval; independent review cycles; frozen publications and evidence; recipient access; AI citations and retrieval permissions; report revisions and notification retries; S3 access denial and restore. Validate with fresh test fixtures and expected dashboard outputs before launch.
+Mandatory review hardening SQL follows in appendix and is included in the companion SQL script. The original table definitions below/above are baseline CREATE statements; apply the appendix before use. Application authorization, workflow validation, evidence immutability, RLS design and dashboard views remain release tasks.
+________________
+
+
+EC2 deployment and operational responsibilities
+Vercel hosts the frontend only. HTTPS requests and provider webhooks reach Nginx on EC2, which proxies to FastAPI on loopback. PostgreSQL 16 + pgvector and a supervised Python polling worker run on the same EC2 instance. S3 stores raw payloads, files, reports and restricted database backups. No RDS, Lambda, EventBridge, Redis, SQS or Secrets Manager is required in this proposed deployment.
+Database and network
+Use Ubuntu LTS EC2 with encrypted gp3 EBS; bind PostgreSQL and FastAPI to 127.0.0.1 (or private Docker network). Security group exposes HTTPS 443, optional HTTP 80 for redirect/ACME, restricted SSH or SSM; never expose 5432 or 8000. Vercel frontend uses public HTTPS API endpoint, strict CORS and secure authentication. EC2 instance profile authorizes S3/KMS; server secrets in protected environment files.
+Background processing
+One systemd worker initially, poll every 2–5 seconds with idle backoff; periodic reconciliation via durable deduped jobs generated by worker or systemd timer. Use bounded HTTP timeouts, lease renewal for long units, graceful shutdown and restart on failure. Start with one worker and tune concurrency after load testing.
+S3 backup addition
+backups/postgres/{environment}/{UTC-timestamp}.dump (prefer separate backup bucket). Use pg_dump custom format with restricted backup identity, encrypted uploads, checksum and retention; restore to isolated DB regularly. For tighter RPO add WAL archiving/physical backup. No migration prefix. Avoid storing database backups on the same EC2 disk as the only copy.
+Review remediation: implementation contract
+People and handover
+Use SERIALIZABLE transactions with retry on SQLSTATE 40001 for every role, membership, project department and handover mutation; lock affected users/projects in stable order. Set unit_kind to actual org unit kind. The composite FK prevents false classification; exclusion blocks overlap even for different departments. Current/future project memberships and department leads require continuous department coverage; managers/leads require MANAGER. Admin responsibility requires a completed emergency handover with same scope, incoming Admin, Admin requester, effective time and reason. Normal handover requires acceptance by replacement plus submitted required feedback; close/open assignments atomically. Emergency: revoke access, close assignments, reassign unfinished feedback, audit actor and reason. Validate historical/backdated changes in service (the deferred guard checks current/future intervals). Maintain one responsible manager for active projects; exclusion enforces at most one, service enforces existence. Do not allow clients to write handover state or emergency marker directly.
+Work integrity
+Supply project_id on sprint_items and any work_entry linked to a sprint or item. Composite foreign keys reject cross-project links. approved_by cannot equal user_id. In the same transaction validate actor, historical membership, sprint dates, approval authority and permitted state transitions. Project-wide leave may have no project only when not linked to sprint/item. Test real concurrent writes and direct SQL rejection.
+Review integrity
+Insert a new publication row with kind=publication, state=published, submitted_at and positive revision. Lock review row; write frozen scores, answers, rationale and scope, link exact evidence/recipients, then set publication_id in same transaction. Composite FK enforces same review, kind and state; trigger prevents publication updates/deletes and pointer downgrade or clearing. Parent references stay within review. Store frozen evidence and recipient snapshot in publication JSON; validate child links, authorization and immutable historical evidence in service; do not allow mutable child links to redefine past published results. Corrections create a higher revision; prior versions remain accessible according to permissions. Admin alone publishes; test denied draft/other-review pointers and direct update/delete.
+AI and worker release gates
+Resolve authorized IDs before vector retrieval; constrain SQL candidate rows before ranking and prompt construction, recheck citations. AI writes require explicit user confirmation bound to actor, exact payload, expiry and idempotency key; recheck permissions at execution. Worker claims via SKIP LOCKED, commits lease before I/O, checkpoints, finalizes only with current token; retries with jitter, sweeps exhausted leases and reconciles remote effects. Duplicate delivery uses dedupe key; test crash after upload, remote success, lease expiry and concurrent claims. No release until tests pass.
+Mandatory DDL hardening appendix
+Apply after the preceding baseline statements and before COMMIT. This is part of AcuityFlow_EC2_RBAC_MVP_DDL.sql; do not run it twice. Existing populated databases require a separately reviewed backfill and migration. Fresh database only.
+-- Review hardening: apply after all tables and baseline foreign keys.
+ALTER TABLE people.org_units ADD UNIQUE (id,kind);
+ALTER TABLE people.memberships ADD COLUMN unit_kind text;
+ALTER TABLE people.memberships ADD COLUMN emergency_handover_id uuid REFERENCES people.handovers(id);
+ALTER TABLE people.handovers ADD COLUMN is_emergency boolean NOT NULL DEFAULT false;
+ALTER TABLE people.memberships ADD CHECK ((unit_id IS NULL) = (unit_kind IS NULL));
+ALTER TABLE people.memberships ADD FOREIGN KEY (unit_id,unit_kind) REFERENCES people.org_units(id,kind);
+ALTER TABLE people.memberships ADD CONSTRAINT one_department_at_a_time EXCLUDE USING gist
+(user_id WITH =, tstzrange(valid_from,valid_to,'[)') WITH &&) WHERE (unit_kind='department');
+ALTER TABLE people.projects ADD COLUMN department_kind text GENERATED ALWAYS AS ('department'::text) STORED;
+ALTER TABLE people.projects ADD FOREIGN KEY (department_id,department_kind) REFERENCES people.org_units(id,kind);
+ALTER TABLE people.memberships ADD CHECK (role <> 'manager' OR project_id IS NOT NULL);
+ALTER TABLE people.memberships ADD CHECK (role <> 'lead' OR (unit_kind IS NOT NULL AND unit_kind='department'));
+ALTER TABLE people.memberships ADD CHECK (emergency_handover_id IS NULL OR role IN ('manager','lead'));
+-- Deferred final-state guard: history is preserved; current/future assignments
+-- must satisfy current role and continuous department coverage.
+CREATE FUNCTION people.validate_responsibility() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+IF EXISTS (
+ SELECT 1 FROM people.memberships m JOIN people.users u ON u.id=m.user_id
+ LEFT JOIN people.projects p ON p.id=m.project_id
+ WHERE (m.valid_to IS NULL OR m.valid_to>transaction_timestamp())
+   AND (m.project_id IS NOT NULL OR m.role='lead')
+   AND NOT (
+     (m.emergency_handover_id IS NULL AND
+      (m.role NOT IN ('manager','lead') OR people.role_covers(u.id,'MANAGER',tstzrange(greatest(m.valid_from,transaction_timestamp()),m.valid_to,'[)')) AND NOT EXISTS (SELECT 1 FROM people.user_roles ar
+       JOIN people.roles rr ON rr.id=ar.role_id
+       WHERE ar.user_id=u.id AND rr.code='ADMIN' AND rr.is_active
+         AND tstzrange(ar.valid_from,ar.valid_to,'[)') &&
+             tstzrange(greatest(m.valid_from,transaction_timestamp()),m.valid_to,'[)'))) AND
+      EXISTS (SELECT 1 FROM people.memberships d
+       WHERE d.user_id=m.user_id AND d.unit_kind='department'
+         AND d.unit_id=coalesce(p.department_id,m.unit_id)
+         AND tstzrange(d.valid_from,d.valid_to,'[)') @>
+             tstzrange(greatest(m.valid_from,transaction_timestamp()),m.valid_to,'[)')))
+     OR (people.role_covers(u.id,'ADMIN',tstzrange(greatest(m.valid_from,transaction_timestamp()),m.valid_to,'[)')) AND m.role IN ('manager','lead') AND EXISTS (
+      SELECT 1 FROM people.handovers h JOIN people.users a ON a.id=h.requested_by
+      WHERE h.id=m.emergency_handover_id AND h.is_emergency AND h.state='completed'
+        AND people.has_role(a.id,'ADMIN',h.effective_at) AND h.incoming_id=m.user_id
+        AND h.project_id IS NOT DISTINCT FROM m.project_id
+        AND h.unit_id IS NOT DISTINCT FROM m.unit_id
+        AND h.effective_at=m.valid_from AND nullif(btrim(h.reason),'') IS NOT NULL))
+   )
+) THEN RAISE EXCEPTION 'Invalid project membership or responsibility eligibility' USING ERRCODE='23514'; END IF;
+RETURN NULL;
+END $$;
+CREATE CONSTRAINT TRIGGER membership_eligibility AFTER INSERT OR UPDATE OR DELETE ON people.memberships
+DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION people.validate_responsibility();
+CREATE CONSTRAINT TRIGGER user_eligibility AFTER UPDATE ON people.users
+DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION people.validate_responsibility();
+CREATE CONSTRAINT TRIGGER project_eligibility AFTER UPDATE ON people.projects
+DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION people.validate_responsibility();
+CREATE CONSTRAINT TRIGGER handover_eligibility AFTER UPDATE OR DELETE ON people.handovers
+DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION people.validate_responsibility();
+CREATE CONSTRAINT TRIGGER user_role_eligibility AFTER INSERT OR UPDATE OR DELETE ON people.user_roles
+DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION people.validate_responsibility();
+CREATE CONSTRAINT TRIGGER role_eligibility AFTER UPDATE OR DELETE ON people.roles
+DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION people.validate_responsibility();
+ALTER TABLE work.work_items ADD UNIQUE (id,project_id);
+ALTER TABLE work.sprints ADD UNIQUE (id,project_id);
+ALTER TABLE work.sprint_items ADD COLUMN project_id uuid NOT NULL;
+ALTER TABLE work.sprint_items ADD FOREIGN KEY (sprint_id,project_id) REFERENCES work.sprints(id,project_id);
+ALTER TABLE work.sprint_items ADD FOREIGN KEY (item_id,project_id) REFERENCES work.work_items(id,project_id);
+ALTER TABLE work.work_entries ADD CHECK ((sprint_id IS NULL AND item_id IS NULL) OR project_id IS NOT NULL);
+ALTER TABLE work.work_entries ADD FOREIGN KEY (sprint_id,project_id) REFERENCES work.sprints(id,project_id);
+ALTER TABLE work.work_entries ADD FOREIGN KEY (item_id,project_id) REFERENCES work.work_items(id,project_id);
+ALTER TABLE work.work_entries ADD CHECK (approved_by IS NULL OR approved_by<>user_id);
+ALTER TABLE review.review_submissions ADD UNIQUE (id,review_id);
+ALTER TABLE review.review_submissions ADD UNIQUE (id,review_id,kind,state);
+ALTER TABLE review.review_submissions ADD CHECK (kind<>'publication' OR (state='published' AND revision>0 AND submitted_at IS NOT NULL));
+ALTER TABLE review.reviews ADD COLUMN publication_kind text GENERATED ALWAYS AS ('publication'::text) STORED;
+ALTER TABLE review.reviews ADD COLUMN publication_state text GENERATED ALWAYS AS ('published'::text) STORED;
+ALTER TABLE review.reviews ADD FOREIGN KEY (publication_id,id,publication_kind,publication_state)
+REFERENCES review.review_submissions(id,review_id,kind,state);
+ALTER TABLE review.review_submissions ADD FOREIGN KEY (parent_id,review_id) REFERENCES review.review_submissions(id,review_id);
+CREATE FUNCTION review.freeze_publication() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+IF OLD.kind='publication' THEN RAISE EXCEPTION 'Publication is immutable; insert a new revision' USING ERRCODE='23514'; END IF;
+IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+IF NEW.kind='publication' THEN RAISE EXCEPTION 'Insert a separate publication row' USING ERRCODE='23514'; END IF;
+RETURN NEW;
+END $$;
+CREATE TRIGGER freeze_publication BEFORE UPDATE OR DELETE ON review.review_submissions
+FOR EACH ROW EXECUTE FUNCTION review.freeze_publication();
+CREATE INDEX jobs_expired_lease ON ops.jobs(lease_until) WHERE state='running';
+CREATE FUNCTION review.advance_publication() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE previous_revision integer; next_revision integer;
+BEGIN
+IF OLD.publication_id IS NOT NULL AND NEW.publication_id IS DISTINCT FROM OLD.publication_id THEN
+ IF NEW.publication_id IS NULL THEN RAISE EXCEPTION 'Cannot clear published review'; END IF;
+ SELECT revision INTO previous_revision FROM review.review_submissions WHERE id=OLD.publication_id;
+ SELECT revision INTO next_revision FROM review.review_submissions WHERE id=NEW.publication_id;
+ IF next_revision IS NULL OR next_revision<=previous_revision THEN RAISE EXCEPTION 'Publication revision must increase'; END IF;
+END IF;
+RETURN NEW;
+END $$;
+CREATE TRIGGER advance_publication BEFORE UPDATE ON review.reviews FOR EACH ROW EXECUTE FUNCTION review.advance_publication();
+Validation status: baseline and patch have not been executed on a live PostgreSQL + pgvector server. Test all constraints and service workflows before release. Proposed emergency state completed, publication state published, and worker poll cadence require team agreement.
+________________
+
+
+RBAC extension | 40-table baseline
+Four new tables in people; no new schemas or infrastructure. The original 36 business tables and earlier integrity constraints remain. The former people.users.role column is removed; people.memberships.role remains a scoped assignment type, and intelligence.messages.role remains a chat sender type.
+37 / people.roles
+Role catalog. Built-in ADMIN, MANAGER and EMPLOYEE are protected identities; custom roles (e.g. HR) can be inserted without DDL. Active flag disables custom roles; code is stable. Role does not establish project membership.
+CREATE TABLE people.roles (
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+   code text NOT NULL UNIQUE CHECK (code ~ '^[A-Z][A-Z0-9_]*$'),
+   name text NOT NULL,
+   description text,
+   is_system boolean NOT NULL DEFAULT false,
+   is_active boolean NOT NULL DEFAULT true,
+   created_at timestamptz NOT NULL DEFAULT now(),
+   updated_at timestamptz NOT NULL DEFAULT now(),
+   version integer NOT NULL DEFAULT 1 CHECK (version > 0)
+);
+38 / people.permissions
+Catalog of implemented action keys. Unique code and description identify a capability; new keys only become functional when a backend endpoint implements them. No implicit wildcard access.
+CREATE TABLE people.permissions (
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+   code text NOT NULL UNIQUE CHECK (code ~ '^[a-z][a-z0-9_.]*$'),
+   description text NOT NULL,
+   created_at timestamptz NOT NULL DEFAULT now()
+);
+39 / people.user_roles
+Many-to-many dated role assignments. Foreign keys identify user, role and assigning actor. Half-open intervals support historical grants; exclusion prevents overlapping grants of the same role. Different roles may overlap. Revoke by ending an assignment, not deleting history. NULL assigned_by reserved for controlled bootstrap.
+CREATE TABLE people.user_roles (
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+   user_id uuid NOT NULL REFERENCES people.users(id),
+   role_id uuid NOT NULL REFERENCES people.roles(id),
+   assigned_by uuid REFERENCES people.users(id),
+   valid_from timestamptz NOT NULL DEFAULT now(),
+   valid_to timestamptz,
+   created_at timestamptz NOT NULL DEFAULT now(),
+   CHECK (valid_to IS NULL OR valid_to > valid_from),
+   EXCLUDE USING gist (user_id WITH =, role_id WITH =,
+       tstzrange(valid_from,valid_to,'[)') WITH &&)
+);
+CREATE INDEX user_roles_role_idx ON people.user_roles(role_id,user_id);
+40 / people.role_permissions
+Many-to-many capability mapping. Unique role/permission pair prevents duplicate grants. granted_by records actor; audit grant/revoke in ops.history. Deleting a mapping removes capability immediately for future authorization checks.
+CREATE TABLE people.role_permissions (
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+   role_id uuid NOT NULL REFERENCES people.roles(id),
+   permission_id uuid NOT NULL REFERENCES people.permissions(id),
+   granted_by uuid REFERENCES people.users(id),
+   created_at timestamptz NOT NULL DEFAULT now(),
+   UNIQUE (role_id,permission_id)
+);
+CREATE INDEX role_permissions_permission_idx ON people.role_permissions(permission_id);
+Authorization and lifecycle rules
+Deny by default: check authenticated active account, current permission, target membership/scope and workflow constraints. Effective permissions are the union of active roles; no permission bypasses scope. Formal review and publication require ADMIN identity as well as action permission. Emergency takeover requires ADMIN, handover.emergency and matching completed handover. Ordinary manager/lead requires MANAGER and matching department; ADMIN is excluded from ordinary manager assignment even if also MANAGER. Custom HR is not automatically a manager or formal reviewer.
+Use server-side permissions on every request, job, report, S3 presign and AI retrieval/write. Never trust frontend roles or stale JWT role claims. Recheck on execution and before sensitive writes; revoke sessions or invalidate authorization cache on changes. Frontend receives effective capabilities from /me and hides controls only for UX.
+Only active ADMIN with rbac.manage may mutate roles/assignments/mappings. Reserve built-in role grants and privileged permission delegation to the controlled Admin workflow; prohibit self-escalation and removing the final usable Admin. Audit actor, target, before/after and reason in ops.history. Lock affected users/scopes and serialize RBAC mutations with responsibility transitions (e.g. transaction advisory lock shared by both workflows); use the same lock order everywhere. SQL guards alone do not establish actor identity or prevent concurrent write skew.
+Role eligibility guard uses a single role interval covering the remaining responsibility interval; adjacent grants are not automatically merged. Revoke or downgrade only after transferring/closing affected responsibilities in the same transaction. Historical role assignment and permission-change audit must be retained; current role_permissions is not a full historical permission snapshot. Custom role deactivation and grant deletion must be audited.
+Bootstrap one active Admin through an operator-only transaction: insert people.users with required profile/status and secure identity, then insert people.user_roles for ADMIN using its seeded role ID. No default password. NULL assigned_by is allowed only for this bootstrap; restrict DB credentials and document the actor in ops.history. Seeded permissions are a proposed starter matrix; approve scope and permission coverage before release.
+Initial role / permission matrix
+ADMIN: rbac.manage, org.manage, project.manage, work.read, work.write, work.approve, review.feedback, review.formal, review.publish, review.read, handover.emergency, integration.manage, report.read, ai.read, ai.write, audit.read
+MANAGER: project.manage, work.read, work.write, work.approve, review.feedback, review.read, report.read, ai.read, ai.write
+EMPLOYEE: work.read, work.write, review.read, review.self, report.read, ai.read, ai.write
+SQL seed and authorization helpers
+INSERT INTO people.roles(code,name,is_system) VALUES
+('ADMIN','Admin',true),('MANAGER','Manager',true),('EMPLOYEE','Employee',true);
+INSERT INTO people.permissions(code,description) VALUES
+('ai.read','Ai read'),
+('ai.write','Ai write'),
+('audit.read','Audit read'),
+('handover.emergency','Handover emergency'),
+('integration.manage','Integration manage'),
+('org.manage','Org manage'),
+('project.manage','Project manage'),
+('rbac.manage','Rbac manage'),
+('report.read','Report read'),
+('review.feedback','Review feedback'),
+('review.formal','Review formal'),
+('review.publish','Review publish'),
+('review.read','Review read'),
+('review.self','Review self'),
+('work.approve','Work approve'),
+('work.read','Work read'),
+('work.write','Work write');
+INSERT INTO people.role_permissions(role_id,permission_id)
+SELECT r.id,p.id FROM (VALUES
+('ADMIN','rbac.manage'),
+('ADMIN','org.manage'),
+('ADMIN','project.manage'),
+('ADMIN','work.read'),
+('ADMIN','work.write'),
+('ADMIN','work.approve'),
+('ADMIN','review.feedback'),
+('ADMIN','review.formal'),
+('ADMIN','review.publish'),
+('ADMIN','review.read'),
+('ADMIN','handover.emergency'),
+('ADMIN','integration.manage'),
+('ADMIN','report.read'),
+('ADMIN','ai.read'),
+('ADMIN','ai.write'),
+('ADMIN','audit.read'),
+('MANAGER','project.manage'),
+('MANAGER','work.read'),
+('MANAGER','work.write'),
+('MANAGER','work.approve'),
+('MANAGER','review.feedback'),
+('MANAGER','review.read'),
+('MANAGER','report.read'),
+('MANAGER','ai.read'),
+('MANAGER','ai.write'),
+('EMPLOYEE','work.read'),
+('EMPLOYEE','work.write'),
+('EMPLOYEE','review.read'),
+('EMPLOYEE','review.self'),
+('EMPLOYEE','report.read'),
+('EMPLOYEE','ai.read'),
+('EMPLOYEE','ai.write')
+) AS v(role_code,permission_code)
+JOIN people.roles r ON r.code=v.role_code
+JOIN people.permissions p ON p.code=v.permission_code;
+CREATE FUNCTION people.has_role(uid uuid, role_code text, at_time timestamptz)
+RETURNS boolean LANGUAGE sql STABLE AS $$
+SELECT EXISTS (SELECT 1 FROM people.user_roles ur
+JOIN people.roles r ON r.id=ur.role_id
+WHERE ur.user_id=uid AND r.code=role_code AND r.is_active
+AND tstzrange(ur.valid_from,ur.valid_to,'[)') @> at_time);
+$$;
+CREATE FUNCTION people.has_permission(uid uuid, permission_code text)
+RETURNS boolean LANGUAGE sql STABLE AS $$
+SELECT EXISTS (SELECT 1 FROM people.user_roles ur
+JOIN people.roles r ON r.id=ur.role_id
+JOIN people.role_permissions rp ON rp.role_id=r.id
+JOIN people.permissions p ON p.id=rp.permission_id
+WHERE ur.user_id=uid AND r.is_active AND p.code=permission_code
+AND tstzrange(ur.valid_from,ur.valid_to,'[)') @> transaction_timestamp());
+$$;
+CREATE FUNCTION people.role_covers(uid uuid, role_code text, span tstzrange)
+RETURNS boolean LANGUAGE sql STABLE AS $$
+SELECT EXISTS (SELECT 1 FROM people.user_roles ur
+JOIN people.roles r ON r.id=ur.role_id
+WHERE ur.user_id=uid AND r.code=role_code AND r.is_active
+AND tstzrange(ur.valid_from,ur.valid_to,'[)') @> span);
+$$;
+CREATE FUNCTION people.protect_system_role() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+IF OLD.is_system THEN
+ IF TG_OP='DELETE' THEN RAISE EXCEPTION 'System role cannot be deleted'; END IF;
+ IF NEW.code<>OLD.code OR NOT NEW.is_system OR NOT NEW.is_active THEN
+  RAISE EXCEPTION 'System role identity is protected';
+ END IF;
+END IF;
+IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+RETURN NEW;
+END $$;
+CREATE TRIGGER protect_system_role BEFORE UPDATE OR DELETE ON people.roles
+FOR EACH ROW EXECUTE FUNCTION people.protect_system_role();
+Creation order: after people.users, create all four RBAC tables, seed and create helpers before the responsibility guard. Full companion SQL is authoritative; do not concatenate appendix to an already executed baseline.
+Validation status: proposed fresh baseline; not executed against PostgreSQL in this environment. Backend authorization, concurrent transaction discipline, last-Admin protection and deployment tests remain required.
+MVP • Proposed PostgreSQL DDL and S3 contract
