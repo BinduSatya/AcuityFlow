@@ -606,7 +606,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if scheduled_task:
                 await scheduled_task
 
-    app = FastAPI(title="AcuityFlow API", version="0.1.0", lifespan=lifespan)
+    # Vercel's OpenTelemetry logger can be incompatible with FastAPI's native
+    # telemetry. Disable these optional hooks before they intercept requests.
+    app = FastAPI(
+        title="AcuityFlow API",
+        version="0.1.0",
+        lifespan=lifespan,
+        telemetry={"tracing": False, "metrics": False, "logs": False, "auto_configure": False},
+    )
     failed_logins: dict[tuple[str, str], list[float]] = {}
     reset_requests: dict[tuple[str, str], list[float]] = {}
     signup_requests: dict[str, list[float]] = {}
