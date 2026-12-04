@@ -49,6 +49,11 @@ def test_github_issue_sync_and_signed_webhook(tmp_path):
         headers = authenticate(http)
         actor = http.get("/api/v1/me").json()
         store = http.app.state.store
+        project_before = next(
+            row for row in http.get("/api/v1/projects").json() if row["id"] == "proj-gh"
+        )
+        assert project_before["providerType"] == "GITHUB"
+        assert project_before["provider"] == "SIMULATED"
         assert (
             http.post(
                 "/api/v1/integrations/github",
@@ -61,6 +66,10 @@ def test_github_issue_sync_and_signed_webhook(tmp_path):
             store, actor, "proj-gh", "acme", "service", "test-token", client
         )
         connection_id = connected["connectionId"]
+        project_after = next(
+            row for row in http.get("/api/v1/projects").json() if row["id"] == "proj-gh"
+        )
+        assert project_after["provider"] == "GITHUB"
         first = sync_repository(store, actor, connection_id, "test-token", client)
         assert first["created"] == 1
         assert first["ignored"] == 1

@@ -9,7 +9,7 @@ type Status = { linked: boolean; authorized: boolean; login: string | null };
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : 'GitHub request failed';
 
-export default function LiveGithub({ projects, onConnected }: { projects: { id: string; name: string; provider: string; projectRole: string }[]; onConnected: () => Promise<void> }) {
+export default function LiveGithub({ projects, onConnected }: { projects: { id: string; name: string; providerType: string; projectRole: string }[]; onConnected: () => Promise<void> }) {
   const [status, setStatus] = useState<Status | null>(null);
   const [repositories, setRepositories] = useState<Repository[]>([]);
   const [repositoryId, setRepositoryId] = useState<number | ''>('');
@@ -103,7 +103,7 @@ export default function LiveGithub({ projects, onConnected }: { projects: { id: 
         <Typography variant="h6">Connect repository to an AcuityFlow project</Typography>
         <TextField select label="GitHub project" value={projectId} onChange={event => setProjectId(event.target.value)} sx={{ maxWidth: 400 }}>
           <MenuItem value="">Select project</MenuItem>
-          {projects.filter(row => row.provider.toUpperCase() === 'GITHUB' && row.projectRole === 'MANAGER').map(row => <MenuItem key={row.id} value={row.id}>{row.name}</MenuItem>)}
+          {projects.filter(row => row.providerType === 'GITHUB' && row.projectRole === 'MANAGER').map(row => <MenuItem key={row.id} value={row.id}>{row.name}</MenuItem>)}
         </TextField>
         <Box><Button disabled={busy || !projectId} onClick={() => run(async () => {
           const repo = repositories.find(row => row.id === repositoryId);
