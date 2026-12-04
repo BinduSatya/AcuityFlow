@@ -6,6 +6,7 @@ tzdata>=2025.1
 reportlab<6,>=4
 python-docx<2,>=1
 openpyxl<4,>=3
+pillow<14,>=9
 
 [dev]
 pytest<10,>=8

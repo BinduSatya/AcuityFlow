@@ -2,11 +2,11 @@ import { Alert, Box, Button, Card, CardContent, Stack, TextField, Typography } f
 import { useEffect, useState } from 'react';
 import { api } from '../api/client';
 
-type Leave = { id: string; employee_id: string; start_date: string; end_date: string; partial_minutes: number | null; status: string; version: number };
+type Leave = { id: string; employee_id: string; start_date: string; end_date: string; partial_minutes: number | null; status: string; version: number; canDecide: boolean };
 
 function errorText(error: unknown) { return error instanceof Error ? error.message : 'Request failed'; }
 
-export default function LiveLeave({ employeeId, role }: { employeeId: string; role: string }) {
+export default function LiveLeave({ employeeId }: { employeeId: string }) {
   const [leaves, setLeaves] = useState<Leave[]>([]);
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
@@ -59,8 +59,8 @@ export default function LiveLeave({ employeeId, role }: { employeeId: string; ro
     <Box>{leaves.map(leave => <Stack key={leave.id} direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems="center" sx={{ py: 0.5 }}>
       <Typography variant="body2">{leave.employee_id}: {leave.start_date} to {leave.end_date}{leave.partial_minutes ? ` · ${leave.partial_minutes} min` : ''} · {leave.status}</Typography>
       {leave.employee_id === employeeId && ['PENDING', 'APPROVED'].includes(leave.status) && <Button size="small" disabled={busy} onClick={() => cancel(leave)}>{leave.status === 'PENDING' ? 'Cancel' : 'Request cancellation'}</Button>}
-      {leave.employee_id !== employeeId && ['ADMIN', 'MANAGER'].includes(role) && leave.status === 'PENDING' && <><Button size="small" disabled={busy} onClick={() => decide(leave, 'APPROVED')}>Approve</Button><Button size="small" disabled={busy} onClick={() => decide(leave, 'REJECTED')}>Reject</Button></>}
-      {leave.employee_id !== employeeId && ['ADMIN', 'MANAGER'].includes(role) && leave.status === 'CANCELLATION_REQUESTED' && <><Button size="small" disabled={busy} onClick={() => decideCancellation(leave, true)}>Approve cancellation</Button><Button size="small" disabled={busy} onClick={() => decideCancellation(leave, false)}>Keep approved</Button></>}
+      {leave.canDecide && leave.status === 'PENDING' && <><Button size="small" disabled={busy} onClick={() => decide(leave, 'APPROVED')}>Approve</Button><Button size="small" disabled={busy} onClick={() => decide(leave, 'REJECTED')}>Reject</Button></>}
+      {leave.canDecide && leave.status === 'CANCELLATION_REQUESTED' && <><Button size="small" disabled={busy} onClick={() => decideCancellation(leave, true)}>Approve cancellation</Button><Button size="small" disabled={busy} onClick={() => decideCancellation(leave, false)}>Keep approved</Button></>}
     </Stack>)}</Box>
   </Stack></CardContent></Card>;
 }

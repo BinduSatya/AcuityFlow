@@ -10,6 +10,41 @@ from .services import find, now
 ROLES = {"ADMIN", "MANAGER", "CONTRIBUTOR"}
 
 
+def create_employee(store, actor: dict, name: str, email: str) -> dict:
+    if actor["role"] != "ADMIN":
+        raise HTTPException(403, "Admin directory access required")
+    name, email = name.strip(), email.strip().casefold()
+    if not name or len(name) > 160 or len(email) > 320 or "@" not in email or email.startswith("@") or email.endswith("@"):
+        raise HTTPException(422, "Valid name and email are required")
+    with store.transaction() as tables:
+        if any(row["organisation_id"] == actor["organisationId"] and row["corporate_email"].casefold() == email for row in tables["employees"]):
+            raise HTTPException(409, "Employee email already exists")
+        existing_numbers = {
+            row.get("employee_no") for row in tables["employees"]
+            if row["organisation_id"] == actor["organisationId"]
+        }
+        number = 1
+        while f"EMP-{number:03d}" in existing_numbers:
+            number += 1
+        employee = {
+            "id": str(uuid4()),
+            "organisation_id": actor["organisationId"],
+            "employee_no": f"EMP-{number:03d}",
+            "display_name": name,
+            "corporate_email": email,
+            "employment_start": now().date().isoformat(),
+            "employment_end": None,
+            "status": "NOT_INVITED",
+        }
+        tables["employees"].append(employee)
+        append_audit(
+            tables, actor["organisationId"], actor["employeeId"],
+            "EMPLOYEE_CREATED", "employee", employee["id"],
+            after={"email": email},
+        )
+        return {"id": employee["id"], "name": name, "email": email, "status": "NOT_INVITED", "role": None}
+
+
 def issue_invitation(store, actor: dict, employee_id: str, role: str) -> dict:
     if actor["role"] != "ADMIN":
         raise HTTPException(403, "Admin invitation required")

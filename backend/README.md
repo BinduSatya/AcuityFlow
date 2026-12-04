@@ -4,26 +4,48 @@
 
 This JSON-backed local backend reads the immutable supplied seed and writes a separate runtime file. It supports the workflows listed above, along with leave/capacity, worklogs and simulated ticket writes. Simulated writes enter an outbox and become visible after an authorised manager runs local sync. This adapter never contacts GitHub. Do not use this backend in production or run more than one writer process.
 
-## Setup
+## Start the backend on Windows PowerShell
 
-From `backend` on Windows PowerShell:
+Open PowerShell in the repository root and run:
 
 ```powershell
-py -m venv .venv
-.venv\Scripts\Activate.ps1
+cd backend
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.lock
 python -m pip install --no-deps -e .
-# Optional: copy .env.example to override local settings
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
 ```
 
-The default eight-account walkthrough uses `data/seed/acuityflow_demo_8_users.json` and the shared development password `AcuityFlowDemo!2026`. No `.env` file is required. To use another password, set `DEMO_PASSWORD` before the first start. The seed has no usable password hashes; bootstrap writes salted scrypt hashes to the runtime only.
+The `.` at the end of `pip install --no-deps -e .` means “install this backend directory in editable mode.” Omitting it produces `-e option requires 1 argument`. Run the commands from `backend`; if the prompt already starts with `(.venv)`, activation is already done. Keep this terminal open while using the app. Stop the server with `Ctrl+C`.
+
+Open <http://127.0.0.1:8000/health> to check that it returns `{"status":"ok", ...}`. Interactive API docs are at <http://127.0.0.1:8000/docs>. The frontend expects the API on port 8000.
+
+The default eight-account walkthrough uses `data/seed/acuityflow_demo_8_users.json` and the shared development password `AcuityFlowDemo!2026`. No `.env` file is required. To use another password, set `DEMO_PASSWORD` before the first start. The seed has no usable password hashes; bootstrap writes salted scrypt hashes to the runtime only. Copy `.env.example` to `.env` only if you need to change local settings. On first start, the server creates the runtime state automatically; these preparation commands are optional:
 
 ```powershell
 python -m scripts.validate_seed
 python -m scripts.bootstrap
 python -m scripts.export_openapi
-uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
 ```
+
+### Repair the virtual environment from the PowerShell error
+
+The first traceback loaded packages from another project's `AcuityFlow\backend\.venv`. After switching to `python -m uvicorn`, the packages came from this project, but the reported `.venv` still used Python 3.14 with a Python 3.12 `pydantic_core` binary. That mismatch causes `ImportError: cannot import name 'ArgsKwargs'`. Re-running `pip install -r requirements.lock` in the mixed environment can say “Requirement already satisfied” without replacing the incompatible binary. Recreate `.venv` from scratch in `backend`:
+
+```powershell
+# Stop the server first. Run from the backend directory.
+deactivate
+Resolve-Path .venv    # Confirm this is backend\.venv before removing it.
+Remove-Item -LiteralPath .venv -Recurse -Force
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.lock
+python -m pip install --no-deps -e .
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
+```
+
+Use `python -m uvicorn` so Uvicorn runs with the active environment's Python. If `deactivate` is not recognized, open a new PowerShell terminal in `backend` and continue with `Resolve-Path .venv`.
 
 The frontend uses the live backend API by default at `http://localhost:8000/api/v1`. Set `VITE_API_BASE_URL` only if the backend runs elsewhere. The former frontend mock mode and fixture data have been removed.
 

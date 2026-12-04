@@ -147,6 +147,14 @@ def switch_organisation(
     return session_token, csrf_token, actor_from_session(store, session_token)
 
 
+def active_project_grant(membership: dict, current: datetime | None = None) -> bool:
+    current = current or now()
+    return datetime.fromisoformat(membership["valid_from"]) <= current and (
+        membership.get("valid_to") is None
+        or current < datetime.fromisoformat(membership["valid_to"])
+    )
+
+
 def require_project(tables: dict, actor: dict, project_id: str, *, manage: bool = False) -> dict:
     project = find(tables["projects"], project_id)
     if not project or project["organisation_id"] != actor["organisationId"]:
@@ -159,7 +167,7 @@ def require_project(tables: dict, actor: dict, project_id: str, *, manage: bool 
             for m in tables["project_memberships"]
             if m["project_id"] == project_id
             and m["employee_id"] == actor["employeeId"]
-            and m.get("valid_to") is None
+            and active_project_grant(m)
         ),
         None,
     )
@@ -202,6 +210,7 @@ def ticket_view(tables: dict, ticket: dict, join: dict) -> dict:
         "status": ticket["canonical_status"],
         "severity": ticket.get("severity"),
         "assigneeIds": assignees,
+        "createdBy": ticket.get("created_by"),
         "version": ticket["version"],
         "sourceUrl": ticket.get("source_url"),
         "sync": "SIMULATED" if ticket.get("connection_id") else "LOCAL",
@@ -238,8 +247,21 @@ def update_ticket(
             for a in tables["ticket_assignments"]
             if a["project_ticket_id"] == join["id"] and a.get("ended_at") is None
         ]
-        if actor["role"] != "ADMIN" and actor["employeeId"] not in assignees:
+        if (
+            actor["role"] != "ADMIN"
+            and actor["employeeId"] not in assignees
+            and ticket.get("created_by") != actor["employeeId"]
+        ):
             require_project(tables, actor, join["project_id"], manage=True)
+        active_memberships = [
+            s
+            for s in tables["sprint_tickets"]
+            if s["project_ticket_id"] == join["id"] and s.get("removed_at") is None
+        ]
+        if active_memberships and all(
+            find(tables["sprints"], s["sprint_id"])["state"] == "CLOSED" for s in active_memberships
+        ):
+            raise HTTPException(409, "Closed sprint ticket requires an amendment")
         if ticket.get("connection_id"):
             connection = find(tables["integration_connections"], ticket["connection_id"])
             identity = next(
@@ -299,15 +321,6 @@ def update_ticket(
                 "commandId": command_id,
                 "ticket": ticket_view(tables, ticket, join),
             }
-        active_memberships = [
-            s
-            for s in tables["sprint_tickets"]
-            if s["project_ticket_id"] == join["id"] and s.get("removed_at") is None
-        ]
-        if active_memberships and all(
-            find(tables["sprints"], s["sprint_id"])["state"] == "CLOSED" for s in active_memberships
-        ):
-            raise HTTPException(409, "Closed sprint ticket requires an amendment")
         before = {key: ticket.get(key) for key in changes}
         ticket.update(changes)
         ticket["version"] += 1
@@ -385,6 +398,25 @@ def sync_simulated(store, actor: dict, connection_id: str, business_now: datetim
             if command.get("connection_id") != connection_id or command["status"] != "PENDING":
                 continue
             ticket = find(tables["tickets"], command["ticket_id"])
+            join = next(
+                row
+                for row in tables["project_tickets"]
+                if row["ticket_id"] == ticket["id"] and row["project_id"] == command["project_id"]
+            )
+            active_memberships = [
+                row
+                for row in tables["sprint_tickets"]
+                if row["project_ticket_id"] == join["id"] and row.get("removed_at") is None
+            ]
+            if active_memberships and all(
+                find(tables["sprints"], row["sprint_id"])["state"] == "CLOSED"
+                for row in active_memberships
+            ):
+                command["status"] = "CONFLICT"
+                command["error"] = "Ticket belongs to a closed sprint"
+                command["processed_at"] = business_now.isoformat()
+                conflicts.append(command["id"])
+                continue
             remote = next(
                 (
                     r
