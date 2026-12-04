@@ -21,6 +21,7 @@ import LiveLeave from './LiveLeave';
 import LiveSprints from './LiveSprints';
 import LiveNotifications from './LiveNotifications';
 import LiveTicketDetail from './LiveTicketDetail';
+import LiveGithub from './LiveGithub';
 
 type Session = { employeeId: string; name: string; role: string; organisationId: string; memberships: { organisationId: string; role: string }[] };
 type Project = { id: string; name: string; provider: string; projectRole: 'MANAGER' | 'CONTRIBUTOR' };
@@ -161,9 +162,19 @@ export default function LiveWorkspace() {
   const [actionProposal, setActionProposal] = useState<ActionProposal | null>(null);
   const [conversationId, setConversationId] = useState('');
   const [title, setTitle] = useState('');
+  const [githubDescription, setGithubDescription] = useState('');
+  const [githubCreationKey, setGithubCreationKey] = useState(() => crypto.randomUUID());
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const result = params.get('github_auth');
+    if (!result) return;
+    if (result === 'error') setError(params.get('message') || 'GitHub sign-in failed. Try again.');
+    if (result === 'linked') setNotice('GitHub account linked. You can now sign in with GitHub.');
+    window.history.replaceState(window.history.state, '', window.location.pathname + window.location.hash);
+  }, []);
   useEffect(() => {
     if (session && ['admin', 'directory'].includes(view) && session.role !== 'ADMIN') navigate('/overview', { replace: true });
   }, [session, view, navigate]);
@@ -219,6 +230,10 @@ export default function LiveWorkspace() {
       setSession(current); setPassword(''); await refresh();
     } catch (error) { setError(message(error)); }
     finally { setBusy(false); }
+  }
+
+  function startGithub(intent: 'login' | 'link') {
+    window.location.assign(`/api/v1/auth/github/start?intent=${intent}`);
   }
 
   async function signOut() {
@@ -309,8 +324,9 @@ export default function LiveWorkspace() {
     if (!projectId || !title.trim()) return;
     setBusy(true); setError('');
     try {
-      await api<Ticket>('/tickets', { method: 'POST', body: JSON.stringify({ project_id: projectId, title: title.trim() }) });
-      setTitle(''); await refresh();
+      const github = selected?.provider?.toUpperCase() === 'GITHUB';
+      await api<Ticket>('/tickets', { method: 'POST', headers: github ? { 'Idempotency-Key': githubCreationKey } : {}, body: JSON.stringify({ project_id: projectId, title: title.trim(), ...(github ? { description: githubDescription } : {}) }) });
+      setTitle(''); setGithubDescription(''); setGithubCreationKey(crypto.randomUUID()); await refresh();
       await refreshProject(projectId);
     } catch (error) { setError(message(error)); }
     finally { setBusy(false); }
@@ -422,6 +438,7 @@ export default function LiveWorkspace() {
     { id: 'projects', label: 'Projects', icon: FolderOutlinedIcon },
     { id: 'board', label: 'Board', icon: ViewKanbanOutlinedIcon },
     { id: 'tickets', label: 'Tickets', icon: ConfirmationNumberOutlinedIcon },
+    { id: 'github', label: 'GitHub', icon: FolderOutlinedIcon },
     { id: 'sprints', label: 'Sprints', icon: TimelineOutlinedIcon },
     { id: 'daily', label: 'Check-ins & reports', icon: TodayOutlinedIcon },
     { id: 'retros', label: 'Retrospectives', icon: HistoryOutlinedIcon },
@@ -453,7 +470,7 @@ export default function LiveWorkspace() {
     <Box className="login-content"><Stack spacing={3} className="login-form">
       <Box><Typography className="eyebrow">WELCOME BACK</Typography><Typography variant="h4" sx={{ mt: 1 }}>Sign in</Typography><Typography color="text.secondary" sx={{ mt: 1 }}>Enter your workspace credentials.</Typography></Box>
       {error && <Alert severity="error">{error}</Alert>}{notice && <Alert severity="info">{notice}</Alert>}
-      <Stack spacing={2}><TextField label="Email" value={email} onChange={event => setEmail(event.target.value)} autoComplete="username" fullWidth /><TextField label="Password" type="password" value={password} onChange={event => setPassword(event.target.value)} autoComplete="current-password" fullWidth /><Button variant="contained" onClick={signIn} disabled={busy || !email.trim() || !password} fullWidth>Sign in</Button></Stack>
+      <Stack spacing={2}><TextField label="Email" value={email} onChange={event => setEmail(event.target.value)} autoComplete="username" fullWidth /><TextField label="Password" type="password" value={password} onChange={event => setPassword(event.target.value)} autoComplete="current-password" fullWidth /><Button variant="contained" onClick={signIn} disabled={busy || !email.trim() || !password} fullWidth>Sign in</Button><Button variant="outlined" onClick={() => startGithub('login')} disabled={busy} fullWidth>Continue with GitHub</Button><Typography variant="caption" color="text.secondary">First time? Sign in with your AcuityFlow account, then link GitHub from the workspace header.</Typography></Stack>
       <Card><CardContent><Stack spacing={1.5}><Typography variant="subtitle1">Accept an invitation</Typography><TextField size="small" label="Invitation token" value={inviteToken} onChange={event => setInviteToken(event.target.value)} /><TextField size="small" label="Invited email" value={inviteEmail} onChange={event => setInviteEmail(event.target.value)} /><TextField size="small" label="New password" type="password" value={invitePassword} onChange={event => setInvitePassword(event.target.value)} /><Button variant="outlined" disabled={busy || !inviteToken || !inviteEmail || invitePassword.length < 12} onClick={acceptInvite}>Accept invitation</Button></Stack></CardContent></Card>
       <Card><CardContent><Stack spacing={1.5}><Typography variant="subtitle1">Reset password</Typography><TextField size="small" label="Account email" value={resetEmail} onChange={event => setResetEmail(event.target.value)} /><Button variant="outlined" disabled={busy || !resetEmail.trim()} onClick={requestReset}>Request local token</Button><TextField size="small" label="Reset token" value={resetToken} onChange={event => setResetToken(event.target.value)} /><TextField size="small" label="New password" type="password" value={resetPassword} onChange={event => setResetPassword(event.target.value)} /><Button variant="outlined" disabled={busy || !resetToken || resetPassword.length < 12} onClick={completeReset}>Update password</Button></Stack></CardContent></Card>
     </Stack></Box>
@@ -475,6 +492,7 @@ export default function LiveWorkspace() {
           <TextField size="small" aria-label="Search tickets" placeholder="Search tickets..." value={globalSearch} onChange={event => setGlobalSearch(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { setTicketSearch(globalSearch); setView('tickets'); } }} sx={{ width: { xs: 140, md: 220 }, bgcolor: '#fff' }} />
           {session.memberships.length > 1 && <TextField select size="small" aria-label="Organisation" value={session.organisationId} onChange={event => switchOrganisation(event.target.value)} sx={{ minWidth: 150 }}>{session.memberships.map(item => <MenuItem key={item.organisationId} value={item.organisationId}>{item.organisationId}</MenuItem>)}</TextField>}
           <Typography variant="caption" color="text.secondary" sx={{ display: { xs: 'none', sm: 'block' } }}>{session.name}</Typography>
+          <Button size="small" onClick={() => startGithub('link')} disabled={busy}>Link GitHub</Button>
           <Button size="small" onClick={signOut} disabled={busy}>Sign out</Button>
         </Stack>
       </Box>
@@ -483,6 +501,8 @@ export default function LiveWorkspace() {
           {['overview', 'board', 'tickets', 'sprints', 'daily', 'assistant'].includes(view) && <TextField select size="small" label="Project" value={projectId} onChange={event => setProjectId(event.target.value)} sx={{ minWidth: 220, maxWidth: 320, bgcolor: '#fff' }}>{projects.map(project => <MenuItem key={project.id} value={project.id}>{project.name} · {project.provider}</MenuItem>)}</TextField>}
         </Box>
         {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}{notice && <Alert severity="info" sx={{ mb: 2 }}>{notice}</Alert>}
+
+        {view === 'github' && <LiveGithub projects={projects} onConnected={refresh} />}
 
         {view === 'projects' && <Stack spacing={2}>
           {projects.length === 0 && <Card><CardContent><Typography color="text.secondary">No accessible projects yet.</Typography></CardContent></Card>}
@@ -544,7 +564,7 @@ export default function LiveWorkspace() {
         </Stack>}
 
         {view === 'tickets' && !detailTicketId && <Stack spacing={2}>
-          {selected?.provider === 'MANUAL' && <Card><CardContent><Typography variant="h6" sx={{ mb: 2 }}>Create ticket</Typography><Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}><TextField size="small" label="Ticket title" value={title} onChange={event => setTitle(event.target.value)} fullWidth /><Button variant="contained" onClick={addTicket} disabled={busy || !title.trim()}>Create</Button></Stack></CardContent></Card>}
+          {selected && ['MANUAL', 'GITHUB'].includes(selected.provider.toUpperCase()) && <Card><CardContent><Stack spacing={1.5}><Typography variant="h6">Create {selected.provider.toUpperCase() === 'GITHUB' ? 'GitHub issue' : 'ticket'}</Typography><TextField size="small" label="Ticket title" value={title} onChange={event => { setTitle(event.target.value); setGithubCreationKey(crypto.randomUUID()); }} fullWidth />{selected.provider.toUpperCase() === 'GITHUB' && <TextField size="small" label="Description" value={githubDescription} onChange={event => { setGithubDescription(event.target.value); setGithubCreationKey(crypto.randomUUID()); }} multiline minRows={2} /> }<Box><Button variant="contained" onClick={addTicket} disabled={busy || !title.trim()}>Create</Button></Box></Stack></CardContent></Card>}
           <TextField size="small" label="Search tickets" value={ticketSearch} onChange={event => setTicketSearch(event.target.value)} sx={{ maxWidth: 440, bgcolor: '#fff' }} />
           <Card><CardContent><Box className="section-title"><Typography variant="h6">All tickets</Typography><Typography variant="body2" color="text.secondary">{filteredTickets.length} results</Typography></Box>{filteredTickets.map(ticket => <Box className="data-row" key={ticket.id}><Box><Button sx={{ px: 0, justifyContent: 'start', textAlign: 'left' }} onClick={() => navigate(`/tickets/${ticket.id}`)}>{ticket.title}</Button>{(selected?.projectRole === 'MANAGER' || ticket.assigneeIds.includes(session.employeeId) || ticket.createdBy === session.employeeId) && <Button size="small" onClick={() => setOpenTicketId(openTicketId === ticket.id ? '' : ticket.id)}>Quick edit</Button>}<Typography variant="caption" color="text.secondary" display="block">{ticket.id} · {ticket.severity}</Typography></Box><span className={`status-tag ${ticket.status === 'DONE' ? 'done' : ticket.status === 'BLOCKED' ? 'blocked' : ''}`}>{ticket.status.replaceAll('_', ' ')}</span></Box>)}{filteredTickets.length === 0 && <Typography color="text.secondary">No tickets match this search.</Typography>}</CardContent></Card>
           {openTicketId && shown.filter(ticket => ticket.id === openTicketId).map(ticketCard)}

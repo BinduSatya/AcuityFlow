@@ -8,7 +8,7 @@ from pydantic import TypeAdapter
 
 from .attachments_service import MIME_EXTENSIONS
 from .exports_service import MIME
-from .response_models import DomainError, RESPONSES
+from .response_models import RESPONSES, DomainError
 
 WRITE_METHODS = {"post", "patch", "put", "delete"}
 SESSION = {"SessionCookie": []}
@@ -18,7 +18,7 @@ SCHEMES = {
         "type": "apiKey",
         "in": "cookie",
         "name": "af_session",
-        "description": "HttpOnly session cookie issued on login or organisation switch.",
+        "description": "Signed HttpOnly session token issued on password or GitHub login and organisation switch.",
     },
     "CsrfHeader": {
         "type": "apiKey",

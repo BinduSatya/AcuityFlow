@@ -25,7 +25,7 @@ Open `http://localhost:5173`. The frontend calls `http://localhost:8000/api/v1` 
 
 Set the Vercel project root directory to `frontend`. The included `vercel.json` forwards `/api/v1/*` to `https://acuity-flow-rouge.vercel.app/api/v1/*`. Production builds call `/api/v1` on the frontend's own origin, regardless of `VITE_API_BASE_URL` in the Vercel dashboard. This keeps the `af_session` and `af_csrf` cookies available to the frontend. Redeploy after adding this file. Set backend `FRONTEND_ORIGIN` to the deployed frontend origin, without a trailing slash.
 
-The backend's current JSON runtime uses one in-memory snapshot and a local file. Vercel functions only provide temporary `/tmp` storage, so sessions and data can disappear or differ between requests. A reliable JSON-only deployment needs one backend process with persistent disk; point the rewrite destination at that backend when it is available. Until then, the Vercel backend is suitable only for a temporary smoke test.
+Vercel functions only provide temporary `/tmp` storage. Set a stable backend `SESSION_SIGNING_SECRET` for the signed session cookie and configure the backend's private S3 JSON state for accounts, memberships and revocation versions as described in [backend setup](../backend/README.md#shared-json-state-for-the-vercel-demo). Uploaded attachment bytes and generated export files still need separate durable storage for reliable downloads.
 
 ## Local demo sign-ins
 
@@ -126,6 +126,7 @@ The frontend uses React Router hash routes on the Vite host. The signed-in defau
 The sign-in form appears when there is no active session, including on workspace deep links. It offers these actions.
 
 - **Sign in to the local demo backend:** enter an account email and password, then choose **Sign in**. The form calls `POST /api/v1/auth/login`.
+- **Sign in with GitHub:** first sign in with an existing AcuityFlow account and choose **Link GitHub** in the workspace header. Future sign-ins can use **Continue with GitHub**. The backend GitHub App client ID, secret and callback URL must be configured; see [GitHub sign-in setup](../docs/github-sign-in.md).
 - **Accept a local invitation:** an administrator can issue a one-time demo invitation token. The invited person enters the token, email and a new password here. This calls `POST /api/v1/invitations/{token}/accept`.
 - **Local password reset:** request a development reset token for an email, then enter that token and a new password. This calls the password reset request and completion APIs.
 
