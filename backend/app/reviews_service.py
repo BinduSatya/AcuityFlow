@@ -68,6 +68,11 @@ def review_detail(tables: dict, actor: dict, assignment_id: str) -> dict:
         for metric in tables["review_metrics"]
         if metric["template_id"] == assignment["effective_template_id"]
     ]
+    visible_sources = {row["id"] for row in evidence_for_assignment(tables, actor, assignment_id)}
+    linked_sources: dict[str, list[str]] = {}
+    for link in tables["review_evidence_links"]:
+        if link["evidence_id"] in visible_sources:
+            linked_sources.setdefault(link["response_id"], []).append(link["evidence_id"])
     return {
         "assignment": assignment,
         "cycle": cycle,
@@ -76,7 +81,7 @@ def review_detail(tables: dict, actor: dict, assignment_id: str) -> dict:
             {
                 **form,
                 "responses": [
-                    response
+                    {**response, "evidence_ids": linked_sources.get(response["id"], [])}
                     for response in tables["review_responses"]
                     if response["form_id"] == form["id"]
                 ],
@@ -173,6 +178,7 @@ def save_response(
     response_text: str,
     human_score: Decimal | None,
     rationale: str,
+    evidence_ids: list[str] | None = None,
 ) -> dict:
     with store.transaction() as tables:
         form, assignment, cycle = form_context(tables, actor, form_id)
@@ -187,6 +193,15 @@ def save_response(
             or human_score > Decimal(str(metric["max_score"]))
         ):
             raise HTTPException(422, "Score outside metric scale")
+        sources: dict[str, dict] | None = None
+        if evidence_ids is not None:
+            allowed = {
+                row["id"]: row
+                for row in evidence_for_assignment(tables, actor, assignment["id"])
+            }
+            if any(source_id not in allowed for source_id in evidence_ids):
+                raise HTTPException(404, "Review evidence not available for this assignment")
+            sources = {source_id: allowed[source_id] for source_id in evidence_ids}
         response = next(
             (
                 row
@@ -216,6 +231,20 @@ def save_response(
                 "version": 1,
             }
             tables["review_responses"].append(response)
+        if sources is not None:
+            tables["review_evidence_links"][:] = [
+                row for row in tables["review_evidence_links"] if row["response_id"] != response["id"]
+            ]
+            for source_id, source in sources.items():
+                tables["review_evidence_links"].append(
+                    {
+                        "id": str(uuid4()),
+                        "organisation_id": actor["organisationId"],
+                        "response_id": response["id"],
+                        "evidence_id": source_id,
+                        "evidence_version": source["source_version"],
+                    }
+                )
         form["version"] += 1
         return {"formVersion": form["version"], "response": response}
 

@@ -13,6 +13,10 @@ def test_my_work_period_and_historical_manager_scope(tmp_path):
         authenticate(http, "mira@example.test")
         november = http.get("/api/v1/evidence?start_date=2026-11-01&end_date=2026-11-30").json()
         assert {row["id"] for row in november} == {"e-130", "e-manual", "e-retro"}
+        historical = next(row for row in november if row["id"] == "e-130")
+        assert historical["ticket_title"] == "November API validation"
+        assert {manager["id"] for manager in historical["managers"]} == {"emp-m1"}
+        assert historical["assigned_by"]
         authenticate(http, "priya@example.test")
         manager = http.get(
             "/api/v1/evidence?employee_id=emp-c1&start_date=2026-11-01&end_date=2026-11-30"
