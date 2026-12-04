@@ -1,10 +1,13 @@
-from datetime import date, datetime
+from datetime import date, datetime, time, timedelta
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 
+from .audit_service import append_audit
 from .evidence_service import record_evidence
-from .services import find, require_project
+from .services import active_project_grant, find, require_project
+from .sprint_service import sprint_facts, sprint_rows
 
 QUESTIONS = {
     "achievements",
@@ -43,7 +46,9 @@ def retro_view(tables: dict, actor: dict, retro_id: str) -> dict:
             for row in tables["retro_responses"]
             if row["retro_id"] == retro_id and (own or row["visibility"] == "MANAGER_SHARED")
         ],
-        "actions": [row for row in tables["retro_actions"] if row["retro_id"] == retro_id],
+        "actions": [
+            {"version": 1, **row} for row in tables["retro_actions"] if row["retro_id"] == retro_id
+        ],
     }
 
 
@@ -51,7 +56,7 @@ def team_retro_view(tables: dict, actor: dict, sprint_id: str) -> dict:
     sprint = find(tables["sprints"], sprint_id)
     if not sprint or sprint["organisation_id"] != actor["organisationId"]:
         raise HTTPException(404, "Sprint not found")
-    require_project(tables, actor, sprint["project_id"], manage=True)
+    project = require_project(tables, actor, sprint["project_id"], manage=True)
     retros = [
         row
         for row in tables["retrospectives"]
@@ -74,11 +79,52 @@ def team_retro_view(tables: dict, actor: dict, sprint_id: str) -> dict:
             or (row["visibility"] == "TEAM" and included[row["retro_id"]]["employee_id"] is None)
         )
     ]
+    zone = ZoneInfo(project["timezone"])
+    start = datetime.combine(date.fromisoformat(sprint["start_date"]), time.min, zone)
+    end = datetime.combine(
+        date.fromisoformat(sprint["end_date"]) + timedelta(days=1), time.min, zone
+    )
+    submitted = {row["employee_id"] for row in retros if row["employee_id"]}
+    expected = submitted | {
+        grant["employee_id"]
+        for grant in tables["project_memberships"]
+        if grant["project_id"] == project["id"]
+        and grant["organisation_id"] == actor["organisationId"]
+        and datetime.fromisoformat(grant["valid_from"]) < end
+        and (not grant.get("valid_to") or start < datetime.fromisoformat(grant["valid_to"]))
+    }
+    facts = sprint_facts(tables, sprint)
+    rows = sprint_rows(tables, sprint_id)
+    closed = sprint["state"] == "CLOSED"
+    spillovers = [member for member, _, _ in rows if member.get("outcome") == "SPILLOVER"]
+    dropped_or_held = sum(
+        (member.get("outcome") if closed else ticket["canonical_status"]) in {"DROPPED", "HOLD"}
+        for member, _, ticket in rows
+    )
+    estimates = [member.get("current_estimate_minutes") for member, _, _ in rows]
     return {
         "sprintId": sprint_id,
-        "submittedEmployeeCount": len({row["employee_id"] for row in retros if row["employee_id"]}),
+        "submittedEmployeeCount": len(submitted),
+        "expectedEmployeeCount": len(expected),
+        "missingEmployeeCount": len(expected - submitted),
+        "outcomes": {
+            "totalTickets": facts["committedTickets"],
+            "closedTickets": facts["doneTickets"],
+            "completionPct": facts["completionPct"],
+            "burnedMinutes": facts["burnedMinutes"],
+            "estimatedMinutes": sum(estimates) if None not in estimates else None,
+            "droppedOrHeldTickets": dropped_or_held,
+            "spilloverTickets": len(spillovers) if closed else None,
+            "missingSpilloverReasons": (
+                sum(not (member.get("spillover_reason") or "").strip() for member in spillovers)
+                if closed
+                else None
+            ),
+        },
         "responses": responses,
-        "actions": [row for row in tables["retro_actions"] if row["retro_id"] in included],
+        "actions": [
+            {"version": 1, **row} for row in tables["retro_actions"] if row["retro_id"] in included
+        ],
     }
 
 
@@ -169,7 +215,10 @@ def submit_retro(store, actor: dict, retro_id: str, version: int, business_now: 
             or sprint["state"] == "CLOSED"
         ):
             raise HTTPException(409, "Retrospective state or version conflict")
-        if business_now.date() < date.fromisoformat(sprint["end_date"]):
+        project = find(tables["projects"], sprint["project_id"])
+        if business_now.astimezone(ZoneInfo(project["timezone"])).date() < date.fromisoformat(
+            sprint["end_date"]
+        ):
             raise HTTPException(409, "Sprint end date has not arrived")
         responses = [row for row in tables["retro_responses"] if row["retro_id"] == retro_id]
         if not any(
@@ -204,19 +253,112 @@ def submit_retro(store, actor: dict, retro_id: str, version: int, business_now: 
         return retro
 
 
-def update_action(store, actor: dict, action_id: str, status: str) -> dict:
-    if status not in {"TODO", "IN_PROGRESS", "DONE"}:
-        raise HTTPException(422, "Invalid action status")
+def create_action(
+    store,
+    actor: dict,
+    retro_id: str,
+    title: str,
+    owner_employee_id: str,
+    due_date: date,
+    business_now: datetime,
+) -> dict:
+    if not title.strip():
+        raise HTTPException(422, "Action title is required")
     with store.transaction() as tables:
-        action = find(tables["retro_actions"], action_id)
-        if not action or action["organisation_id"] != actor["organisationId"]:
-            raise HTTPException(404, "Action not found")
-        retro = find(tables["retrospectives"], action["retro_id"])
-        sprint = find(tables["sprints"], retro["sprint_id"])
-        if actor["employeeId"] != action["owner_employee_id"]:
-            require_project(tables, actor, sprint["project_id"], manage=True)
+        retro, sprint = retro_access(tables, actor, retro_id)
+        project = require_project(tables, actor, sprint["project_id"], manage=True)
+        if retro["state"] not in {"SUBMITTED", "LOCKED"}:
+            raise HTTPException(409, "Submit the retrospective before assigning actions")
+        owner = find(tables["employees"], owner_employee_id)
+        if (
+            not owner
+            or owner["organisation_id"] != project["organisation_id"]
+            or owner["status"] != "ACTIVE"
+            or not any(
+                grant["employee_id"] == owner_employee_id
+                and grant["organisation_id"] == project["organisation_id"]
+                and grant["project_id"] == project["id"]
+                and active_project_grant(grant)
+                for grant in tables["project_memberships"]
+            )
+        ):
+            raise HTTPException(422, "Choose an active project member as the action owner")
+        action = {
+            "id": str(uuid4()),
+            "organisation_id": project["organisation_id"],
+            "retro_id": retro_id,
+            "owner_employee_id": owner_employee_id,
+            "title": title.strip(),
+            "due_date": due_date.isoformat(),
+            "status": "TODO",
+            "version": 1,
+            "completed_at": None,
+        }
+        tables["retro_actions"].append(action)
+        append_audit(
+            tables,
+            actor["organisationId"],
+            actor["employeeId"],
+            "RETRO_ACTION_CREATED",
+            "retro_action",
+            action["id"],
+            after=action.copy(),
+            occurred_at=business_now,
+        )
+        return action
+
+
+def accessible_action(tables: dict, actor: dict, action_id: str) -> dict:
+    action = find(tables["retro_actions"], action_id)
+    if not action or action["organisation_id"] != actor["organisationId"]:
+        raise HTTPException(404, "Action not found")
+    retro = find(tables["retrospectives"], action["retro_id"])
+    sprint = find(tables["sprints"], retro["sprint_id"])
+    if actor["employeeId"] != action["owner_employee_id"]:
+        require_project(tables, actor, sprint["project_id"], manage=True)
+    return action
+
+
+def action_history(tables: dict, actor: dict, action_id: str) -> list[dict]:
+    accessible_action(tables, actor, action_id)
+    return [
+        event
+        for event in tables["audit_events"]
+        if event["organisation_id"] == actor["organisationId"]
+        and event["entity_type"] == "retro_action"
+        and event["entity_id"] == action_id
+    ]
+
+
+def update_action(
+    store, actor: dict, action_id: str, status: str, version: int | None, business_now: datetime
+) -> dict:
+    with store.transaction() as tables:
+        action = accessible_action(tables, actor, action_id)
+        current_version = action.get("version", 1)
+        if version is None and status != "DONE":
+            raise HTTPException(422, "Current action version is required")
+        if version is not None and version != current_version:
+            raise HTTPException(409, "Action version conflict")
+        if action["status"] == status:
+            return {**action, "version": current_version}
+        before = {
+            "status": action["status"],
+            "version": current_version,
+            "completed_at": action.get("completed_at"),
+        }
         action["status"] = status
-        action["completed_at"] = (
-            datetime.now().astimezone().isoformat() if status == "DONE" else None
+        action["version"] = current_version + 1
+        action["completed_at"] = business_now.isoformat() if status == "DONE" else None
+        append_audit(
+            tables,
+            actor["organisationId"],
+            actor["employeeId"],
+            "RETRO_ACTION_UPDATED",
+            "retro_action",
+            action_id,
+            before=before,
+            after={key: action[key] for key in before},
+            occurred_at=business_now,
         )
         return action

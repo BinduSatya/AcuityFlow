@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 from fastapi import HTTPException
 
 from .audit_service import append_audit
+from .delivery import active_worklogs, calculate_capacity
 from .services import active_project_grant, find, require_project, ticket_view
 
 
@@ -129,7 +130,9 @@ def sprint_facts(tables: dict, sprint: dict) -> dict:
             for row, _, ticket in rows
         )
         burned = sum(
-            log["minutes"] for log in tables["worklogs"] if log.get("sprint_id") == sprint["id"]
+            log["minutes"]
+            for log in active_worklogs(tables)
+            if log.get("sprint_id") == sprint["id"]
         )
     return {
         "sprintId": sprint["id"],
@@ -289,13 +292,18 @@ def close_sprint(
         if business_now.astimezone(timezone).date() < date.fromisoformat(sprint["end_date"]):
             raise HTTPException(409, "Sprint end date has not passed")
         rows = sprint_rows(tables, sprint_id)
-        unresolved = [ticket["id"] for _, _, ticket in rows if ticket["canonical_status"] != "DONE"]
-        if unresolved and not exception_reason:
+        terminal_outcomes = {"DONE": "COMPLETED", "DROPPED": "DROPPED", "HOLD": "HOLD"}
+        unresolved = [
+            ticket["id"]
+            for _, _, ticket in rows
+            if ticket["canonical_status"] not in terminal_outcomes
+        ]
+        reason = (exception_reason or "").strip()
+        if unresolved and not reason:
             raise HTTPException(422, "Unresolved tickets require a closure reason")
         for member, _, ticket in rows:
-            member["outcome"] = "COMPLETED" if ticket["canonical_status"] == "DONE" else "SPILLOVER"
-            if ticket["canonical_status"] != "DONE":
-                member["spillover_reason"] = exception_reason
+            member["outcome"] = terminal_outcomes.get(ticket["canonical_status"], "SPILLOVER")
+            member["spillover_reason"] = reason if member["outcome"] == "SPILLOVER" else None
         facts = sprint_facts(tables, sprint)
         prior_state = sprint["state"]
         sprint["state"] = "CLOSED"
@@ -303,26 +311,39 @@ def close_sprint(
         sprint["closed_by"] = actor["employeeId"]
         sprint["closure_version"] += 1
         sprint["version"] += 1
-        for unit, remaining in (
-            ("TICKETS", facts["committedTickets"] - facts["doneTickets"]),
-            ("HOURS", facts["remainingMinutes"]),
+        memberships = [row for row in tables["sprint_tickets"] if row["sprint_id"] == sprint_id]
+        added = [row for row in memberships if row.get("baseline_estimate_minutes") is None]
+        removed = [row for row in memberships if row.get("removed_at") is not None]
+        remaining_minutes = sum(
+            member.get("remaining_minutes") or 0
+            for member, _, _ in rows
+            if member["outcome"] == "SPILLOVER"
+        )
+        capacity = sum(
+            calculate_capacity(tables, row)["availableMinutes"]
+            for row in tables["sprint_capacity"]
+            if row["sprint_id"] == sprint_id
+        )
+        local_date = business_now.astimezone(timezone).date().isoformat()
+        for unit, remaining, scope_added, scope_removed in (
+            ("TICKETS", len(unresolved), len(added), len(removed)),
+            (
+                "HOURS",
+                remaining_minutes,
+                sum(row.get("current_estimate_minutes") or 0 for row in added),
+                sum(row.get("current_estimate_minutes") or 0 for row in removed),
+            ),
         ):
-            local_date = business_now.astimezone(timezone).date().isoformat()
-            previous_versions = [
-                snapshot["version"]
+            team_snapshots = [
+                snapshot
                 for snapshot in tables["sprint_daily_snapshots"]
                 if snapshot["sprint_id"] == sprint_id
                 and snapshot["unit"] == unit
-                and snapshot["local_date"] == local_date
+                and snapshot.get("employee_id") is None
             ]
-            baseline = next(
-                (
-                    s["baseline"]
-                    for s in tables["sprint_daily_snapshots"]
-                    if s["sprint_id"] == sprint_id and s["unit"] == unit
-                ),
-                0,
-            )
+            previous_versions = [
+                s["version"] for s in team_snapshots if s["local_date"] == local_date
+            ]
             tables["sprint_daily_snapshots"].append(
                 {
                     "id": str(uuid4()),
@@ -331,16 +352,22 @@ def close_sprint(
                     "employee_id": None,
                     "local_date": local_date,
                     "unit": unit,
-                    "baseline": baseline,
-                    "scope_added": 0,
-                    "scope_removed": 0,
+                    "baseline": team_snapshots[0]["baseline"] if team_snapshots else 0,
+                    "scope_added": scope_added,
+                    "scope_removed": scope_removed,
                     "remaining": remaining,
                     "closed_count": facts["doneTickets"],
                     "burned_minutes": facts["burnedMinutes"],
-                    "capacity_minutes": 0,
+                    "capacity_minutes": capacity,
                     "version": max(previous_versions, default=0) + 1,
+                    "closure_version": sprint["closure_version"],
                     "as_of": business_now.isoformat(),
                     "freshness": "LOCAL_CLOSURE",
+                    **(
+                        {"ticket_outcomes": _closed_ticket_outcomes(rows)}
+                        if unit == "TICKETS"
+                        else {}
+                    ),
                 }
             )
         tables["audit_events"].append(
@@ -355,10 +382,26 @@ def close_sprint(
                 "after": {"state": "CLOSED", "unresolved": unresolved},
                 "occurred_at": business_now.isoformat(),
                 "correlation_id": str(uuid4()),
-                "reason": exception_reason or "All committed tickets done",
+                "reason": reason or "No tickets carried over",
             }
         )
-        return {"sprint": sprint, "facts": facts, "unresolvedTicketIds": unresolved}
+        return {
+            "sprint": sprint,
+            "facts": sprint_facts(tables, sprint),
+            "unresolvedTicketIds": unresolved,
+        }
+
+
+def _closed_ticket_outcomes(rows: list[tuple[dict, dict, dict]]) -> list[dict]:
+    return [
+        {
+            "membership_id": member["id"],
+            "ticket_id": ticket["id"],
+            "outcome": member["outcome"],
+            "spillover_reason": member.get("spillover_reason"),
+        }
+        for member, _, ticket in rows
+    ]
 
 
 def reopen_sprint(
@@ -385,13 +428,19 @@ def reopen_sprint(
         ):
             raise HTTPException(409, "Another open sprint overlaps these dates")
         prior_closure = sprint["closure_version"]
+        # Older closures only stored per-ticket decisions on their membership rows.
+        rows = sprint_rows(tables, sprint_id)
+        prior_decision = {
+            "state": "CLOSED",
+            "closure_version": prior_closure,
+            "closed_at": sprint.get("closed_at"),
+            "closed_by": sprint.get("closed_by"),
+            "ticket_outcomes": _closed_ticket_outcomes(rows),
+        }
         sprint["state"] = "ACTIVE"
         sprint["closed_at"] = None
         sprint["closed_by"] = None
         sprint["version"] += 1
-        for member, _, _ in sprint_rows(tables, sprint_id):
-            member["outcome"] = None
-            member["spillover_reason"] = None
         append_audit(
             tables,
             actor["organisationId"],
@@ -399,7 +448,7 @@ def reopen_sprint(
             "SPRINT_REOPENED",
             "sprint",
             sprint_id,
-            before={"state": "CLOSED", "closure_version": prior_closure},
+            before=prior_decision,
             after={"state": "ACTIVE", "version": sprint["version"], "reason": reason.strip()},
             occurred_at=business_now,
         )

@@ -94,6 +94,44 @@ def test_checkin_submit_preserves_prior_draft(tmp_path):
         )
 
 
+def test_manager_contributing_to_another_project_gets_a_personal_report(tmp_path):
+    settings = Settings(
+        demo_password="synthetic-password-123", seed_file=SEED, runtime_file=tmp_path / "state.json"
+    )
+    with TestClient(create_app(settings)) as http:
+        headers = authenticate(http, "daniel@example.test")
+        base = {"project_id": "proj-manual"}
+        tickets = []
+        for title in ["Priya's assigned work", "Other open work"]:
+            created = http.post("/api/v1/tickets", headers=headers, json={**base, "title": title})
+            assert created.status_code == 201, created.text
+            tickets.append(created.json()["id"])
+        assigned = http.put(
+            f"/api/v1/tickets/{tickets[0]}/assignees",
+            headers=headers,
+            json={"version": 1, "employee_ids": ["emp-m1"]},
+        )
+        assert assigned.status_code == 200, assigned.text
+        for kind in ["DAILY_CHECKIN", "DAILY_REPORT"]:
+            run = http.post(
+                "/api/v1/jobs/run-now",
+                headers=headers,
+                json={**base, "job_type": kind, "local_date": "2026-12-03"},
+            )
+            assert run.status_code == 200, run.text
+        for email, role in [
+            ("daniel@example.test", "MANAGER"),
+            ("admin@example.test", "ADMIN"),
+            ("priya@example.test", "CONTRIBUTOR"),
+        ]:
+            authenticate(http, email)
+            (report,) = http.get("/api/v1/reports", params=base).json()
+            assert report["role"] == role
+            open_tickets = report["facts"]["openTicketIds"]
+            assert tickets[0] in open_tickets
+            assert (tickets[1] in open_tickets) == (role != "CONTRIBUTOR")
+
+
 def test_late_checkin_creates_report_revision(tmp_path):
     settings = Settings(
         demo_password="synthetic-password-123", seed_file=SEED, runtime_file=tmp_path / "state.json"

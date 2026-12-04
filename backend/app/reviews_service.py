@@ -196,8 +196,7 @@ def save_response(
         sources: dict[str, dict] | None = None
         if evidence_ids is not None:
             allowed = {
-                row["id"]: row
-                for row in evidence_for_assignment(tables, actor, assignment["id"])
+                row["id"]: row for row in evidence_for_assignment(tables, actor, assignment["id"])
             }
             if any(source_id not in allowed for source_id in evidence_ids):
                 raise HTTPException(404, "Review evidence not available for this assignment")
@@ -233,7 +232,9 @@ def save_response(
             tables["review_responses"].append(response)
         if sources is not None:
             tables["review_evidence_links"][:] = [
-                row for row in tables["review_evidence_links"] if row["response_id"] != response["id"]
+                row
+                for row in tables["review_evidence_links"]
+                if row["response_id"] != response["id"]
             ]
             for source_id, source in sources.items():
                 tables["review_evidence_links"].append(
@@ -255,7 +256,6 @@ def score_form(tables: dict, form: dict, common_scale: int) -> dict:
         metric
         for metric in tables["review_metrics"]
         if metric["template_id"] == assignment["effective_template_id"]
-        and metric["field_type"] == "RATING"
     ]
     responses = {
         row["metric_id"]: row for row in tables["review_responses"] if row["form_id"] == form["id"]
@@ -265,13 +265,16 @@ def score_form(tables: dict, form: dict, common_scale: int) -> dict:
     missing_required = []
     for metric in metrics:
         response = responses.get(metric["id"])
+        is_rating = metric["field_type"] == "RATING"
         if (
             not response
-            or response.get("human_score") is None
             or not response.get("response_text", "").strip()
+            or (is_rating and response.get("human_score") is None)
         ):
             if metric["required"]:
                 missing_required.append(metric["id"])
+            continue
+        if not is_rating:
             continue
         weight = Decimal(str(metric["weight"]))
         covered += weight
