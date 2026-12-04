@@ -10,11 +10,12 @@ from time import monotonic
 from typing import Literal
 from uuid import uuid4
 
-from fastapi import Cookie, Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Cookie, Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
+from .audit_service import append_audit
 from .ai_actions_service import (
     confirm_proposal,
     dismiss_proposal,
@@ -26,20 +27,31 @@ from .assistant_service import ask
 from .attachments_service import MAX_BYTES
 from .attachments_service import download as attachment_download
 from .attachments_service import upload as attachment_upload
+from .api_contract import install_api_contract
 from .config import Settings
 from .delivery import (
     calculate_capacity,
     can_decide_leave,
     create_leave,
     create_worklog,
+    active_worklogs,
     decide_leave,
     decide_leave_cancellation,
     request_leave_cancellation,
     set_sprint_capacity,
+    update_worklog,
+    worklog_history,
 )
 from .evidence_service import list_evidence
 from .exports_service import MIME, create_export, get_export
-from .github_service import connect_repository, ingest_webhook, sync_repository
+from .github_service import (
+    connect_repository,
+    create_issue,
+    ingest_webhook,
+    sync_repository,
+    update_issue,
+    verify_identity,
+)
 from .identity_service import (
     accept_invitation,
     complete_password_reset,
@@ -55,6 +67,8 @@ from .jobs_service import run_job, submit_checkin
 from .projects_service import create_manual_project
 from .retention_service import run_retention
 from .retro_service import (
+    action_history,
+    create_action,
     create_retro,
     retro_view,
     save_retro_response,
@@ -194,6 +208,7 @@ class TicketCreate(BaseModel):
     title: str = Field(min_length=1, max_length=300)
     description: str = ""
     severity: str = "MEDIUM"
+    connection_id: str | None = None
 
 
 class ManualProjectCreate(BaseModel):
@@ -212,6 +227,13 @@ class GithubConnect(BaseModel):
     project_id: str
     owner: str = Field(min_length=1, max_length=100)
     repo: str = Field(min_length=1, max_length=100)
+    enable_writes: bool = False
+
+
+class GithubIdentity(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    login: str = Field(min_length=1, max_length=100)
+    proof_token: SecretStr = Field(min_length=1, max_length=1024)
 
 
 class TicketCommentCreate(BaseModel):
@@ -267,6 +289,16 @@ class WorklogCreate(BaseModel):
     work_date: date
     minutes: int = Field(gt=0, le=1440)
     note: str = Field(default="", max_length=2000)
+    kind: Literal["WORK", "PR"] = "WORK"
+
+
+class WorklogUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: int = Field(ge=1)
+    work_date: date | None = None
+    minutes: int | None = Field(default=None, gt=0, le=1440)
+    note: str | None = Field(default=None, max_length=2000)
+    kind: Literal["WORK", "PR"] | None = None
 
 
 class SprintCreate(BaseModel):
@@ -451,7 +483,16 @@ class RetroSubmit(BaseModel):
 
 class RetroActionUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    status: str
+    status: Literal["TODO", "IN_PROGRESS", "DONE"]
+    version: int | None = Field(default=None, ge=1)
+
+
+class RetroActionCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    retro_id: str
+    title: str = Field(min_length=1, max_length=500)
+    owner_employee_id: str
+    due_date: date
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -510,8 +551,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         CORSMiddleware,
         allow_origins=[config.frontend_origin],
         allow_credentials=True,
-        allow_methods=["GET", "POST", "PATCH", "PUT"],
-        allow_headers=["Content-Type", "X-CSRF-Token"],
+        allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE"],
+        allow_headers=["Content-Type", "X-CSRF-Token", "Idempotency-Key"],
     )
 
     @app.exception_handler(HTTPException)
@@ -532,11 +573,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if request.method in {"POST", "PATCH", "PUT", "DELETE"}:
             origin = request.headers.get("origin")
             if origin and origin != config.frontend_origin:
-                return Response(status_code=403, content="Origin rejected")
+                return JSONResponse(
+                    status_code=403, content={"code": "HTTP_403", "message": "Origin rejected"}
+                )
             if request.url.path not in {"/api/v1/auth/login"} and request.cookies.get("af_session"):
                 csrf = request.headers.get("x-csrf-token", "")
                 if not csrf or csrf != request.cookies.get("af_csrf"):
-                    return Response(status_code=403, content="CSRF rejected")
+                    return JSONResponse(
+                        status_code=403, content={"code": "HTTP_403", "message": "CSRF rejected"}
+                    )
                 sessions = request.app.state.store.snapshot()["tables"]["auth_sessions"]
                 session = next(
                     (
@@ -549,7 +594,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 if not session or not hmac.compare_digest(
                     session["csrf_digest"], token_digest(csrf)
                 ):
-                    return Response(status_code=403, content="CSRF rejected")
+                    return JSONResponse(
+                        status_code=403, content={"code": "HTTP_403", "message": "CSRF rejected"}
+                    )
         return await call_next(request)
 
     @app.get("/health")
@@ -850,7 +897,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         values = payload.model_dump(exclude_unset=True, exclude={"version"})
         if "status" in values:
             values["canonical_status"] = values.pop("status")
-        return update_ticket(db, principal, ticket_id, payload.version, values, business_now())
+        return update_ticket(
+            db,
+            principal,
+            ticket_id,
+            payload.version,
+            values,
+            business_now(),
+            github_write=lambda tables, actor, ticket, join, changes: update_issue(
+                tables, actor, ticket, join, changes, config.github_token
+            ),
+        )
 
     @app.get("/api/v1/tickets/{ticket_id}/comments")
     def ticket_comments(
@@ -909,8 +966,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/v1/tickets", status_code=201)
     def ticket_create(
-        payload: TicketCreate, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+        payload: TicketCreate,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+        idempotency_key: str | None = Header(
+            default=None, alias="Idempotency-Key", min_length=1, max_length=128
+        ),
     ):
+        project = require_project(db.snapshot()["tables"], principal, payload.project_id)
+        if project["provider_type"] == "github":
+            if "severity" in payload.model_fields_set:
+                raise HTTPException(422, "GitHub issues do not support a severity field")
+            return create_issue(
+                db,
+                principal,
+                payload.project_id,
+                payload.connection_id,
+                payload.title,
+                payload.description,
+                idempotency_key,
+                config.github_token,
+            )
+        if payload.connection_id is not None:
+            raise HTTPException(422, "Manual tickets do not accept a provider connection")
         with db.transaction() as tables:
             require_project(tables, principal, payload.project_id)
             if "severity" in payload.model_fields_set:
@@ -950,6 +1028,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             }
             tables["tickets"].append(ticket)
             tables["project_tickets"].append(join)
+            event_id = str(uuid4())
+            created_at = business_now()
+            tables["ticket_events"].append(
+                {
+                    "id": event_id,
+                    "organisation_id": principal["organisationId"],
+                    "ticket_id": ticket_id,
+                    "project_ticket_id": join_id,
+                    "event_type": "TICKET_CREATED",
+                    "actor_employee_id": principal["employeeId"],
+                    "before": None,
+                    "after": {
+                        "title": ticket["title"],
+                        "status": ticket["canonical_status"],
+                        "severity": ticket["severity"],
+                    },
+                    "occurred_at": created_at.isoformat(),
+                    "ingested_at": created_at.isoformat(),
+                }
+            )
             if principal["role"] == "CONTRIBUTOR":
                 tables["ticket_assignments"].append(
                     {
@@ -960,9 +1058,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         "assigned_by_employee_id": principal["employeeId"],
                         "assigned_at": ticket["created_at"],
                         "ended_at": None,
-                        "source_event_id": None,
+                        "source_event_id": event_id,
                     }
                 )
+            append_audit(
+                tables,
+                principal["organisationId"],
+                principal["employeeId"],
+                "TICKET_CREATED",
+                "ticket",
+                ticket_id,
+                after={"project_id": payload.project_id, "version": 1},
+                occurred_at=created_at,
+            )
             return ticket_view(tables, ticket, join)
 
     @app.get("/api/v1/sprints")
@@ -1094,7 +1202,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         "id": connection["id"],
                         "mode": "SIMULATED"
                         if connection["status"] == "SIMULATED"
-                        else "GITHUB_READ_ONLY",
+                        else (
+                            "GITHUB"
+                            if connection["capabilities"].get("write_tickets")
+                            else "GITHUB_READ_ONLY"
+                        ),
                         "projectIds": visible,
                         "capabilities": connection["capabilities"],
                         "lastSuccessAt": connection.get("last_success_at"),
@@ -1107,7 +1219,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         payload: GithubConnect, principal: dict = Depends(actor), db: JsonStore = Depends(store)
     ):
         return connect_repository(
-            db, principal, payload.project_id, payload.owner, payload.repo, config.github_token
+            db,
+            principal,
+            payload.project_id,
+            payload.owner,
+            payload.repo,
+            config.github_token,
+            enable_writes=payload.enable_writes,
+        )
+
+    @app.put("/api/v1/integrations/{connection_id}/identities/{employee_id}")
+    def github_identity(
+        connection_id: str,
+        employee_id: str,
+        payload: GithubIdentity,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        return verify_identity(
+            db,
+            principal,
+            connection_id,
+            employee_id,
+            payload.login,
+            payload.proof_token.get_secret_value(),
         )
 
     @app.post("/api/v1/integrations/{connection_id}/sync")
@@ -1287,7 +1422,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ):
         tables = db.snapshot()["tables"]
         result = []
-        for row in tables["worklogs"]:
+        for row in active_worklogs(tables):
             if ticket_id and row["ticket_id"] != ticket_id:
                 continue
             try:
@@ -1304,8 +1439,38 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         payload: WorklogCreate, principal: dict = Depends(actor), db: JsonStore = Depends(store)
     ):
         return create_worklog(
-            db, principal, payload.ticket_id, payload.work_date, payload.minutes, payload.note
+            db,
+            principal,
+            payload.ticket_id,
+            payload.work_date,
+            payload.minutes,
+            payload.note,
+            payload.kind,
         )
+
+    @app.patch("/api/v1/worklogs/{worklog_id}")
+    def worklog_update(
+        worklog_id: str,
+        payload: WorklogUpdate,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        return update_worklog(
+            db,
+            principal,
+            worklog_id,
+            payload.version,
+            payload.model_dump(exclude_unset=True, exclude={"version"}),
+            business_now(),
+        )
+
+    @app.get("/api/v1/worklogs/{worklog_id}/history")
+    def worklog_history_route(
+        worklog_id: str,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        return worklog_history(db, principal, worklog_id)
 
     @app.post("/api/v1/jobs/run-now")
     def job_run(
@@ -1457,6 +1622,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ):
         return submit_retro(db, principal, retro_id, payload.version, business_now())
 
+    @app.post("/api/v1/retro-actions", status_code=201)
+    def retro_action_create(
+        payload: RetroActionCreate, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        return create_action(db, principal, **payload.model_dump(), business_now=business_now())
+
+    @app.get("/api/v1/retro-actions/{action_id}/history")
+    def retro_action_history(
+        action_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        return action_history(db.snapshot()["tables"], principal, action_id)
+
     @app.patch("/api/v1/retro-actions/{action_id}")
     def retro_action_update(
         action_id: str,
@@ -1464,7 +1641,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         principal: dict = Depends(actor),
         db: JsonStore = Depends(store),
     ):
-        return update_action(db, principal, action_id, payload.status)
+        return update_action(
+            db, principal, action_id, payload.status, payload.version, business_now()
+        )
 
     @app.get("/api/v1/retro-actions")
     def retro_actions(principal: dict = Depends(actor), db: JsonStore = Depends(store)):
@@ -1474,13 +1653,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if action["organisation_id"] != principal["organisationId"]:
                 continue
             if action["owner_employee_id"] == principal["employeeId"]:
-                result.append(action)
+                result.append({"version": 1, **action})
                 continue
             retro = find(tables["retrospectives"], action["retro_id"])
             sprint = find(tables["sprints"], retro["sprint_id"])
             try:
                 require_project(tables, principal, sprint["project_id"], manage=True)
-                result.append(action)
+                result.append({"version": 1, **action})
             except HTTPException:
                 pass
         return result
@@ -1920,6 +2099,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ]
         return sorted(events, key=lambda row: (row["occurred_at"], row["id"]), reverse=True)[:limit]
 
+    install_api_contract(app)
     return app
 
 
