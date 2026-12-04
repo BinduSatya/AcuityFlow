@@ -8,7 +8,7 @@ from pydantic import TypeAdapter
 
 from .attachments_service import MIME_EXTENSIONS
 from .exports_service import MIME
-from .response_models import DomainError, RESPONSES
+from .response_models import RESPONSES, DomainError
 
 WRITE_METHODS = {"post", "patch", "put", "delete"}
 SESSION = {"SessionCookie": []}

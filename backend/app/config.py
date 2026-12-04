@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     notification_mode: str = "local"
     github_token: str = ""
     github_webhook_secret: str = ""
+    github_client_id: str = ""
+    github_client_secret: str = ""
+    github_callback_url: str = ""
     scheduler_enabled: bool = False
     scheduler_interval_seconds: int = 60
     session_ttl_minutes: int = 480

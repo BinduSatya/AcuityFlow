@@ -68,12 +68,17 @@ def login(store, email: str, password: str, ttl_minutes: int) -> tuple[str, str,
         or not verify_password(password, user.get("password_hash"))
     ):
         raise HTTPException(401, "Invalid credentials")
+    return login_user(store, user["id"], ttl_minutes)
+
+
+def login_user(store, user_id: str, ttl_minutes: int) -> tuple[str, str, dict]:
+    """Issue the ordinary AcuityFlow session for a verified local user."""
+    tables = store.snapshot()["tables"]
+    user = find(tables["users"], user_id)
+    if not user or user["status"] != "ACTIVE":
+        raise HTTPException(401, "Account inactive")
     membership = next(
-        (
-            m
-            for m in tables["memberships"]
-            if m["user_id"] == user["id"] and m["status"] == "ACTIVE"
-        ),
+        (m for m in tables["memberships"] if m["user_id"] == user_id and m["status"] == "ACTIVE"),
         None,
     )
     if not membership:

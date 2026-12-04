@@ -8,14 +8,14 @@ from decimal import Decimal
 from threading import Lock
 from time import monotonic
 from typing import Literal
+from urllib.parse import urlencode
 from uuid import uuid4
 
 from fastapi import Cookie, Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
-from .audit_service import append_audit
 from .ai_actions_service import (
     confirm_proposal,
     dismiss_proposal,
@@ -23,18 +23,19 @@ from .ai_actions_service import (
     propose_ticket_status,
 )
 from .analytics import project_dashboard
+from .api_contract import install_api_contract
 from .assistant_service import ask
 from .attachments_service import MAX_BYTES
 from .attachments_service import download as attachment_download
 from .attachments_service import upload as attachment_upload
-from .api_contract import install_api_contract
+from .audit_service import append_audit
 from .config import Settings
 from .delivery import (
+    active_worklogs,
     calculate_capacity,
     can_decide_leave,
     create_leave,
     create_worklog,
-    active_worklogs,
     decide_leave,
     decide_leave_cancellation,
     request_leave_cancellation,
@@ -44,6 +45,15 @@ from .delivery import (
 )
 from .evidence_service import list_evidence
 from .exports_service import MIME, create_export, get_export
+from .github_auth_service import (
+    FLOW_COOKIE,
+    FLOW_SECONDS,
+    begin_flow,
+    exchange_user,
+    link_user,
+    linked_user_id,
+    read_flow,
+)
 from .github_service import (
     connect_repository,
     create_issue,
@@ -104,6 +114,7 @@ from .services import (
     actor_from_session,
     find,
     login,
+    login_user,
     project_ticket,
     refresh_simulated_project,
     require_project,
@@ -635,6 +646,80 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def verify_email_route(payload: SignupVerify, db: JsonStore = Depends(store)):
         return verify_signup(db, payload.token, payload.email, payload.password)
 
+    @app.get("/api/v1/auth/github/start", status_code=307, response_class=RedirectResponse)
+    def github_auth_start(request: Request, intent: str = "login", db: JsonStore = Depends(store)):
+        session = request.cookies.get("af_session")
+        if intent == "link":
+            actor_from_session(db, session)
+        url, flow_cookie = begin_flow(
+            config.github_client_id,
+            config.github_client_secret,
+            config.github_callback_url,
+            intent,
+            session,
+        )
+        response = RedirectResponse(url)
+        response.set_cookie(
+            FLOW_COOKIE,
+            flow_cookie,
+            httponly=True,
+            secure=config.frontend_origin.startswith("https://"),
+            samesite="lax",
+            max_age=FLOW_SECONDS,
+            path="/api/v1/auth/github",
+        )
+        return response
+
+    @app.get("/api/v1/auth/github/callback", status_code=307, response_class=RedirectResponse)
+    def github_auth_callback(
+        request: Request,
+        code: str | None = None,
+        state: str | None = None,
+        error: str | None = None,
+        db: JsonStore = Depends(store),
+    ):
+        session_token = None
+        csrf_token = None
+        try:
+            flow = read_flow(request.cookies.get(FLOW_COOKIE), state, config.github_client_secret)
+            if error or not code:
+                raise HTTPException(400, "GitHub authorization was cancelled")
+            github_id, github_login = exchange_user(
+                code,
+                flow["verifier"],
+                config.github_client_id,
+                config.github_client_secret,
+                config.github_callback_url,
+            )
+            if flow["intent"] == "link":
+                current_session = request.cookies.get("af_session")
+                if not current_session or not hmac.compare_digest(
+                    token_digest(current_session), flow["session_digest"] or ""
+                ):
+                    raise HTTPException(401, "AcuityFlow session changed; sign in and try again")
+                principal = actor_from_session(db, current_session)
+                link_user(db, principal["userId"], github_id, github_login)
+                result = "linked"
+            else:
+                user_id = linked_user_id(db, github_id)
+                session_token, csrf_token, _ = login_user(db, user_id, config.session_ttl_minutes)
+                result = "signed_in"
+            response = RedirectResponse(
+                f"{config.frontend_origin}/?{urlencode({'github_auth': result})}"
+            )
+            if session_token and csrf_token:
+                secure = config.frontend_origin.startswith("https://")
+                response.set_cookie(
+                    "af_session", session_token, httponly=True, samesite="lax", secure=secure
+                )
+                response.set_cookie("af_csrf", csrf_token, samesite="lax", secure=secure)
+        except HTTPException as exc:
+            response = RedirectResponse(
+                f"{config.frontend_origin}/?{urlencode({'github_auth': 'error', 'message': str(exc.detail)})}"
+            )
+        response.delete_cookie(FLOW_COOKIE, path="/api/v1/auth/github")
+        return response
+
     @app.post("/api/v1/auth/login")
     def login_route(
         payload: LoginIn, response: Response, request: Request, db: JsonStore = Depends(store)
@@ -656,8 +741,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise
         with login_lock:
             failed_logins.pop(key, None)
-        response.set_cookie("af_session", session, httponly=True, samesite="lax", secure=False)
-        response.set_cookie("af_csrf", csrf, httponly=False, samesite="lax", secure=False)
+        secure = config.frontend_origin.startswith("https://")
+        response.set_cookie("af_session", session, httponly=True, samesite="lax", secure=secure)
+        response.set_cookie("af_csrf", csrf, httponly=False, samesite="lax", secure=secure)
         return principal
 
     @app.post("/api/v1/auth/password-reset/request")
@@ -740,8 +826,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             payload.organisation_id,
             config.session_ttl_minutes,
         )
-        response.set_cookie("af_session", session, httponly=True, samesite="lax", secure=False)
-        response.set_cookie("af_csrf", csrf, httponly=False, samesite="lax", secure=False)
+        secure = config.frontend_origin.startswith("https://")
+        response.set_cookie("af_session", session, httponly=True, samesite="lax", secure=secure)
+        response.set_cookie("af_csrf", csrf, httponly=False, samesite="lax", secure=secure)
         return switched
 
     @app.get("/api/v1/projects")

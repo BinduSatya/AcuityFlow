@@ -89,7 +89,8 @@ def test_project_refresh_uses_member_scope_and_leaves_writes_queued(client):
     assert pending.status_code == 200, pending.text
     with http.app.state.store.transaction() as tables:
         fixture = next(
-            row for row in tables["provider_simulated_records"]
+            row
+            for row in tables["provider_simulated_records"]
             if row["external_id"] == "gh-issue-156"
         )
         fixture["payload"]["title"] = "Inbound provider change"

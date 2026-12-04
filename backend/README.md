@@ -8,7 +8,7 @@ This JSON-backed local backend reads the immutable supplied seed and writes a se
 
 Vercel functions have separate, temporary `/tmp` files. That makes sessions written by one instance unavailable to another, producing intermittent `401 Session expired` responses. To keep the demo's JSON format while sharing its state, set `S3_STATE_BUCKET` on the **backend** Vercel project. The backend then reads and writes one private S3 JSON object on every request instead of using `RUNTIME_FILE`. Local development still uses the local JSON file when `S3_STATE_BUCKET` is empty.
 
-For local use of the private S3 state, set `S3_PROFILE` in the gitignored `backend/.env` to a working AWS CLI profile. The repository's test suite clears `S3_STATE_BUCKET` so tests continue to use isolated local JSON files. Vercel cannot read your laptop's AWS profile; set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` as backend Vercel environment variables instead, and leave `S3_PROFILE` unset there. If both AWS credential variables are present, they take precedence over `S3_PROFILE`. Never add AWS keys to either `.env` file or to frontend variables.
+For local use of the private S3 state, set `S3_PROFILE` in the gitignored `backend/.env` to a working AWS CLI profile. The repository's test suite clears `S3_STATE_BUCKET` so tests continue to use isolated local JSON files. Vercel cannot read your laptop's AWS profile; set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` as backend Vercel environment variables instead, and leave `S3_PROFILE` unset there. Never add AWS keys to either `.env` file or to frontend variables.
 
 1. Create a private, general-purpose S3 bucket in an enabled AWS Region. For the current AcuityFlow deployment, use **ap-southeast-2** (Sydney): the AWS account has not opted in to ap-south-2. Keep Block Public Access on and enable bucket versioning for recovery. Choose a unique bucket name.
    After first enabling versioning, AWS recommends waiting 15 minutes before new writes while the change propagates.
@@ -106,6 +106,8 @@ Use `python -m uvicorn` so Uvicorn runs with the active environment's Python. If
 The frontend uses the live backend API by default at `http://localhost:8000/api/v1`. Set `VITE_API_BASE_URL` only if the backend runs elsewhere. The former frontend mock mode and fixture data have been removed.
 
 ## Optional GitHub issue import and local scheduler
+
+For GitHub App user sign-in, see [GitHub sign-in setup](../docs/github-sign-in.md).
 
 Set `GITHUB_TOKEN` and `GITHUB_WEBHOOK_SECRET` in the backend environment. The token stays server side. An authorised project manager connects a repository with `POST /api/v1/integrations/github` using `{"project_id":"proj-gh","owner":"owner","repo":"repo"}`. Then call `POST /api/v1/integrations/{connectionId}/sync` to import up to 1,000 issues. Configure the repository's GitHub webhook URL as `/api/v1/integrations/{connectionId}/webhook`, select the `issues` event, and use the same webhook secret. Connections default to read-only. To create or update GitHub issues, enable writes when connecting the repository and link the employee’s verified GitHub account. See [provider capabilities and write setup](../docs/provider-capabilities.md). The default simulated fixture still works without credentials.
 

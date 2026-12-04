@@ -126,6 +126,7 @@ The frontend uses React Router hash routes on the Vite host. The signed-in defau
 The sign-in form appears when there is no active session, including on workspace deep links. It offers these actions.
 
 - **Sign in to the local demo backend:** enter an account email and password, then choose **Sign in**. The form calls `POST /api/v1/auth/login`.
+- **Sign in with GitHub:** first sign in with an existing AcuityFlow account and choose **Link GitHub** in the workspace header. Future sign-ins can use **Continue with GitHub**. The backend GitHub App client ID, secret and callback URL must be configured; see [GitHub sign-in setup](../docs/github-sign-in.md).
 - **Accept a local invitation:** an administrator can issue a one-time demo invitation token. The invited person enters the token, email and a new password here. This calls `POST /api/v1/invitations/{token}/accept`.
 - **Local password reset:** request a development reset token for an email, then enter that token and a new password. This calls the password reset request and completion APIs.
 
