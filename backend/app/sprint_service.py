@@ -359,3 +359,48 @@ def close_sprint(
             }
         )
         return {"sprint": sprint, "facts": facts, "unresolvedTicketIds": unresolved}
+
+
+def reopen_sprint(
+    store, actor: dict, sprint_id: str, expected_version: int, reason: str, business_now: datetime
+) -> dict:
+    if len(reason.strip()) < 5:
+        raise HTTPException(422, "A correction reason is required")
+    with store.transaction() as tables:
+        sprint = find(tables["sprints"], sprint_id)
+        if not sprint or sprint["organisation_id"] != actor["organisationId"]:
+            raise HTTPException(404, "Sprint not found")
+        require_project(tables, actor, sprint["project_id"], manage=True)
+        if sprint["state"] != "CLOSED":
+            raise HTTPException(409, "Only a closed sprint can be reopened")
+        if sprint["version"] != expected_version:
+            raise HTTPException(409, "Sprint version conflict")
+        if any(
+            other["id"] != sprint_id
+            and other["project_id"] == sprint["project_id"]
+            and other["state"] in {"PLANNED", "ACTIVE", "ENDED_AWAITING_CLOSURE"}
+            and other["start_date"] <= sprint["end_date"]
+            and other["end_date"] >= sprint["start_date"]
+            for other in tables["sprints"]
+        ):
+            raise HTTPException(409, "Another open sprint overlaps these dates")
+        prior_closure = sprint["closure_version"]
+        sprint["state"] = "ACTIVE"
+        sprint["closed_at"] = None
+        sprint["closed_by"] = None
+        sprint["version"] += 1
+        for member, _, _ in sprint_rows(tables, sprint_id):
+            member["outcome"] = None
+            member["spillover_reason"] = None
+        append_audit(
+            tables,
+            actor["organisationId"],
+            actor["employeeId"],
+            "SPRINT_REOPENED",
+            "sprint",
+            sprint_id,
+            before={"state": "CLOSED", "closure_version": prior_closure},
+            after={"state": "ACTIVE", "version": sprint["version"], "reason": reason.strip()},
+            occurred_at=business_now,
+        )
+        return sprint

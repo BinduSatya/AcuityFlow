@@ -20,6 +20,10 @@ class Settings(BaseSettings):
     provider_mode: str = "simulated"
     ai_mode: str = "deterministic"
     notification_mode: str = "local"
+    github_token: str = ""
+    github_webhook_secret: str = ""
+    scheduler_enabled: bool = False
+    scheduler_interval_seconds: int = 60
     session_ttl_minutes: int = 480
 
     def absolute(self, path: Path) -> Path:
@@ -36,3 +40,7 @@ class Settings(BaseSettings):
             raise RuntimeError("Only the simulated provider is implemented")
         if self.ai_mode != "deterministic" or self.notification_mode != "local":
             raise RuntimeError("Only deterministic AI and local notification are implemented")
+        if not 10 <= self.scheduler_interval_seconds <= 3600:
+            raise RuntimeError("Scheduler interval must be between 10 and 3600 seconds")
+        if self.clock_mode not in {"fixed", "realtime"}:
+            raise RuntimeError("CLOCK_MODE must be fixed or realtime")

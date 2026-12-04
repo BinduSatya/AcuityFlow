@@ -10,17 +10,115 @@ from .services import find, now
 ROLES = {"ADMIN", "MANAGER", "CONTRIBUTOR"}
 
 
+def signup_organisation(store, name: str, email: str, organisation_name: str) -> dict:
+    name = name.strip()
+    email = email.strip().casefold()
+    organisation_name = organisation_name.strip()
+    if (
+        not name
+        or len(name) > 160
+        or not organisation_name
+        or len(organisation_name) > 160
+        or len(email) > 320
+        or "@" not in email
+        or email.startswith("@")
+        or email.endswith("@")
+    ):
+        raise HTTPException(422, "Valid name, organisation and email are required")
+    stamp = now()
+    organisation_id = str(uuid4())
+    employee_id = str(uuid4())
+    plaintext = token()
+    with store.transaction() as tables:
+        if any(
+            row["email"].casefold() == email and row["status"] != "ACTIVE"
+            for row in tables["users"]
+        ):
+            raise HTTPException(409, "Email has a pending account")
+        tables["organisations"].append(
+            {
+                "id": organisation_id,
+                "name": organisation_name,
+                "slug": f"signup-{organisation_id[:12]}",
+                "timezone": "Asia/Kolkata",
+                "status": "PENDING_VERIFICATION",
+            }
+        )
+        tables["employees"].append(
+            {
+                "id": employee_id,
+                "organisation_id": organisation_id,
+                "employee_no": "EMP-001",
+                "display_name": name,
+                "corporate_email": email,
+                "employment_start": stamp.date().isoformat(),
+                "employment_end": None,
+                "status": "NOT_INVITED",
+            }
+        )
+        tables["work_calendars"].append(
+            {
+                "id": str(uuid4()),
+                "organisation_id": organisation_id,
+                "name": "Default work week",
+                "weekday_mask": [1, 2, 3, 4, 5],
+                "timezone": "Asia/Kolkata",
+                "work_minutes_per_day": 480,
+            }
+        )
+        tables["organisation_settings"].append(
+            {
+                "id": str(uuid4()),
+                "organisation_id": organisation_id,
+                "working_minutes_per_day": 480,
+                "allowed_channels": ["IN_APP"],
+                "historical_review_access": True,
+                "ai_enabled": True,
+            }
+        )
+        issued = _issue_invitation_in_tables(
+            tables,
+            {"role": "ADMIN", "organisationId": organisation_id, "employeeId": employee_id},
+            employee_id,
+            "ADMIN",
+            plaintext,
+        )
+        append_audit(
+            tables,
+            organisation_id,
+            employee_id,
+            "ORGANISATION_SIGNUP_REQUESTED",
+            "organisation",
+            organisation_id,
+            after={"email": email},
+            occurred_at=stamp,
+        )
+        return {"organisationId": organisation_id, "verification": issued}
+
+
 def create_employee(store, actor: dict, name: str, email: str) -> dict:
     if actor["role"] != "ADMIN":
         raise HTTPException(403, "Admin directory access required")
     name, email = name.strip(), email.strip().casefold()
-    if not name or len(name) > 160 or len(email) > 320 or "@" not in email or email.startswith("@") or email.endswith("@"):
+    if (
+        not name
+        or len(name) > 160
+        or len(email) > 320
+        or "@" not in email
+        or email.startswith("@")
+        or email.endswith("@")
+    ):
         raise HTTPException(422, "Valid name and email are required")
     with store.transaction() as tables:
-        if any(row["organisation_id"] == actor["organisationId"] and row["corporate_email"].casefold() == email for row in tables["employees"]):
+        if any(
+            row["organisation_id"] == actor["organisationId"]
+            and row["corporate_email"].casefold() == email
+            for row in tables["employees"]
+        ):
             raise HTTPException(409, "Employee email already exists")
         existing_numbers = {
-            row.get("employee_no") for row in tables["employees"]
+            row.get("employee_no")
+            for row in tables["employees"]
             if row["organisation_id"] == actor["organisationId"]
         }
         number = 1
@@ -38,11 +136,21 @@ def create_employee(store, actor: dict, name: str, email: str) -> dict:
         }
         tables["employees"].append(employee)
         append_audit(
-            tables, actor["organisationId"], actor["employeeId"],
-            "EMPLOYEE_CREATED", "employee", employee["id"],
+            tables,
+            actor["organisationId"],
+            actor["employeeId"],
+            "EMPLOYEE_CREATED",
+            "employee",
+            employee["id"],
             after={"email": email},
         )
-        return {"id": employee["id"], "name": name, "email": email, "status": "NOT_INVITED", "role": None}
+        return {
+            "id": employee["id"],
+            "name": name,
+            "email": email,
+            "status": "NOT_INVITED",
+            "role": None,
+        }
 
 
 def issue_invitation(store, actor: dict, employee_id: str, role: str) -> dict:
@@ -52,79 +160,102 @@ def issue_invitation(store, actor: dict, employee_id: str, role: str) -> dict:
         raise HTTPException(422, "Invalid role")
     plaintext = token()
     with store.transaction() as tables:
-        employee = find(tables["employees"], employee_id)
-        if (
-            not employee
-            or employee["organisation_id"] != actor["organisationId"]
-            or employee["status"] not in {"ACTIVE", "NOT_INVITED", "INVITED"}
-        ):
-            raise HTTPException(404, "Employee not found")
-        if any(
-            row["employee_id"] == employee_id
+        return _issue_invitation_in_tables(tables, actor, employee_id, role, plaintext)
+
+
+def issue_bulk_invitations(store, actor: dict, entries: list[dict]) -> list[dict]:
+    if actor["role"] != "ADMIN":
+        raise HTTPException(403, "Admin invitation required")
+    if not entries or len(entries) > 100:
+        raise HTTPException(422, "Provide between 1 and 100 invitations")
+    employee_ids = [entry["employee_id"] for entry in entries]
+    if len(set(employee_ids)) != len(employee_ids):
+        raise HTTPException(422, "Duplicate employee in invitation batch")
+    if any(entry["role"] not in ROLES for entry in entries):
+        raise HTTPException(422, "Invalid role")
+    with store.transaction() as tables:
+        return [
+            _issue_invitation_in_tables(tables, actor, entry["employee_id"], entry["role"], token())
+            for entry in entries
+        ]
+
+
+def _issue_invitation_in_tables(
+    tables: dict, actor: dict, employee_id: str, role: str, plaintext: str
+) -> dict:
+    employee = find(tables["employees"], employee_id)
+    if (
+        not employee
+        or employee["organisation_id"] != actor["organisationId"]
+        or employee["status"] not in {"ACTIVE", "NOT_INVITED", "INVITED"}
+    ):
+        raise HTTPException(404, "Employee not found")
+    if any(
+        row["employee_id"] == employee_id
+        and row["organisation_id"] == actor["organisationId"]
+        and row["status"] == "ACTIVE"
+        for row in tables["memberships"]
+    ):
+        raise HTTPException(409, "Employee already has active membership")
+    pending = next(
+        (
+            row
+            for row in tables["invitations"]
+            if row["employee_id"] == employee_id
             and row["organisation_id"] == actor["organisationId"]
-            and row["status"] == "ACTIVE"
-            for row in tables["memberships"]
-        ):
-            raise HTTPException(409, "Employee already has active membership")
-        pending = next(
-            (
-                row
-                for row in tables["invitations"]
-                if row["employee_id"] == employee_id
-                and row["organisation_id"] == actor["organisationId"]
-                and row["state"] == "ISSUED"
-                and not row.get("revoked_at")
-                and not row.get("accepted_at")
-            ),
-            None,
-        )
-        if pending:
-            raise HTTPException(409, "An active invitation already exists")
-        invitation = next(
-            (
-                row
-                for row in tables["invitations"]
-                if row["employee_id"] == employee_id and row["state"] == "NOT_ISSUED"
-            ),
-            None,
-        )
-        if not invitation:
-            invitation = {
-                "id": str(uuid4()),
-                "organisation_id": actor["organisationId"],
-                "employee_id": employee_id,
-            }
-            tables["invitations"].append(invitation)
-        invitation.update(
-            {
-                "email": employee["corporate_email"].casefold(),
-                "intended_role": role,
-                "token_hash": token_digest(plaintext),
-                "expires_at": (now() + timedelta(days=7)).isoformat(),
-                "accepted_at": None,
-                "revoked_at": None,
-                "invited_by": actor["employeeId"],
-                "state": "ISSUED",
-            }
-        )
-        append_audit(
-            tables,
-            actor["organisationId"],
-            actor["employeeId"],
-            "INVITATION_ISSUED",
-            "invitation",
-            invitation["id"],
-            after={"employee_id": employee_id, "role": role},
-        )
-        return {
-            "id": invitation["id"],
-            "employeeId": employee_id,
-            "email": invitation["email"],
-            "role": role,
-            "expiresAt": invitation["expires_at"],
-            "demoToken": plaintext,
-            "delivery": "LOCAL_ONLY",
+            and row["state"] == "ISSUED"
+            and not row.get("revoked_at")
+            and not row.get("accepted_at")
+        ),
+        None,
+    )
+    if pending:
+        raise HTTPException(409, "An active invitation already exists")
+    invitation = next(
+        (
+            row
+            for row in tables["invitations"]
+            if row["employee_id"] == employee_id and row["state"] == "NOT_ISSUED"
+        ),
+        None,
+    )
+    if not invitation:
+        invitation = {
+            "id": str(uuid4()),
+            "organisation_id": actor["organisationId"],
+            "employee_id": employee_id,
         }
+        tables["invitations"].append(invitation)
+    invitation.update(
+        {
+            "email": employee["corporate_email"].casefold(),
+            "intended_role": role,
+            "token_hash": token_digest(plaintext),
+            "expires_at": (now() + timedelta(days=7)).isoformat(),
+            "accepted_at": None,
+            "revoked_at": None,
+            "invited_by": actor["employeeId"],
+            "state": "ISSUED",
+        }
+    )
+    append_audit(
+        tables,
+        actor["organisationId"],
+        actor["employeeId"],
+        "INVITATION_ISSUED",
+        "invitation",
+        invitation["id"],
+        after={"employee_id": employee_id, "role": role},
+    )
+    return {
+        "id": invitation["id"],
+        "employeeId": employee_id,
+        "email": invitation["email"],
+        "role": role,
+        "expiresAt": invitation["expires_at"],
+        "demoToken": plaintext,
+        "delivery": "LOCAL_ONLY",
+    }
 
 
 def invitation_for_token(tables: dict, plaintext: str) -> dict:
@@ -156,6 +287,15 @@ def inspect_invitation(store, plaintext: str) -> dict:
         "role": invitation["intended_role"],
         "expiresAt": invitation["expires_at"],
     }
+
+
+def verify_signup(store, plaintext: str, email: str, password: str) -> dict:
+    tables = store.snapshot()["tables"]
+    invitation = invitation_for_token(tables, plaintext)
+    organisation = find(tables["organisations"], invitation["organisation_id"])
+    if organisation["status"] != "PENDING_VERIFICATION":
+        raise HTTPException(404, "Signup verification unavailable")
+    return accept_invitation(store, plaintext, email, password)
 
 
 def accept_invitation(store, plaintext: str, email: str, password: str) -> dict:
@@ -206,6 +346,9 @@ def accept_invitation(store, plaintext: str, email: str, password: str) -> dict:
         }
         tables["memberships"].append(membership)
         employee["status"] = "ACTIVE"
+        organisation = find(tables["organisations"], invitation["organisation_id"])
+        if organisation["status"] == "PENDING_VERIFICATION":
+            organisation["status"] = "ACTIVE"
         invitation["state"] = "ACCEPTED"
         invitation["accepted_at"] = now().isoformat()
         invitation["token_hash"] = None

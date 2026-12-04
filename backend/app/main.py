@@ -1,6 +1,9 @@
+import asyncio
 import hmac
+import json
+import logging
 from contextlib import asynccontextmanager
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from threading import Lock
 from time import monotonic
@@ -36,16 +39,21 @@ from .delivery import (
 )
 from .evidence_service import list_evidence
 from .exports_service import MIME, create_export, get_export
+from .github_service import connect_repository, ingest_webhook, sync_repository
 from .identity_service import (
     accept_invitation,
     complete_password_reset,
     create_employee,
     inspect_invitation,
+    issue_bulk_invitations,
     issue_invitation,
     request_password_reset,
+    signup_organisation,
+    verify_signup,
 )
 from .jobs_service import run_job, submit_checkin
 from .projects_service import create_manual_project
+from .retention_service import run_retention
 from .retro_service import (
     create_retro,
     retro_view,
@@ -75,6 +83,7 @@ from .reviews_service import (
     submit_form,
     visible_assignments,
 )
+from .scheduler_service import run_due
 from .security import token_digest
 from .services import (
     active_project_grant,
@@ -94,6 +103,7 @@ from .sprint_service import (
     close_sprint,
     create_sprint,
     list_sprint_tickets,
+    reopen_sprint,
     sprint_facts,
     start_sprint,
     update_remaining_effort,
@@ -116,10 +126,29 @@ class LoginIn(BaseModel):
     password: str
 
 
+class SignupIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=160)
+    email: str = Field(min_length=3, max_length=320)
+    organisation_name: str = Field(min_length=1, max_length=160)
+
+
+class SignupVerify(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    token: str = Field(min_length=32, max_length=200)
+    email: str = Field(min_length=3, max_length=320)
+    password: str = Field(min_length=12, max_length=128)
+
+
 class InvitationIssue(BaseModel):
     model_config = ConfigDict(extra="forbid")
     employee_id: str
     role: str
+
+
+class BulkInvitationIssue(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    invitations: list[InvitationIssue] = Field(min_length=1, max_length=100)
 
 
 class EmployeeCreate(BaseModel):
@@ -176,6 +205,13 @@ class ManualProjectCreate(BaseModel):
     member_ids: list[str] = Field(max_length=500)
     primary_manager_id: str | None = None
     worklog_required: bool = True
+
+
+class GithubConnect(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    project_id: str
+    owner: str = Field(min_length=1, max_length=100)
+    repo: str = Field(min_length=1, max_length=100)
 
 
 class TicketCommentCreate(BaseModel):
@@ -257,6 +293,12 @@ class RemainingEffortUpdate(BaseModel):
 class SprintClose(BaseModel):
     model_config = ConfigDict(extra="forbid")
     exception_reason: str | None = Field(default=None, min_length=5, max_length=2000)
+
+
+class SprintReopen(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: int = Field(ge=1)
+    reason: str = Field(min_length=5, max_length=2000)
 
 
 class SprintCapacityWrite(BaseModel):
@@ -429,11 +471,39 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             config.absolute(config.runtime_file),
             config.demo_password,
         )
-        yield
+        stopped = asyncio.Event()
+
+        async def scheduled_loop():
+            while not stopped.is_set():
+                try:
+                    await asyncio.to_thread(run_due, app.state.store, business_now())
+                    await asyncio.to_thread(
+                        run_retention,
+                        app.state.store,
+                        datetime.now(UTC),
+                        config.absolute(config.exports_dir),
+                    )
+                except Exception:
+                    logging.getLogger(__name__).exception("Local scheduler iteration failed")
+                try:
+                    await asyncio.wait_for(
+                        stopped.wait(), timeout=config.scheduler_interval_seconds
+                    )
+                except TimeoutError:
+                    pass
+
+        scheduled_task = asyncio.create_task(scheduled_loop()) if config.scheduler_enabled else None
+        try:
+            yield
+        finally:
+            stopped.set()
+            if scheduled_task:
+                await scheduled_task
 
     app = FastAPI(title="AcuityFlow API", version="0.1.0", lifespan=lifespan)
     failed_logins: dict[tuple[str, str], list[float]] = {}
     reset_requests: dict[tuple[str, str], list[float]] = {}
+    signup_requests: dict[str, list[float]] = {}
     login_lock = Lock()
     app.add_middleware(
         CORSMiddleware,
@@ -489,6 +559,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def ready(db: JsonStore = Depends(store)):
         return {"status": "ready", "schemaVersion": db.snapshot()["metadata"]["schema_version"]}
 
+    @app.post("/api/v1/auth/signup", status_code=201)
+    def signup_route(payload: SignupIn, request: Request, db: JsonStore = Depends(store)):
+        host = request.client.host if request.client else "local"
+        current = monotonic()
+        with login_lock:
+            recent = [
+                attempt for attempt in signup_requests.get(host, []) if current - attempt < 3600
+            ]
+            if len(recent) >= 3:
+                raise HTTPException(429, "Too many signup requests; retry later")
+            signup_requests[host] = [*recent, current]
+        return signup_organisation(db, payload.name, payload.email, payload.organisation_name)
+
+    @app.post("/api/v1/auth/verify-email")
+    def verify_email_route(payload: SignupVerify, db: JsonStore = Depends(store)):
+        return verify_signup(db, payload.token, payload.email, payload.password)
+
     @app.post("/api/v1/auth/login")
     def login_route(
         payload: LoginIn, response: Response, request: Request, db: JsonStore = Depends(store)
@@ -541,6 +628,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         payload: InvitationIssue, principal: dict = Depends(actor), db: JsonStore = Depends(store)
     ):
         return issue_invitation(db, principal, payload.employee_id, payload.role)
+
+    @app.post("/api/v1/invitations/bulk", status_code=201)
+    def invitation_bulk_issue(
+        payload: BulkInvitationIssue,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        return issue_bulk_invitations(
+            db, principal, [entry.model_dump() for entry in payload.invitations]
+        )
 
     @app.get("/api/v1/invitations/{invite_token}")
     def invitation_inspect(invite_token: str, db: JsonStore = Depends(store)):
@@ -960,6 +1057,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ):
         return close_sprint(db, principal, sprint_id, business_now(), payload.exception_reason)
 
+    @app.post("/api/v1/sprints/{sprint_id}/reopen")
+    def sprint_reopen(
+        sprint_id: str,
+        payload: SprintReopen,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        return reopen_sprint(
+            db, principal, sprint_id, payload.version, payload.reason, business_now()
+        )
+
     @app.get("/api/v1/integrations")
     def integrations(principal: dict = Depends(actor), db: JsonStore = Depends(store)):
         tables = db.snapshot()["tables"]
@@ -983,7 +1091,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 result.append(
                     {
                         "id": connection["id"],
-                        "mode": "SIMULATED",
+                        "mode": "SIMULATED"
+                        if connection["status"] == "SIMULATED"
+                        else "GITHUB_READ_ONLY",
                         "projectIds": visible,
                         "capabilities": connection["capabilities"],
                         "lastSuccessAt": connection.get("last_success_at"),
@@ -991,10 +1101,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 )
         return result
 
+    @app.post("/api/v1/integrations/github", status_code=201)
+    def github_connect(
+        payload: GithubConnect, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        return connect_repository(
+            db, principal, payload.project_id, payload.owner, payload.repo, config.github_token
+        )
+
     @app.post("/api/v1/integrations/{connection_id}/sync")
     def integration_sync(
         connection_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
     ):
+        connection = find(db.snapshot()["tables"]["integration_connections"], connection_id)
+        if connection and connection["status"] == "ACTIVE" and connection["provider"] == "github":
+            return sync_repository(db, principal, connection_id, config.github_token)
         return sync_simulated(db, principal, connection_id, business_now())
 
     @app.post("/api/v1/projects/{project_id}/sync")
@@ -1002,6 +1123,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         project_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
     ):
         return refresh_simulated_project(db, principal, project_id, business_now())
+
+    @app.post("/api/v1/integrations/{connection_id}/webhook")
+    async def github_webhook(connection_id: str, request: Request, db: JsonStore = Depends(store)):
+        raw = await request.body()
+        if len(raw) > 1024 * 1024:
+            raise HTTPException(413, "Webhook payload too large")
+        try:
+            payload = json.loads(raw)
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise HTTPException(422, "Invalid webhook JSON") from exc
+        if not isinstance(payload, dict):
+            raise HTTPException(422, "Invalid webhook payload")
+        return ingest_webhook(
+            db,
+            connection_id,
+            config.github_webhook_secret,
+            request.headers.get("x-github-delivery", ""),
+            request.headers.get("x-hub-signature-256", ""),
+            request.headers.get("x-github-event", ""),
+            raw,
+            payload,
+        )
 
     @app.get("/api/v1/sprints/{sprint_id}/snapshots")
     def snapshots(sprint_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)):
@@ -1169,6 +1312,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ):
         return run_job(
             db, principal, payload.project_id, payload.job_type, payload.local_date, business_now()
+        )
+
+    @app.post("/api/v1/jobs/run-due")
+    def jobs_run_due(principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+        if principal["role"] != "ADMIN":
+            raise HTTPException(403, "Admin scheduler access required")
+        return run_due(db, business_now(), principal["organisationId"])
+
+    @app.post("/api/v1/retention/run-now")
+    def retention_run_now(principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+        if principal["role"] != "ADMIN":
+            raise HTTPException(403, "Admin retention access required")
+        return run_retention(
+            db,
+            datetime.now(UTC),
+            config.absolute(config.exports_dir),
+            principal["organisationId"],
+            principal["employeeId"],
         )
 
     @app.get("/api/v1/jobs/{job_id}")

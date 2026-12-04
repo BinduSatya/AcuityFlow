@@ -131,15 +131,15 @@ def field_draft(tables: dict, actor: dict, assignment_id: str, metric_id: str) -
     kinds = CRITERION_EVIDENCE_TYPES.get(metric["metric_key"], set())
     title = metric["title"].casefold().strip()
     relevant = [
-        row for row in evidence
+        row
+        for row in evidence
         if row["type"] in kinds or (title and title in row["summary"].casefold())
     ]
     relevant.sort(key=lambda row: (row["occurred_at"], row["id"]), reverse=True)
     sources = relevant[:5]
     if sources:
         observations = " ".join(
-            f"[{row['id']}] {row['summary']} ({row['verification_state']})."
-            for row in sources
+            f"[{row['id']}] {row['summary']} ({row['verification_state']})." for row in sources
         )
         draft = f"{observations} Assess the impact against the criterion rubric."
     else:
