@@ -1,20 +1,21 @@
 import asyncio
+import hashlib
 import hmac
 import json
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from threading import Lock
 from time import monotonic
 from typing import Literal
+from urllib.parse import urlencode
 from uuid import uuid4
 
 from fastapi import Cookie, Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
-from .audit_service import append_audit
 from .ai_actions_service import (
     confirm_proposal,
     dismiss_proposal,
@@ -22,18 +23,19 @@ from .ai_actions_service import (
     propose_ticket_status,
 )
 from .analytics import project_dashboard
+from .api_contract import install_api_contract
 from .assistant_service import ask
 from .attachments_service import MAX_BYTES, MIME_EXTENSIONS
 from .attachments_service import download as attachment_download
 from .attachments_service import upload as attachment_upload
-from .api_contract import install_api_contract
+from .audit_service import append_audit
 from .config import Settings
 from .delivery import (
+    active_worklogs,
     calculate_capacity,
     can_decide_leave,
     create_leave,
     create_worklog,
-    active_worklogs,
     decide_leave,
     decide_leave_cancellation,
     request_leave_cancellation,
@@ -43,6 +45,15 @@ from .delivery import (
 )
 from .evidence_service import list_evidence
 from .exports_service import MIME, create_export, export_details, get_export
+from .github_auth_service import (
+    FLOW_COOKIE,
+    FLOW_SECONDS,
+    begin_flow,
+    exchange_user,
+    link_user,
+    linked_user_id,
+    read_flow,
+)
 from .github_service import (
     connect_repository,
     create_issue,
@@ -50,6 +61,14 @@ from .github_service import (
     sync_repository,
     update_issue,
     verify_identity,
+)
+from .github_user_service import (
+    accessible_repositories,
+    github_request,
+    repository_action,
+    save_credentials,
+    user_token,
+    validate_encryption_key,
 )
 from .identity_service import (
     accept_invitation,
@@ -104,14 +123,17 @@ from .services import (
     actor_from_session,
     find,
     login,
+    login_user,
     project_ticket,
     refresh_simulated_project,
     require_project,
+    revoke_user_tokens,
     switch_organisation,
     sync_simulated,
     ticket_view,
     update_ticket,
 )
+from .session_token import read_session
 from .sprint_service import (
     add_ticket,
     close_sprint,
@@ -124,6 +146,7 @@ from .sprint_service import (
 )
 from .sprint_snapshots_service import burndown_series, capture_snapshot
 from .store import Store, open_store
+from .store_s3 import S3JsonStore
 from .worker import run_scheduler
 from .ticket_ops import (
     add_comment,
@@ -235,6 +258,37 @@ class GithubIdentity(BaseModel):
     model_config = ConfigDict(extra="forbid")
     login: str = Field(min_length=1, max_length=100)
     proof_token: SecretStr = Field(min_length=1, max_length=1024)
+
+
+class GithubIssueCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: str = Field(min_length=1, max_length=300)
+    body: str = Field(default="", max_length=10000)
+
+
+class GithubIssueUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    state: Literal["open", "closed"]
+
+
+class GithubPullCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: str = Field(min_length=1, max_length=300)
+    body: str = Field(default="", max_length=10000)
+    head: str = Field(min_length=1, max_length=250)
+    base: str = Field(min_length=1, max_length=250)
+    draft: bool = False
+
+
+class GithubPullUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    state: Literal["open", "closed"]
+
+
+class GithubReviewCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    event: Literal["APPROVE", "REQUEST_CHANGES", "COMMENT"]
+    body: str = Field(default="", max_length=10000)
 
 
 class TicketCommentCreate(BaseModel):
@@ -506,7 +560,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         config.validate_deployment()
         app.state.object_storage = build_s3_storage(config)
         if config.legacy_api_enabled:
-            store_context = open_store(config)
+            if config.s3_state_bucket:
+                store_context = nullcontext(
+                    S3JsonStore(
+                        config.absolute(config.seed_file),
+                        config.s3_state_bucket,
+                        config.s3_state_key,
+                        config.s3_region,
+                        config.demo_password,
+                        profile=config.s3_profile,
+                    )
+                )
+            else:
+                store_context = open_store(config)
         else:
             from .postgres_store import PostgresStore
 
@@ -526,7 +592,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 if scheduled_task:
                     await scheduled_task
 
-    app = FastAPI(title="AcuityFlow API", version="0.1.0", lifespan=lifespan)
+    # Vercel's OpenTelemetry logger can be incompatible with FastAPI's native
+    # telemetry. Disable these optional hooks before they intercept requests.
+    app = FastAPI(
+        title="AcuityFlow API",
+        version="0.1.0",
+        lifespan=lifespan,
+        telemetry={"tracing": False, "metrics": False, "logs": False, "auto_configure": False},
+    )
     if config.database_url:
         from .relational_files import router as native_files_router
         from .relational_github import native_github_router
@@ -549,7 +622,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.include_router(native_github_outbound_router(config))
         app.include_router(native_notifications_router)
         app.include_router(native_reporting_router)
-
     failed_logins: dict[tuple[str, str], list[float]] = {}
     reset_requests: dict[tuple[str, str], list[float]] = {}
     signup_requests: dict[str, list[float]] = {}
@@ -573,7 +645,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return request.app.state.store
 
     def actor(request: Request, af_session: str | None = Cookie(default=None)) -> dict:
-        return actor_from_session(store(request), af_session)
+        return actor_from_session(store(request), af_session, config.session_signing_secret)
 
     @app.middleware("http")
     async def protect_writes(request: Request, call_next):
@@ -589,23 +661,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 and request.cookies.get("af_session")
             ):
                 csrf = request.headers.get("x-csrf-token", "")
-                if not csrf or csrf != request.cookies.get("af_csrf"):
+                cookie_csrf = request.cookies.get("af_csrf", "")
+                if not csrf or not hmac.compare_digest(csrf, cookie_csrf):
                     return JSONResponse(
                         status_code=403, content={"code": "HTTP_403", "message": "CSRF rejected"}
                     )
-                snapshot = await asyncio.to_thread(request.app.state.store.snapshot)
-                sessions = snapshot["tables"]["auth_sessions"]
-                session = next(
-                    (
-                        row
-                        for row in sessions
-                        if row["token_digest"] == token_digest(request.cookies["af_session"])
-                    ),
-                    None,
-                )
-                if not session or not hmac.compare_digest(
-                    session["csrf_digest"], token_digest(csrf)
-                ):
+                try:
+                    claims = read_session(
+                        request.cookies["af_session"], config.session_signing_secret
+                    )
+                except HTTPException:
+                    return JSONResponse(
+                        status_code=401, content={"code": "HTTP_401", "message": "Session expired"}
+                    )
+                if not hmac.compare_digest(claims["csrfDigest"], token_digest(csrf)):
                     return JSONResponse(
                         status_code=403, content={"code": "HTTP_403", "message": "CSRF rejected"}
                     )
@@ -640,6 +709,101 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def verify_email_route(payload: SignupVerify, db: Store = Depends(store)):
         return verify_signup(db, payload.token, payload.email, payload.password)
 
+    @app.get("/api/v1/auth/github/start", status_code=307, response_class=RedirectResponse)
+    def github_auth_start(request: Request, intent: str = "login", db: JsonStore = Depends(store)):
+        if not config.github_token_encryption_key:
+            raise HTTPException(503, "GitHub credential encryption is not configured")
+        validate_encryption_key(config.github_token_encryption_key)
+        session = request.cookies.get("af_session")
+        if intent == "link":
+            actor_from_session(db, session, config.session_signing_secret)
+        url, flow_cookie = begin_flow(
+            config.github_client_id,
+            config.github_client_secret,
+            config.github_callback_url,
+            intent,
+            session,
+        )
+        response = RedirectResponse(url)
+        response.set_cookie(
+            FLOW_COOKIE,
+            flow_cookie,
+            httponly=True,
+            secure=config.frontend_origin.startswith("https://"),
+            samesite="lax",
+            max_age=FLOW_SECONDS,
+            path="/api/v1/auth/github",
+        )
+        return response
+
+    @app.get("/api/v1/auth/github/callback", status_code=307, response_class=RedirectResponse)
+    def github_auth_callback(
+        request: Request,
+        code: str | None = None,
+        state: str | None = None,
+        error: str | None = None,
+        db: JsonStore = Depends(store),
+    ):
+        session_token = None
+        csrf_token = None
+        try:
+            flow = read_flow(request.cookies.get(FLOW_COOKIE), state, config.github_client_secret)
+            if error or not code:
+                raise HTTPException(400, "GitHub authorization was cancelled")
+            credentials = exchange_user(
+                code,
+                flow["verifier"],
+                config.github_client_id,
+                config.github_client_secret,
+                config.github_callback_url,
+            )
+            github_id, github_login = credentials["id"], credentials["login"]
+            if flow["intent"] == "link":
+                current_session = request.cookies.get("af_session")
+                if not current_session or not hmac.compare_digest(
+                    token_digest(current_session), flow["session_digest"] or ""
+                ):
+                    raise HTTPException(401, "AcuityFlow session changed; sign in and try again")
+                principal = actor_from_session(db, current_session, config.session_signing_secret)
+                link_user(db, principal["userId"], github_id, github_login)
+                save_credentials(
+                    db, principal["userId"], credentials, config.github_token_encryption_key
+                )
+                result = "linked"
+            else:
+                user_id = linked_user_id(db, github_id)
+                save_credentials(db, user_id, credentials, config.github_token_encryption_key)
+                session_token, csrf_token, _ = login_user(
+                    db, user_id, config.session_ttl_minutes, config.session_signing_secret
+                )
+                result = "signed_in"
+            response = RedirectResponse(
+                f"{config.frontend_origin}/?{urlencode({'github_auth': result})}"
+            )
+            if session_token and csrf_token:
+                secure = config.frontend_origin.startswith("https://")
+                response.set_cookie(
+                    "af_session",
+                    session_token,
+                    httponly=True,
+                    samesite="lax",
+                    secure=secure,
+                    max_age=config.session_ttl_minutes * 60,
+                )
+                response.set_cookie(
+                    "af_csrf",
+                    csrf_token,
+                    samesite="lax",
+                    secure=secure,
+                    max_age=config.session_ttl_minutes * 60,
+                )
+        except HTTPException as exc:
+            response = RedirectResponse(
+                f"{config.frontend_origin}/?{urlencode({'github_auth': 'error', 'message': str(exc.detail)})}"
+            )
+        response.delete_cookie(FLOW_COOKIE, path="/api/v1/auth/github")
+        return response
+
     @app.post("/api/v1/auth/login")
     def login_route(
         payload: LoginIn, response: Response, request: Request, db: Store = Depends(store)
@@ -653,7 +817,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 raise HTTPException(429, "Too many login attempts; retry later")
         try:
             session, csrf, principal = login(
-                db, payload.email, payload.password, config.session_ttl_minutes
+                db,
+                payload.email,
+                payload.password,
+                config.session_ttl_minutes,
+                config.session_signing_secret,
             )
         except HTTPException:
             with login_lock:
@@ -661,11 +829,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise
         with login_lock:
             failed_logins.pop(key, None)
+        secure = config.cookie_secure or config.frontend_origin.startswith("https://")
         response.set_cookie(
-            "af_session", session, httponly=True, samesite="lax", secure=config.cookie_secure
+            "af_session",
+            session,
+            httponly=True,
+            samesite="lax",
+            secure=secure,
+            max_age=config.session_ttl_minutes * 60,
         )
         response.set_cookie(
-            "af_csrf", csrf, httponly=False, samesite="lax", secure=config.cookie_secure
+            "af_csrf",
+            csrf,
+            httponly=False,
+            samesite="lax",
+            secure=secure,
+            max_age=config.session_ttl_minutes * 60,
         )
         return principal
 
@@ -722,13 +901,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         principal: dict = Depends(actor),
         db: Store = Depends(store),
     ):
-        digest = token_digest(request.cookies["af_session"])
-        with db.transaction() as tables:
-            session = next(
-                (s for s in tables["auth_sessions"] if s["token_digest"] == digest), None
-            )
-            if session:
-                session["revoked_at"] = datetime.now().astimezone().isoformat()
+        revoke_user_tokens(db, principal["userId"])
         response.delete_cookie("af_session")
         response.delete_cookie("af_csrf")
 
@@ -746,12 +919,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             request.cookies["af_session"],
             payload.organisation_id,
             config.session_ttl_minutes,
+            config.session_signing_secret,
+        )
+        secure = config.frontend_origin.startswith("https://")
+        response.set_cookie(
+            "af_session",
+            session,
+            httponly=True,
+            samesite="lax",
+            secure=secure,
+            max_age=config.session_ttl_minutes * 60,
         )
         response.set_cookie(
-            "af_session", session, httponly=True, samesite="lax", secure=config.cookie_secure
-        )
-        response.set_cookie(
-            "af_csrf", csrf, httponly=False, samesite="lax", secure=config.cookie_secure
+            "af_csrf",
+            csrf,
+            httponly=False,
+            samesite="lax",
+            secure=secure,
+            max_age=config.session_ttl_minutes * 60,
         )
         return switched
 
@@ -923,7 +1108,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             values,
             business_now(),
             github_write=lambda tables, actor, ticket, join, changes: update_issue(
-                tables, actor, ticket, join, changes, config.github_token
+                tables,
+                actor,
+                ticket,
+                join,
+                changes,
+                connection_token(actor, db, ticket.get("connection_id")),
             ),
         )
 
@@ -995,15 +1185,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if project["provider_type"] == "github":
             if "severity" in payload.model_fields_set:
                 raise HTTPException(422, "GitHub issues do not support a severity field")
+            connection_id = payload.connection_id
+            if connection_id is None:
+                links = [
+                    row
+                    for row in db.snapshot()["tables"]["project_connections"]
+                    if row["project_id"] == payload.project_id
+                ]
+                if len(links) == 1:
+                    connection_id = links[0]["connection_id"]
             return create_issue(
                 db,
                 principal,
                 payload.project_id,
-                payload.connection_id,
+                connection_id,
                 payload.title,
                 payload.description,
                 idempotency_key,
-                config.github_token,
+                connection_token(principal, db, connection_id),
             )
         if payload.connection_id is not None:
             raise HTTPException(422, "Manual tickets do not accept a provider connection")
@@ -1228,18 +1427,223 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 )
         return result
 
+    def delegated_token(principal: dict, db: JsonStore) -> str:
+        return user_token(
+            db,
+            principal,
+            config.github_token_encryption_key,
+            config.github_client_id,
+            config.github_client_secret,
+        )
+
+    def connection_token(principal: dict, db: JsonStore, connection_id: str | None) -> str:
+        connection = find(db.snapshot()["tables"]["integration_connections"], connection_id)
+        if connection and connection.get("auth_mode") == "USER":
+            return delegated_token(principal, db)
+        return config.github_token
+
+    @app.get("/api/v1/github/status", response_model=dict)
+    def github_status(principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+        user = find(db.snapshot()["tables"]["users"], principal["userId"])
+        return {
+            "linked": bool(user and user.get("github_user_id")),
+            "authorized": bool(user and user.get("github_credentials")),
+            "login": user.get("github_login") if user else None,
+        }
+
+    @app.delete("/api/v1/github/authorization", response_model=dict)
+    def github_disconnect(principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+        with db.transaction() as tables:
+            find(tables["users"], principal["userId"]).pop("github_credentials", None)
+        return {"status": "DISCONNECTED"}
+
+    @app.get("/api/v1/github/repositories", response_model=list[dict])
+    def github_repositories(principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+        return accessible_repositories(delegated_token(principal, db))
+
+    @app.get("/api/v1/github/repositories/{repository_id}/issues", response_model=list[dict])
+    def github_issues(
+        repository_id: int, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        return repository_action(delegated_token(principal, db), repository_id, "GET", "issues")
+
+    @app.post(
+        "/api/v1/github/repositories/{repository_id}/issues", status_code=201, response_model=dict
+    )
+    def github_issue_create(
+        repository_id: int,
+        payload: GithubIssueCreate,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        return repository_action(
+            delegated_token(principal, db),
+            repository_id,
+            "POST",
+            "issues",
+            body=payload.model_dump(),
+        )
+
+    @app.patch("/api/v1/github/repositories/{repository_id}/issues/{number}", response_model=dict)
+    def github_issue_update(
+        repository_id: int,
+        number: int,
+        payload: GithubIssueUpdate,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        return repository_action(
+            delegated_token(principal, db),
+            repository_id,
+            "PATCH",
+            "issues",
+            number=number,
+            body=payload.model_dump(),
+        )
+
+    @app.get(
+        "/api/v1/github/repositories/{repository_id}/issues/{number}/comments",
+        response_model=list[dict],
+    )
+    def github_comments(
+        repository_id: int,
+        number: int,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        repo = next(
+            (
+                r
+                for r in accessible_repositories(delegated_token(principal, db))
+                if r["id"] == repository_id
+            ),
+            None,
+        )
+        if not repo:
+            raise HTTPException(403, "GitHub repository is unavailable")
+        return github_request(
+            delegated_token(principal, db),
+            "GET",
+            f"/repos/{repo['fullName']}/issues/{number}/comments",
+            params={"per_page": 100},
+        )
+
+    @app.post(
+        "/api/v1/github/repositories/{repository_id}/issues/{number}/comments",
+        status_code=201,
+        response_model=dict,
+    )
+    def github_comment_create(
+        repository_id: int,
+        number: int,
+        payload: TicketCommentCreate,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        token = delegated_token(principal, db)
+        repo = next((r for r in accessible_repositories(token) if r["id"] == repository_id), None)
+        if not repo:
+            raise HTTPException(403, "GitHub repository is unavailable")
+        return github_request(
+            token,
+            "POST",
+            f"/repos/{repo['fullName']}/issues/{number}/comments",
+            body=payload.model_dump(),
+        )
+
+    @app.get("/api/v1/github/repositories/{repository_id}/pulls", response_model=list[dict])
+    def github_pulls(
+        repository_id: int, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        return repository_action(delegated_token(principal, db), repository_id, "GET", "pulls")
+
+    @app.post(
+        "/api/v1/github/repositories/{repository_id}/pulls", status_code=201, response_model=dict
+    )
+    def github_pull_create(
+        repository_id: int,
+        payload: GithubPullCreate,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        return repository_action(
+            delegated_token(principal, db),
+            repository_id,
+            "POST",
+            "pulls",
+            body=payload.model_dump(),
+        )
+
+    @app.patch("/api/v1/github/repositories/{repository_id}/pulls/{number}", response_model=dict)
+    def github_pull_update(
+        repository_id: int,
+        number: int,
+        payload: GithubPullUpdate,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        return repository_action(
+            delegated_token(principal, db),
+            repository_id,
+            "PATCH",
+            "pulls",
+            number=number,
+            body=payload.model_dump(),
+        )
+
+    @app.post(
+        "/api/v1/github/repositories/{repository_id}/pulls/{number}/reviews",
+        status_code=201,
+        response_model=dict,
+    )
+    def github_review_create(
+        repository_id: int,
+        number: int,
+        payload: GithubReviewCreate,
+        principal: dict = Depends(actor),
+        db: JsonStore = Depends(store),
+    ):
+        token = delegated_token(principal, db)
+        repo = next((r for r in accessible_repositories(token) if r["id"] == repository_id), None)
+        if not repo:
+            raise HTTPException(403, "GitHub repository is unavailable")
+        return github_request(
+            token,
+            "POST",
+            f"/repos/{repo['fullName']}/pulls/{number}/reviews",
+            body=payload.model_dump(),
+        )
+
     @app.post("/api/v1/integrations/github", status_code=201)
     def github_connect(
         payload: GithubConnect, principal: dict = Depends(actor), db: Store = Depends(store)
     ):
+        user = find(db.snapshot()["tables"]["users"], principal["userId"])
+        user_mode = bool(user and user.get("github_credentials"))
+        token = delegated_token(principal, db) if user_mode else config.github_token
+        installation_id = None
+        if user_mode:
+            selected_repo = next(
+                (
+                    row
+                    for row in accessible_repositories(token)
+                    if row["fullName"].casefold() == f"{payload.owner}/{payload.repo}".casefold()
+                ),
+                None,
+            )
+            if not selected_repo:
+                raise HTTPException(403, "Install the GitHub App on this repository first")
+            installation_id = selected_repo["installationId"]
         return connect_repository(
             db,
             principal,
             payload.project_id,
             payload.owner,
             payload.repo,
-            config.github_token,
+            token,
             enable_writes=payload.enable_writes,
+            auth_mode="USER" if user_mode else "SHARED_TOKEN",
+            installation_id=installation_id,
         )
 
     @app.put("/api/v1/integrations/{connection_id}/identities/{employee_id}")
@@ -1269,7 +1673,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 db,
                 principal,
                 connection_id,
-                config.github_token,
+                connection_token(principal, db, connection_id),
                 object_storage=app.state.object_storage,
             )
         return sync_simulated(db, principal, connection_id, business_now())
@@ -1304,6 +1708,56 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             payload,
             object_storage=app.state.object_storage,
         )
+
+    @app.post("/api/v1/github/webhook", response_model=dict)
+    async def github_app_webhook(request: Request, db: JsonStore = Depends(store)):
+        raw = await request.body()
+        if len(raw) > 1024 * 1024:
+            raise HTTPException(413, "Webhook payload too large")
+        if not config.github_webhook_secret:
+            raise HTTPException(503, "GitHub webhook secret is not configured")
+        signature = request.headers.get("x-hub-signature-256", "")
+        expected = (
+            "sha256="
+            + hmac.new(config.github_webhook_secret.encode(), raw, hashlib.sha256).hexdigest()
+        )
+        if not hmac.compare_digest(signature, expected):
+            raise HTTPException(401, "Invalid GitHub webhook signature")
+        try:
+            payload = json.loads(raw)
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise HTTPException(422, "Invalid webhook JSON") from exc
+        if not isinstance(payload, dict):
+            raise HTTPException(422, "Invalid webhook payload")
+        repo_id = str((payload.get("repository") or {}).get("id") or "")
+        installation_id = (payload.get("installation") or {}).get("id")
+        if not repo_id:
+            return {"status": "IGNORED"}
+        tables = db.snapshot()["tables"]
+        connections = [
+            connection
+            for connection in tables["integration_connections"]
+            if connection.get("auth_mode") == "USER"
+            and connection.get("installation_id") == installation_id
+            and any(
+                repo["connection_id"] == connection["id"] and repo["external_repo_id"] == repo_id
+                for repo in tables["repositories"]
+            )
+        ]
+        results = [
+            ingest_webhook(
+                db,
+                connection["id"],
+                config.github_webhook_secret,
+                request.headers.get("x-github-delivery", ""),
+                signature,
+                request.headers.get("x-github-event", ""),
+                raw,
+                payload,
+            )
+            for connection in connections
+        ]
+        return {"status": "PROCESSED" if results else "IGNORED", "connections": len(results)}
 
     @app.get("/api/v1/sprints/{sprint_id}/snapshots")
     def snapshots(sprint_id: str, principal: dict = Depends(actor), db: Store = Depends(store)):

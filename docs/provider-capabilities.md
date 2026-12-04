@@ -9,9 +9,9 @@
 
 The simulated update path checks an active project scope, verified synthetic provider identity, connection capability, and local ticket version. It records a pending command before changing visible state. Sync compares local and synthetic remote versions, then marks commands applied or conflicted. It never makes external requests.
 
-The GitHub adapter imports issues, skips pull requests, and versions changed tickets. The webhook checks the signature and repository ID and deduplicates delivery IDs. Existing connections remain read-only. Installation OAuth, PR import and incremental polling remain open.
+The GitHub adapter imports issues, skips pull requests in the ticket mirror, and versions changed tickets. Webhooks check the signature and repository ID and deduplicate delivery IDs. New GitHub App user connections use the acting person's delegated token for issue writes. The separate GitHub workspace offers direct issue and PR actions. PR import into AcuityFlow tickets and incremental polling remain open. See [GitHub App setup](github-sign-in.md).
 
-## Configure and use GitHub issue writes
+## Legacy shared-token GitHub issue writes
 
 1. Set `GITHUB_TOKEN` on the backend. Use a sandbox repository and a token with repository metadata read and issue write permissions. Set `GITHUB_WEBHOOK_SECRET` when configuring webhooks. GitHub records mutations under the server credential. AcuityFlow records the acting employee in local ticket and audit events.
 2. As the assigned project manager or an organisation Admin, call `POST /api/v1/integrations/github` with `project_id`, `owner`, `repo`, and `enable_writes: true`. Omitting the flag creates a read-only connection. `GET /api/v1/integrations` reports the resulting capability.

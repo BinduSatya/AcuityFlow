@@ -438,12 +438,7 @@ def complete_password_reset(store, plaintext: str, password: str) -> dict:
         reset["state"] = "USED"
         reset["used_at"] = stamp.isoformat()
         reset["token_digest"] = None
-        membership_ids = {
-            row["id"] for row in tables["memberships"] if row["user_id"] == user["id"]
-        }
-        for session in tables["auth_sessions"]:
-            if session["membership_id"] in membership_ids and not session.get("revoked_at"):
-                session["revoked_at"] = stamp.isoformat()
+        user["auth_version"] = user.get("auth_version", 0) + 1
         for membership in tables["memberships"]:
             if membership["user_id"] == user["id"]:
                 append_audit(

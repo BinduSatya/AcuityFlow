@@ -57,6 +57,8 @@ def connect_repository(
     client: httpx.Client | None = None,
     *,
     enable_writes: bool = False,
+    auth_mode: str = "SHARED_TOKEN",
+    installation_id: int | None = None,
 ) -> dict:
     if (
         not REPO_PART.fullmatch(owner)
@@ -99,7 +101,9 @@ def connect_repository(
                 "organisation_id": actor["organisationId"],
                 "provider": "github",
                 "external_account_id": owner,
-                "secret_ref": "env:GITHUB_TOKEN",
+                "secret_ref": "github:user" if auth_mode == "USER" else "env:GITHUB_TOKEN",
+                "auth_mode": auth_mode,
+                "installation_id": installation_id,
                 "capabilities": {
                     "tickets": True,
                     "sprints": False,
@@ -389,6 +393,13 @@ def _writer(tables, actor, connection_id, token):
     require_project(tables, actor, project_id)
     if not connection["capabilities"].get("write_tickets"):
         raise HTTPException(403, "Writes are disabled for this GitHub connection")
+    if connection.get("auth_mode") == "USER":
+        user = find(tables["users"], actor["userId"])
+        if not user or not user.get("github_credentials") or not user.get("github_user_id"):
+            raise HTTPException(403, "Link your GitHub account before writing issues")
+        if not token:
+            raise HTTPException(403, "GitHub authorization is unavailable")
+        return connection, repo, None
     identity = next(
         (
             r
@@ -504,7 +515,8 @@ def create_issue(store, actor, project_id, connection_id, title, body, key, toke
         with store.transaction() as tables:
             connection, repo, identity = _writer(tables, actor, connection_id, token)
             with _client(token) as client:
-                _check_write_permission(client, repo, identity)
+                if identity is not None:
+                    _check_write_permission(client, repo, identity)
                 sent = True
                 issue, _ = _github_json(
                     client,
@@ -551,7 +563,8 @@ def update_issue(tables, actor, ticket, join, changes, token):
         raise HTTPException(409, "Invalid GitHub issue number")
     issue_path = f"/repos/{repo['full_name']}/issues/{number}"
     with _client(token) as client:
-        _check_write_permission(client, repo, identity)
+        if identity is not None:
+            _check_write_permission(client, repo, identity)
         remote, headers = _github_json(client, "GET", issue_path)
         remote_body = str(remote.get("body") or "")
         marker = CREATE_MARKER.search(remote_body)
