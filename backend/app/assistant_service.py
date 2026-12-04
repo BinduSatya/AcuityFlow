@@ -43,7 +43,20 @@ def ask(
         facts = project_dashboard(tables, actor, project_id, business_now)
         lower = question.casefold()
         citations = []
-        if "blocked" in lower or "blocker" in lower:
+        if "risk" in lower:
+            ageing_ids = set(facts["ageingTicketIds"])
+            blocked = [ticket for ticket in facts["tickets"] if ticket["status"] == "BLOCKED"]
+            ageing = [
+                ticket for ticket in facts["tickets"]
+                if ticket["id"] in ageing_ids and ticket["status"] != "BLOCKED"
+            ]
+            citations = [{"type": "ticket", "id": ticket["id"]} for ticket in blocked + ageing]
+            answer = (
+                f"Current project records show {len(blocked)} blocked ticket(s) and "
+                f"{len(ageing)} other open ticket(s) older than 24 hours. "
+                "These are delivery risk indicators from the current project records."
+            )
+        elif "blocked" in lower or "blocker" in lower:
             selected = [ticket for ticket in facts["tickets"] if ticket["status"] == "BLOCKED"]
             citations = [{"type": "ticket", "id": ticket["id"]} for ticket in selected]
             answer = f"{len(selected)} blocked ticket(s): " + (

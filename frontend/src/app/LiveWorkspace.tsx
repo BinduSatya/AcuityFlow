@@ -89,11 +89,11 @@ function ManualTicketControls({ ticket, tickets, employees, canManage, onChanged
   return <Stack spacing={1} sx={{ mt: 1 }}>
     {error && <Alert severity="error">{error}</Alert>}
     <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-      <TextField select size="small" label="Assignee" value={assigneeId} onChange={event => setAssigneeId(event.target.value)} sx={{ minWidth: 190 }}>
+      {canManage && <><TextField select size="small" label="Assignee" value={assigneeId} onChange={event => setAssigneeId(event.target.value)} sx={{ minWidth: 190 }}>
         <MenuItem value="">Unassigned</MenuItem>
         {employees.map(employee => <MenuItem key={employee.id} value={employee.id}>{employee.name}</MenuItem>)}
       </TextField>
-      <Button size="small" disabled={busy} onClick={assign}>Set assignee</Button>
+      <Button size="small" disabled={busy} onClick={assign}>Set assignee</Button></>}
       <Button size="small" disabled={busy} onClick={loadComments}>Show comments</Button>
       <Button size="small" disabled={busy} onClick={loadDependencies}>Show dependencies</Button>
     </Stack>
@@ -193,6 +193,7 @@ export default function LiveWorkspace() {
 
   useEffect(() => {
     if (!session || !projectId) return;
+    setBlockerNotes(''); setNonTicketNotes(''); setTomorrowPlan('');
     setReply(null); setConversationId(''); setActionProposal(null); setActionTicketId('');
     refreshProject(projectId).catch(error => setError(message(error)));
   }, [session, projectId]);
@@ -354,6 +355,7 @@ export default function LiveWorkspace() {
     setBusy(true); setError(''); setNotice('');
     try {
       const result = await api<{ created: number; deduplicated: boolean }>('/jobs/run-now', { method: 'POST', body: JSON.stringify({ project_id: projectId, local_date: dashboard.localDate, job_type: jobType }) });
+      setInboxRevision(revision => revision + 1);
       setNotice(`${jobType === 'DAILY_CHECKIN' ? 'Check-in' : 'Report'} job ${result.deduplicated ? 'already ran' : `created ${result.created} record(s)`}. Local delivery only.`);
       await refreshProject(projectId);
     } catch (error) { setError(message(error)); }

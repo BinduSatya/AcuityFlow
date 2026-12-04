@@ -851,6 +851,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             }
             tables["tickets"].append(ticket)
             tables["project_tickets"].append(join)
+            if principal["role"] == "CONTRIBUTOR":
+                tables["ticket_assignments"].append(
+                    {
+                        "id": str(uuid4()),
+                        "organisation_id": principal["organisationId"],
+                        "project_ticket_id": join_id,
+                        "employee_id": principal["employeeId"],
+                        "assigned_by_employee_id": principal["employeeId"],
+                        "assigned_at": ticket["created_at"],
+                        "ended_at": None,
+                        "source_event_id": None,
+                    }
+                )
             return ticket_view(tables, ticket, join)
 
     @app.get("/api/v1/sprints")

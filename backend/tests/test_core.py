@@ -175,6 +175,33 @@ def test_manual_ticket_worklog_and_version(client):
     )
 
 
+def test_contributor_can_record_only_own_work(client):
+    http, _ = client
+    headers = authenticate(http, "mira@example.test")
+    employee_id = http.get("/api/v1/me").json()["employeeId"]
+    ticket_request = {"project_id": "proj-manual", "title": "My own work"}
+    forged_ticket = http.post(
+        "/api/v1/tickets", headers=headers, json={**ticket_request, "employee_id": "emp-m2"}
+    )
+    assert forged_ticket.status_code == 422
+    created = http.post("/api/v1/tickets", headers=headers, json=ticket_request)
+    assert created.status_code == 201, created.text
+    ticket = created.json()
+    assert ticket["assigneeIds"] == [employee_id]
+    log = {"ticket_id": ticket["id"], "work_date": "2026-12-03", "minutes": 30}
+    assert http.post(
+        "/api/v1/worklogs", headers=headers, json={**log, "employee_id": "emp-m2"}
+    ).status_code == 422
+    recorded = http.post("/api/v1/worklogs", headers=headers, json=log)
+    assert recorded.status_code == 201, recorded.text
+    assert recorded.json()["employee_id"] == employee_id
+    assert http.put(
+        f"/api/v1/tickets/{ticket['id']}/assignees",
+        headers=headers,
+        json={"version": ticket["version"], "employee_ids": ["emp-m2"]},
+    ).status_code == 404
+
+
 def test_logout_revokes_session(client):
     http, _ = client
     headers = authenticate(http)
