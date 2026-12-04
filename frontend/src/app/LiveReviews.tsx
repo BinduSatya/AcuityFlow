@@ -37,7 +37,7 @@ export default function LiveReviews({ employeeId, role, employees }: { employeeI
   const [history, setHistory] = useState<PublishedResult[]>([]);
   const [returnFormId, setReturnFormId] = useState('');
   const [returnReason, setReturnReason] = useState('');
-  const [draft, setDraft] = useState('');
+  const [draft, setDraft] = useState<{ title: string; text: string; citationIds: string[] } | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [templates, setTemplates] = useState<Template[]>([]);
@@ -116,7 +116,7 @@ export default function LiveReviews({ employeeId, role, employees }: { employeeI
     setBusy(true); setError('');
     try {
       const value = await api<{ draftText: string; citations: { id: string }[] }>(`/reviews/${selectedId}/field-draft?metric_id=${encodeURIComponent(metric.id)}`, { method: 'POST' });
-      setDraft(`${metric.title}: ${value.draftText}`);
+      setDraft({ title: metric.title, text: value.draftText, citationIds: value.citations.map(item => item.id) });
     } catch (error) { setError(errorText(error)); }
     finally { setBusy(false); }
   }
@@ -297,7 +297,7 @@ export default function LiveReviews({ employeeId, role, employees }: { employeeI
     {cycles.length > 0 && <Box><Typography variant="subtitle1">Review cycles</Typography>{cycles.map(item => <Stack key={item.id} direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems="center"><Typography variant="body2">{item.name} · {item.period_start} to {item.period_end} · {item.state}</Typography>{item.state === 'SCHEDULED' && (role === 'ADMIN' || role === 'MANAGER') && <Button size="small" disabled={busy} onClick={() => activateReviewCycle(item.id)}>Activate when due</Button>}</Stack>)}</Box>}
     {role === 'ADMIN' && cycles.length > 0 && <Box><Stack spacing={1}><Typography variant="subtitle1">Reviewer exceptions</Typography><TextField select label="Cycle for exceptions" value={exceptionCycleId} onChange={event => loadExceptions(event.target.value)}><MenuItem value="">Select cycle</MenuItem>{cycles.map(item => <MenuItem key={item.id} value={item.id}>{item.name}</MenuItem>)}</TextField>{exceptions.map(item => <Stack key={item.id} direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems="center"><Typography variant="body2">{employees.find(row => row.id === item.employee_id)?.name || item.employee_id}: {item.reason} ({item.state})</Typography>{item.state === 'UNRESOLVED' && <Button size="small" onClick={() => { setSelectedExceptionId(item.id); setExceptionReviewerId(''); setExceptionProjectId(''); setExceptionReason(''); }}>Resolve</Button>}</Stack>)}{selectedExceptionId && <Stack spacing={1}><TextField select label="Reviewer" value={exceptionReviewerId} onChange={event => setExceptionReviewerId(event.target.value)}><MenuItem value="">Select manager</MenuItem>{employees.filter(item => item.role === 'MANAGER' && item.status === 'ACTIVE' && item.id !== exceptions.find(row => row.id === selectedExceptionId)?.employee_id).map(item => <MenuItem key={item.id} value={item.id}>{item.name}</MenuItem>)}</TextField><TextField select label="Review project scope" value={exceptionProjectId} onChange={event => setExceptionProjectId(event.target.value)}><MenuItem value="">Select project</MenuItem>{scopeProjects.map(item => <MenuItem key={item.id} value={item.id}>{item.name}</MenuItem>)}</TextField><TextField label="Reason for override" value={exceptionReason} onChange={event => setExceptionReason(event.target.value)} multiline /><Button disabled={busy || !exceptionReviewerId || !exceptionProjectId || exceptionReason.trim().length < 5} onClick={resolveException}>Assign reviewer</Button></Stack>}</Stack></Box>}
     {role === 'ADMIN' && cycles.length > 0 && <Stack spacing={1}><Typography variant="subtitle1">Export whole cycle</Typography><TextField select label="Cycle to export" value={exportCycleId} onChange={event => setExportCycleId(event.target.value)}><MenuItem value="">Select cycle</MenuItem>{cycles.map(item => <MenuItem key={item.id} value={item.id}>{item.name}</MenuItem>)}</TextField><Stack direction="row" spacing={1}>{(['pdf', 'docx', 'xlsx'] as const).map(format => <Button key={format} size="small" disabled={busy || !exportCycleId} onClick={() => downloadReview(exportCycleId, format, 'review_cycle')}>Download {format.toUpperCase()}</Button>)}</Stack></Stack>}
-    {assignments.length === 0 ? <Typography>No assigned reviews.</Typography> : <TextField select label="Review assignment" value={selectedId} onChange={event => { setSelectedId(event.target.value); setResult(null); setDraft(''); }}>
+    {assignments.length === 0 ? <Typography>No assigned reviews.</Typography> : <TextField select label="Review assignment" value={selectedId} onChange={event => { setSelectedId(event.target.value); setResult(null); setDraft(null); }}>
       {assignments.map(item => <MenuItem key={item.id} value={item.id}>{item.id} · {item.state}</MenuItem>)}
     </TextField>}
     {published.length > 0 && <Box><Typography variant="subtitle1">Published results</Typography>{published.map(item => <Stack key={item.id} direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems="center">
@@ -312,7 +312,7 @@ export default function LiveReviews({ employeeId, role, employees }: { employeeI
     {detail && <>
       <Typography>{detail.cycle.name}: {detail.cycle.period_start} to {detail.cycle.period_end}</Typography>
       <Typography variant="subtitle1">Period evidence</Typography>
-      {evidence.map(item => <Typography variant="body2" key={item.id}>{item.id} · {item.summary}</Typography>)}
+      {evidence.map(item => <Typography variant="body2" key={item.id} id={`review-evidence-${item.id}`} tabIndex={-1}>{item.id} · {item.summary}</Typography>)}
       {evidence.length === 0 && <Typography variant="body2">No permitted evidence in this period.</Typography>}
       {detail.forms.map(form => <Box key={form.id} sx={{ borderTop: 1, borderColor: 'divider', pt: 2 }}><Stack spacing={2}>
         <Typography variant="subtitle1">{form.form_type} form · {form.state}</Typography>
@@ -337,7 +337,11 @@ export default function LiveReviews({ employeeId, role, employees }: { employeeI
         {form.author_id === employeeId && form.state === 'DRAFT' && detail.assignment.state !== 'REPLACED' && <Box component="label">Attach PNG/JPEG evidence (2 MB max)<input type="file" accept="image/png,image/jpeg" onChange={event => { const file = event.target.files?.[0]; if (file) uploadImage(form, file); }} /></Box>}
         {form.attachments.map(item => <Button key={item.id} size="small" disabled={busy} onClick={() => downloadAttachment(item.id)}>Download image · {item.scan_status}</Button>)}
       </Stack></Box>)}
-      {draft && <Alert severity="info">{draft}</Alert>}
+      {draft && <Alert severity="info">
+        <Typography variant="subtitle2">{draft.title}</Typography>
+        <Typography variant="body2">{draft.text}</Typography>
+        {draft.citationIds.map(id => <Button key={id} size="small" href={`#review-evidence-${encodeURIComponent(id)}`}>Evidence {id}</Button>)}
+      </Alert>}
       {role === 'ADMIN' && !['REPLACED', 'PUBLISHED'].includes(detail.assignment.state) && <Stack spacing={1}>
         <Typography variant="subtitle1">Replace unavailable reviewer</Typography>
         <TextField select label="Replacement manager" value={replacementReviewerId} onChange={event => setReplacementReviewerId(event.target.value)}><MenuItem value="">Select manager</MenuItem>{employees.filter(item => item.status === 'ACTIVE' && item.role === 'MANAGER' && item.id !== detail.assignment.employee_id && item.id !== detail.assignment.reviewer_id).map(item => <MenuItem key={item.id} value={item.id}>{item.name}</MenuItem>)}</TextField>

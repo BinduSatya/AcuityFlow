@@ -60,6 +60,14 @@ def test_checkin_submit_preserves_prior_draft(tmp_path):
             headers = authenticate(http, "leo@example.test")
             checkins = http.get("/api/v1/checkins?project_id=proj-gh").json()
         checkin = next(row for row in checkins if row["state"] == "DRAFT")
+        other_headers = authenticate(http, "mira@example.test")
+        denied = http.post(
+            f"/api/v1/checkins/{checkin['id']}/submit",
+            headers=other_headers,
+            json={"version": checkin["version"], "summary": "Someone else's check-in"},
+        )
+        assert denied.status_code == 404
+        headers = authenticate(http, "leo@example.test")
         submitted = http.post(
             f"/api/v1/checkins/{checkin['id']}/submit",
             headers=headers,

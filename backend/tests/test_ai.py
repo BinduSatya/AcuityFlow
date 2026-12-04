@@ -38,6 +38,14 @@ def test_deterministic_chat_uses_current_state(tmp_path):
         assert ticket["id"] in second.json()["answer"]
         assert second.json()["citations"] == [{"type": "ticket", "id": ticket["id"]}]
         assert second.json()["mode"] == "DETERMINISTIC"
+        risk = http.post(
+            "/api/v1/ai/messages",
+            headers=headers,
+            json={**query, "question": "What puts delivery at risk?"},
+        )
+        assert risk.status_code == 200, risk.text
+        assert "1 blocked ticket(s)" in risk.json()["answer"]
+        assert {"type": "ticket", "id": ticket["id"]} in risk.json()["citations"]
 
 
 def test_chat_conversation_owner_and_insufficiency(tmp_path):
