@@ -1,3 +1,5 @@
+import { routes } from '@vercel/config/v1';
+
 const apiOrigin = process.env.ACUITY_API_ORIGIN;
 
 if (!apiOrigin) throw new Error('Set ACUITY_API_ORIGIN to your HTTPS backend origin.');
@@ -8,6 +10,6 @@ if (upstream.protocol !== 'https:' || upstream.origin !== apiOrigin.replace(/\/$
 
 export const config = {
   rewrites: [
-    { source: '/api/v2/:path*', destination: `${upstream.origin}/api/v2/:path*` },
+    routes.rewrite('/api/v2/:path*', `${upstream.origin}/api/v2/:path*`),
   ],
 };
