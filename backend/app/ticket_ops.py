@@ -3,6 +3,7 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 
+from .evidence_service import record_evidence
 from .services import active_project_grant, find, project_ticket, require_project, ticket_view
 
 
@@ -52,6 +53,20 @@ def add_comment(store, actor: dict, ticket_id: str, body: str, business_now: dat
             "version": 1,
         }
         tables["ticket_comments"].append(comment)
+        record_evidence(
+            tables,
+            actor["organisationId"],
+            actor["employeeId"],
+            join["project_id"],
+            None,
+            ticket_id,
+            "TICKET_COMMENT",
+            business_now,
+            "ticket_comments",
+            comment["id"],
+            comment["version"],
+            comment["body"],
+        )
         tables["ticket_events"].append(
             {
                 "id": str(uuid4()),

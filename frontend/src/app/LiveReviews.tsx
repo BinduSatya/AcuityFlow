@@ -1,11 +1,11 @@
-import { Alert, Box, Button, Card, CardContent, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Autocomplete, Box, Button, Card, CardContent, LinearProgress, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { useEffect, useState } from 'react';
 import { api } from '../api/client';
 import { env } from '../config/env';
 
 type Assignment = { id: string; cycle_id: string; employee_id: string; reviewer_id: string; state: string };
 type Metric = { id: string; metric_key: string; title: string; rubric: string; field_type: 'RATING' | 'TEXT'; required: boolean; max_score: number | null; weight: number; locked: boolean; sort_order: number };
-type ResponseRow = { metric_id: string; response_text: string; human_score: number | null; rationale: string };
+type ResponseRow = { metric_id: string; response_text: string; human_score: number | null; rationale: string; evidence_ids?: string[] };
 type ReviewForm = { id: string; form_type: string; state: string; author_id: string; version: number; responses: ResponseRow[]; attachments: { id: string; media_type: string; scan_status: string }[] };
 type ReviewDetail = { assignment: Assignment; cycle: { id: string; name: string; state: string; period_start: string; period_end: string }; metrics: Metric[]; forms: ReviewForm[] };
 type Evidence = { id: string; summary: string; occurred_at: string };
@@ -13,7 +13,38 @@ type Result = { id: string; final_score: number; consolidated_manager_score: num
 type PublishedResult = { id: string; cycle_id: string; employee_id: string; final_score: number; result_version: number; published_at: string | null; correction_reason?: string };
 type Template = { id: string; name: string; target_role: string };
 type DirectoryEmployee = { id: string; name: string; status: string; role?: string | null };
-type Cycle = { id: string; name: string; state: string; period_start: string; period_end: string };
+type Cycle = { id: string; name: string; state: string; period_start: string; period_end: string; common_scale: number };
+type FieldEdit = { text: string; score: string; rationale: string; evidenceIds?: string[] };
+const emptyField: FieldEdit = { text: '', score: '', rationale: '' };
+
+function openEvidence(id: string) {
+  const element = document.getElementById(`review-evidence-${id}`);
+  element?.scrollIntoView({ block: 'center' });
+  element?.focus({ preventScroll: true });
+}
+
+function ReviewComparison({ detail }: { detail: ReviewDetail }) {
+  const self = detail.forms.find(form => form.form_type === 'SELF' && form.state === 'SUBMITTED');
+  const manager = detail.forms.find(form => form.form_type === 'MANAGER' && form.state === 'SUBMITTED');
+  if (!self || !manager) return null;
+  return <Stack spacing={2}>
+    <Typography variant="subtitle1">Submitted review comparison</Typography>
+    {detail.metrics.map(metric => <Stack key={metric.id} spacing={1}>
+      <Typography variant="subtitle2">{metric.title}</Typography>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2 }}>
+        {[self, manager].map(form => {
+          const response = form.responses.find(row => row.metric_id === metric.id);
+          return <Box key={form.id} sx={{ border: 1, borderColor: 'divider', p: 1.5, overflowWrap: 'anywhere' }}>
+            <Typography variant="subtitle2">{form.form_type === 'SELF' ? 'Employee' : 'Manager'}</Typography>
+            {response?.human_score != null && <Typography variant="body2">{response.human_score} / {metric.max_score}</Typography>}
+            <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{response?.response_text || 'No response'}</Typography>
+            {response?.rationale && <Typography variant="body2" color="text.secondary">{response.rationale}</Typography>}
+          </Box>;
+        })}
+      </Box>
+    </Stack>)}
+  </Stack>;
+}
 type ReviewerException = { id: string; employee_id: string; state: string; reason: string };
 type ScopeProject = { id: string; name: string };
 
@@ -24,7 +55,7 @@ export default function LiveReviews({ employeeId, role, employees }: { employeeI
   const [selectedId, setSelectedId] = useState('');
   const [detail, setDetail] = useState<ReviewDetail | null>(null);
   const [evidence, setEvidence] = useState<Evidence[]>([]);
-  const [edits, setEdits] = useState<Record<string, { text: string; score: string; rationale: string }>>({});
+  const [edits, setEdits] = useState<Record<string, FieldEdit>>({});
   const [finalScore, setFinalScore] = useState('');
   const [approvalReason, setApprovalReason] = useState('');
   const [replacementReviewerId, setReplacementReviewerId] = useState('');
@@ -71,7 +102,7 @@ export default function LiveReviews({ employeeId, role, employees }: { employeeI
       api<Evidence[]>(`/reviews/${id}/evidence`),
     ]);
     setDetail(review); setEvidence(sources);
-    const initial: Record<string, { text: string; score: string; rationale: string }> = {};
+    const initial: Record<string, FieldEdit> = {};
     for (const form of review.forms) for (const response of form.responses) initial[`${form.id}:${response.metric_id}`] = { text: response.response_text, score: response.human_score == null ? '' : String(response.human_score), rationale: response.rationale };
     setEdits(initial);
   }
@@ -90,14 +121,14 @@ export default function LiveReviews({ employeeId, role, employees }: { employeeI
   }, [templateId]);
 
   function edit(key: string, field: 'text' | 'score' | 'rationale', value: string) {
-    setEdits(current => ({ ...current, [key]: { ...(current[key] || { text: '', score: '', rationale: '' }), [field]: value } }));
+    setEdits(current => ({ ...current, [key]: { ...(current[key] || emptyField), [field]: value } }));
   }
 
   async function save(form: ReviewForm, metric: Metric) {
-    const value = edits[`${form.id}:${metric.id}`] || { text: '', score: '', rationale: '' };
+    const value = edits[`${form.id}:${metric.id}`] || emptyField;
     setBusy(true); setError('');
     try {
-      await api(`/review-forms/${form.id}/responses/${metric.id}`, { method: 'PUT', body: JSON.stringify({ version: form.version, response_text: value.text, human_score: value.score === '' ? null : Number(value.score), rationale: value.rationale }) });
+      await api(`/review-forms/${form.id}/responses/${metric.id}`, { method: 'PUT', body: JSON.stringify({ version: form.version, response_text: value.text, human_score: value.score === '' ? null : Number(value.score), rationale: value.rationale, evidence_ids: value.evidenceIds }) });
       await reloadDetail(selectedId);
     } catch (error) { setError(errorText(error)); }
     finally { setBusy(false); }
@@ -113,7 +144,7 @@ export default function LiveReviews({ employeeId, role, employees }: { employeeI
   }
 
   async function suggest(metric: Metric) {
-    setBusy(true); setError('');
+    setBusy(true); setError(''); setDraft(null);
     try {
       const value = await api<{ draftText: string; citations: { id: string }[] }>(`/reviews/${selectedId}/field-draft?metric_id=${encodeURIComponent(metric.id)}`, { method: 'POST' });
       setDraft({ title: metric.title, text: value.draftText, citationIds: value.citations.map(item => item.id) });
@@ -294,7 +325,31 @@ export default function LiveReviews({ employeeId, role, employees }: { employeeI
       {(['period_start', 'period_end', 'submission_start', 'submission_deadline', 'reviewer_deadline', 'approval_deadline'] as const).map(field => <TextField key={field} label={field.replaceAll('_', ' ')} type="date" value={cycleDates[field]} onChange={event => setCycleDates(current => ({ ...current, [field]: event.target.value }))} slotProps={{ inputLabel: { shrink: true } }} />)}
       <Button variant="outlined" disabled={busy || !cycleName.trim() || !targetEmployeeId || !templateId || Object.values(cycleDates).some(value => !value)} onClick={createReviewCycle}>Create cycle</Button>
     </Stack></Box>}
-    {cycles.length > 0 && <Box><Typography variant="subtitle1">Review cycles</Typography>{cycles.map(item => <Stack key={item.id} direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems="center"><Typography variant="body2">{item.name} · {item.period_start} to {item.period_end} · {item.state}</Typography>{item.state === 'SCHEDULED' && (role === 'ADMIN' || role === 'MANAGER') && <Button size="small" disabled={busy} onClick={() => activateReviewCycle(item.id)}>Activate when due</Button>}</Stack>)}</Box>}
+    {cycles.length > 0 && <Stack spacing={2}>
+      <Typography variant="subtitle1">Review cycle progress</Typography>
+      {[...cycles].sort((left, right) => right.period_end.localeCompare(left.period_end)).map(cycle => {
+        const active = assignments.filter(item => item.cycle_id === cycle.id && item.state !== 'REPLACED');
+        const selfSubmitted = active.filter(item => ['SELF_SUBMITTED', 'MANAGER_SUBMITTED', 'PUBLISHED'].includes(item.state)).length;
+        const managerSubmitted = active.filter(item => ['MANAGER_SUBMITTED', 'PUBLISHED'].includes(item.state)).length;
+        const results = published.filter(item => item.cycle_id === cycle.id && item.published_at);
+        const latest = new Map<string, PublishedResult>();
+        for (const item of results) {
+          if ((latest.get(item.employee_id)?.result_version ?? 0) < item.result_version) latest.set(item.employee_id, item);
+        }
+        const percentage = active.length ? Math.round(100 * managerSubmitted / active.length) : 0;
+        const mean = latest.size ? [...latest.values()].reduce((sum, item) => sum + Number(item.final_score), 0) / latest.size : null;
+        return <Stack key={cycle.id} spacing={0.75}>
+          <Typography variant="subtitle2">{cycle.name} &middot; {cycle.state}</Typography>
+          <Typography variant="body2" color="text.secondary">{cycle.period_start} to {cycle.period_end}</Typography>
+          {active.length > 0 ? <>
+            <Typography variant="body2">Self-reviews {selfSubmitted}/{active.length} &middot; Manager reviews {managerSubmitted}/{active.length} &middot; Results published {active.filter(item => item.state === 'PUBLISHED').length}/{active.length} assignments</Typography>
+            <LinearProgress variant="determinate" value={percentage} aria-label={`${cycle.name} manager review completion`} />
+          </> : <Typography variant="body2">No assignments in your scope.</Typography>}
+          {mean !== null && <Typography variant="body2">Average published rating {mean.toFixed(2)} / {cycle.common_scale} ({latest.size} {latest.size === 1 ? 'employee' : 'employees'})</Typography>}
+          {cycle.state === 'SCHEDULED' && (role === 'ADMIN' || role === 'MANAGER') && <Box><Button size="small" disabled={busy} onClick={() => activateReviewCycle(cycle.id)}>Activate when due</Button></Box>}
+        </Stack>;
+      })}
+    </Stack>}
     {role === 'ADMIN' && cycles.length > 0 && <Box><Stack spacing={1}><Typography variant="subtitle1">Reviewer exceptions</Typography><TextField select label="Cycle for exceptions" value={exceptionCycleId} onChange={event => loadExceptions(event.target.value)}><MenuItem value="">Select cycle</MenuItem>{cycles.map(item => <MenuItem key={item.id} value={item.id}>{item.name}</MenuItem>)}</TextField>{exceptions.map(item => <Stack key={item.id} direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems="center"><Typography variant="body2">{employees.find(row => row.id === item.employee_id)?.name || item.employee_id}: {item.reason} ({item.state})</Typography>{item.state === 'UNRESOLVED' && <Button size="small" onClick={() => { setSelectedExceptionId(item.id); setExceptionReviewerId(''); setExceptionProjectId(''); setExceptionReason(''); }}>Resolve</Button>}</Stack>)}{selectedExceptionId && <Stack spacing={1}><TextField select label="Reviewer" value={exceptionReviewerId} onChange={event => setExceptionReviewerId(event.target.value)}><MenuItem value="">Select manager</MenuItem>{employees.filter(item => item.role === 'MANAGER' && item.status === 'ACTIVE' && item.id !== exceptions.find(row => row.id === selectedExceptionId)?.employee_id).map(item => <MenuItem key={item.id} value={item.id}>{item.name}</MenuItem>)}</TextField><TextField select label="Review project scope" value={exceptionProjectId} onChange={event => setExceptionProjectId(event.target.value)}><MenuItem value="">Select project</MenuItem>{scopeProjects.map(item => <MenuItem key={item.id} value={item.id}>{item.name}</MenuItem>)}</TextField><TextField label="Reason for override" value={exceptionReason} onChange={event => setExceptionReason(event.target.value)} multiline /><Button disabled={busy || !exceptionReviewerId || !exceptionProjectId || exceptionReason.trim().length < 5} onClick={resolveException}>Assign reviewer</Button></Stack>}</Stack></Box>}
     {role === 'ADMIN' && cycles.length > 0 && <Stack spacing={1}><Typography variant="subtitle1">Export whole cycle</Typography><TextField select label="Cycle to export" value={exportCycleId} onChange={event => setExportCycleId(event.target.value)}><MenuItem value="">Select cycle</MenuItem>{cycles.map(item => <MenuItem key={item.id} value={item.id}>{item.name}</MenuItem>)}</TextField><Stack direction="row" spacing={1}>{(['pdf', 'docx', 'xlsx'] as const).map(format => <Button key={format} size="small" disabled={busy || !exportCycleId} onClick={() => downloadReview(exportCycleId, format, 'review_cycle')}>Download {format.toUpperCase()}</Button>)}</Stack></Stack>}
     {assignments.length === 0 ? <Typography>No assigned reviews.</Typography> : <TextField select label="Review assignment" value={selectedId} onChange={event => { setSelectedId(event.target.value); setResult(null); setDraft(null); }}>
@@ -311,6 +366,7 @@ export default function LiveReviews({ employeeId, role, employees }: { employeeI
     </Box>}
     {detail && <>
       <Typography>{detail.cycle.name}: {detail.cycle.period_start} to {detail.cycle.period_end}</Typography>
+      <ReviewComparison detail={detail} />
       <Typography variant="subtitle1">Period evidence</Typography>
       {evidence.map(item => <Typography variant="body2" key={item.id} id={`review-evidence-${item.id}`} tabIndex={-1}>{item.id} · {item.summary}</Typography>)}
       {evidence.length === 0 && <Typography variant="body2">No permitted evidence in this period.</Typography>}
@@ -320,12 +376,23 @@ export default function LiveReviews({ employeeId, role, employees }: { employeeI
         {returnFormId === form.id && <Stack spacing={1}><TextField label="Correction request" value={returnReason} onChange={event => setReturnReason(event.target.value)} multiline /><Stack direction="row" spacing={1}><Button disabled={busy || returnReason.trim().length < 5} onClick={returnSubmittedForm}>Return form</Button><Button disabled={busy} onClick={() => setReturnFormId('')}>Cancel</Button></Stack></Stack>}
         {detail.metrics.map(metric => {
           const key = `${form.id}:${metric.id}`;
-          const value = edits[key] || { text: '', score: '', rationale: '' };
-          const editable = form.author_id === employeeId && form.state === 'DRAFT' && detail.assignment.state !== 'REPLACED';
+          const value = edits[key] || emptyField;
+          const editable = form.author_id === employeeId && form.state === 'DRAFT' && detail.cycle.state === 'ACTIVE' && detail.assignment.state !== 'REPLACED';
           return <Stack key={key} spacing={1} sx={{ pl: 1 }}>
             <Typography variant="body2">{metric.title} · weight {metric.weight}% · scale 0–{metric.max_score}{metric.required ? ' · required' : ''}</Typography>
             <TextField label="Response" value={value.text} onChange={event => edit(key, 'text', event.target.value)} disabled={!editable} multiline minRows={2} />
             <TextField label="Human score" type="number" value={value.score} onChange={event => edit(key, 'score', event.target.value)} disabled={!editable} inputProps={{ min: 0, max: metric.max_score }} />
+            {editable && <Autocomplete
+              multiple
+              size="small"
+              options={evidence}
+              value={evidence.filter(item => (value.evidenceIds ?? form.responses.find(row => row.metric_id === metric.id)?.evidence_ids ?? []).includes(item.id))}
+              getOptionLabel={item => `${item.occurred_at.slice(0, 10)} - ${item.summary}`}
+              isOptionEqualToValue={(option, item) => option.id === item.id}
+              onChange={(_, items) => setEdits(current => ({ ...current, [key]: { ...(current[key] || emptyField), evidenceIds: items.map(item => item.id) } }))}
+              renderInput={params => <TextField {...params} label={`Link evidence for ${metric.title}`} />}
+            />}
+            {!editable && form.responses.find(row => row.metric_id === metric.id)?.evidence_ids?.map(id => <Box key={id}><Button size="small" onClick={() => openEvidence(id)}>Open evidence {id}</Button></Box>)}
             <TextField label="Rationale" value={value.rationale} onChange={event => edit(key, 'rationale', event.target.value)} disabled={!editable} />
             <Stack direction="row" spacing={1}>
               {editable && <Button size="small" disabled={busy} onClick={() => save(form, metric)}>Save field</Button>}
@@ -333,14 +400,14 @@ export default function LiveReviews({ employeeId, role, employees }: { employeeI
             </Stack>
           </Stack>;
         })}
-        {form.author_id === employeeId && form.state === 'DRAFT' && detail.assignment.state !== 'REPLACED' && <Button variant="contained" disabled={busy} onClick={() => submit(form)}>Submit {form.form_type.toLowerCase()} form</Button>}
-        {form.author_id === employeeId && form.state === 'DRAFT' && detail.assignment.state !== 'REPLACED' && <Box component="label">Attach PNG/JPEG evidence (2 MB max)<input type="file" accept="image/png,image/jpeg" onChange={event => { const file = event.target.files?.[0]; if (file) uploadImage(form, file); }} /></Box>}
+        {form.author_id === employeeId && form.state === 'DRAFT' && detail.cycle.state === 'ACTIVE' && detail.assignment.state !== 'REPLACED' && <Button variant="contained" disabled={busy} onClick={() => submit(form)}>Submit {form.form_type.toLowerCase()} form</Button>}
+        {form.author_id === employeeId && form.state === 'DRAFT' && detail.cycle.state === 'ACTIVE' && detail.assignment.state !== 'REPLACED' && <Box component="label">Attach PNG/JPEG evidence (2 MB max)<input type="file" accept="image/png,image/jpeg" onChange={event => { const file = event.target.files?.[0]; if (file) uploadImage(form, file); }} /></Box>}
         {form.attachments.map(item => <Button key={item.id} size="small" disabled={busy} onClick={() => downloadAttachment(item.id)}>Download image · {item.scan_status}</Button>)}
       </Stack></Box>)}
       {draft && <Alert severity="info">
         <Typography variant="subtitle2">{draft.title}</Typography>
         <Typography variant="body2">{draft.text}</Typography>
-        {draft.citationIds.map(id => <Button key={id} size="small" href={`#review-evidence-${encodeURIComponent(id)}`}>Evidence {id}</Button>)}
+        {draft.citationIds.map(id => <Button key={id} size="small" onClick={() => openEvidence(id)}>Evidence {id}</Button>)}
       </Alert>}
       {role === 'ADMIN' && !['REPLACED', 'PUBLISHED'].includes(detail.assignment.state) && <Stack spacing={1}>
         <Typography variant="subtitle1">Replace unavailable reviewer</Typography>

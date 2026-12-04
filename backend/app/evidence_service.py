@@ -109,6 +109,20 @@ def list_evidence(
         for link in tables["evidence_manager_links"]
         if link["manager_id"] == actor["employeeId"]
     }
+    org_id = actor["organisationId"]
+    projects = {row["id"]: row for row in tables["projects"] if row["organisation_id"] == org_id}
+    sprints = {row["id"]: row for row in tables["sprints"] if row["organisation_id"] == org_id}
+    tickets = {row["id"]: row for row in tables["tickets"] if row["organisation_id"] == org_id}
+    people = {
+        row["id"]: row["display_name"]
+        for row in tables["employees"]
+        if row["organisation_id"] == org_id
+    }
+    ticket_joins = {
+        (row["project_id"], row["ticket_id"]): row["id"]
+        for row in tables["project_tickets"]
+        if row["organisation_id"] == org_id
+    }
     result = []
     for row in tables["evidence"]:
         if row["organisation_id"] != actor["organisationId"] or row["employee_id"] != target:
@@ -123,5 +137,39 @@ def list_evidence(
             and row["id"] not in manager_ids
         ):
             continue
-        result.append(row)
+        project = projects.get(row["project_id"], {})
+        sprint = sprints.get(row["sprint_id"], {})
+        ticket = tickets.get(row["ticket_id"], {})
+        recorded_at = datetime.fromisoformat(row["occurred_at"])
+        join_id = ticket_joins.get((row["project_id"], row["ticket_id"]))
+        assigned_by = {
+            assignment["assigned_by_employee_id"]
+            for assignment in tables["ticket_assignments"]
+            if join_id is not None
+            and assignment["project_ticket_id"] == join_id
+            and assignment["employee_id"] == target
+            and datetime.fromisoformat(assignment["assigned_at"]) <= recorded_at
+            and (
+                not assignment.get("ended_at")
+                or datetime.fromisoformat(assignment["ended_at"]) > recorded_at
+            )
+        }
+        managers = {
+            link["manager_id"]
+            for link in tables["evidence_manager_links"]
+            if link["evidence_id"] == row["id"] and link["organisation_id"] == org_id
+        }
+        result.append(
+            {
+                **row,
+                "project_name": project.get("name"),
+                "sprint_name": sprint.get("name"),
+                "ticket_title": ticket.get("title"),
+                "source_url": row.get("source_url") or ticket.get("source_url"),
+                "managers": [
+                    {"id": key, "name": people[key]} for key in sorted(managers) if key in people
+                ],
+                "assigned_by": [people[key] for key in sorted(assigned_by) if key in people],
+            }
+        )
     return sorted(result, key=lambda item: (item["occurred_at"], item["id"]), reverse=True)

@@ -6358,6 +6358,21 @@
             "maxLength": 5000,
             "title": "Rationale",
             "default": ""
+          },
+          "evidence_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 50
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Ids"
           }
         },
         "additionalProperties": false,

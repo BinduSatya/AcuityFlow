@@ -303,6 +303,7 @@ class ReviewResponseWrite(BaseModel):
     response_text: str = Field(default="", max_length=10000)
     human_score: Decimal | None = None
     rationale: str = Field(default="", max_length=5000)
+    evidence_ids: list[str] | None = Field(default=None, max_length=50)
 
 
 class ReviewSubmit(BaseModel):
@@ -1557,6 +1558,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             payload.response_text,
             payload.human_score,
             payload.rationale,
+            payload.evidence_ids,
         )
 
     @app.post("/api/v1/review-forms/{form_id}/submit")

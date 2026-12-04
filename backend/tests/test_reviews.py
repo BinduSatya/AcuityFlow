@@ -26,6 +26,35 @@ def fill_form(http, headers, form_id, scores):
     assert submitted.status_code == 200, submitted.text
 
 
+def test_review_evidence_links_are_scoped_and_versioned(tmp_path):
+    settings = Settings(
+        demo_password="synthetic-password-123", seed_file=SEED, runtime_file=tmp_path / "state.json"
+    )
+    with TestClient(create_app(settings)) as http:
+        headers = authenticate(http, "mira@example.test")
+        detail = http.get("/api/v1/reviews/as-nov-m2").json()
+        form = next(item for item in detail["forms"] if item["form_type"] == "SELF")
+        endpoint = f"/api/v1/review-forms/{form['id']}/responses/metric-delivery"
+        body = {"version": form["version"], "response_text": "Completed period work."}
+        invalid = http.put(endpoint, headers=headers, json={**body, "evidence_ids": ["e-142"]})
+        assert invalid.status_code == 404
+        saved = http.put(endpoint, headers=headers, json={**body, "evidence_ids": ["e-manual"]})
+        assert saved.status_code == 200, saved.text
+        assert http.put(endpoint, headers=headers, json={**body, "evidence_ids": []}).status_code == 409
+        current = http.get("/api/v1/reviews/as-nov-m2").json()["forms"][0]
+        response = next(row for row in current["responses"] if row["metric_id"] == "metric-delivery")
+        assert response["evidence_ids"] == ["e-manual"]
+        headers = authenticate(http, "priya@example.test")
+        scoped = http.get("/api/v1/reviews/as-nov-m1").json()
+        manager = next(item for item in scoped["forms"] if item["form_type"] == "MANAGER")
+        denied = http.put(
+            f"/api/v1/review-forms/{manager['id']}/responses/metric-delivery",
+            headers=headers,
+            json={**body, "version": manager["version"], "evidence_ids": ["e-manual"]},
+        )
+        assert denied.status_code == 404
+
+
 def test_multi_reviewer_approval_and_period_evidence(tmp_path):
     settings = Settings(
         demo_password="synthetic-password-123", seed_file=SEED, runtime_file=tmp_path / "state.json"
