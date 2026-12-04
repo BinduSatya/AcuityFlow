@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from .config import Settings
+from .github_app_service import app_configured, resolve_github_token
 from .retention_service import run_retention
 from .scheduler_service import run_due
 from .store import Store
@@ -145,7 +146,9 @@ async def main() -> None:
         loop.add_signal_handler(sig, stopped.set)
 
     object_storage = build_s3_storage(config)
-    github_sync_enabled = object_storage is not None and bool(config.github_token)
+    github_sync_enabled = object_storage is not None and (
+        app_configured(config) or bool(config.github_token)
+    )
     with PostgresStore(config.database_url) as store:
 
         def scheduled(job: "ClaimedJob") -> None:
@@ -163,7 +166,9 @@ async def main() -> None:
                 case "native_github_poll_page" if github_sync_enabled:
                     from .relational_github_poll import poll_github_page
 
-                    poll_github_page(store.pool, object_storage, job, config.github_token)
+                    poll_github_page(
+                        store.pool, object_storage, job, resolve_github_token(config)
+                    )
                 case "native_github_poll_due" | "native_github_poll_page":
                     from .job_queue import RetryableJobError
 
@@ -197,7 +202,9 @@ async def main() -> None:
             from .relational_github_outbound import apply_github_outbound
 
             def outbound(job: "ClaimedJob") -> None:
-                apply_github_outbound(store.pool, object_storage, job, config.github_token)
+                apply_github_outbound(
+                    store.pool, object_storage, job, resolve_github_token(config)
+                )
 
             handlers["outbound"] = outbound
 

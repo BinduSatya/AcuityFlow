@@ -199,8 +199,10 @@ def repository_action(
     kind: str,
     number: int | None = None,
     body: dict | None = None,
+    *,
+    repo: dict | None = None,
 ):
-    repo = authorized_repo(token, repository_id)
+    repo = repo or authorized_repo(token, repository_id)
     if kind not in {"issues", "pulls"}:
         raise HTTPException(422, "Unsupported GitHub resource")
     path = f"/repos/{repo['fullName']}/{kind}"

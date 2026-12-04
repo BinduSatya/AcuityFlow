@@ -5,10 +5,12 @@ import { api, write } from '../api/client';
 import { type Project, type WorkItem, display, Feedback, Panel, Status, useChange, useList, useRecord } from './native';
 
 type Connection = { id: string; project_id: string; repository: string; repository_id: string; state: string; version: number; poll_enabled: boolean; write_enabled: boolean; last_success_at: string | null };
+type OrgRepository = { id: number; fullName: string; url: string; private: boolean; defaultBranch: string; installationId: number };
 type Conflict = { id: string; state: string; version: number; item_id: string; fields: string[]; provider_updated_at: string; resolution: { choice: string } | null };
 type SyncRun = { run_id: string; state: string; pages: number; completed_pages: number; error?: string };
 type OutboundRun = { id: string; state: string; last_error?: string; result?: { item_id: string; issue_number: number } };
 const connectionsPath = '/integrations/github/connections';
+const repositoriesPath = '/integrations/github/repositories';
 
 function pending(state?: string) {
   return !state || state === 'pending' || state === 'running';
@@ -20,6 +22,9 @@ function ConnectRepository({ project }: { project: Project }) {
   const [poll, setPoll] = useState(true);
   const [outbound, setOutbound] = useState(false);
   const change = useChange();
+  const repos = useRecord<OrgRepository[]>(repositoriesPath);
+  const orgRepos = Array.isArray(repos.data) ? repos.data : [];
+  const selectedRepoId = orgRepos.some(repo => String(repo.id) === id) ? id : '';
 
   return <Panel title="Connect a repository">
     {change.error && <Alert severity="error">{change.error.message}</Alert>}
@@ -33,6 +38,33 @@ function ConnectRepository({ project }: { project: Project }) {
         setRepository(''); setId('');
       });
     }}>
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems={{ sm: 'center' }}>
+        {orgRepos.length > 0 && (
+          <TextField
+            select
+            label="Organisation repository"
+            value={selectedRepoId}
+            onChange={event => {
+              const chosen = orgRepos.find(repo => String(repo.id) === event.target.value);
+              if (chosen) {
+                setRepository(chosen.fullName);
+                setId(String(chosen.id));
+              }
+            }}
+            sx={{ minWidth: 260, flexGrow: 1 }}
+          >
+            <MenuItem value="" disabled>Select a repository</MenuItem>
+            {orgRepos.map(repo => (
+              <MenuItem key={repo.id} value={String(repo.id)}>
+                {repo.fullName}{repo.private ? ' (private)' : ''}
+              </MenuItem>
+            ))}
+          </TextField>
+        )}
+        <Button size="small" variant="outlined" onClick={() => void repos.refetch()} disabled={repos.isFetching} sx={{ alignSelf: { xs: 'flex-start', sm: 'center' } }}>
+          {repos.isFetching ? 'Refreshing…' : 'Refresh repositories'}
+        </Button>
+      </Stack>
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
         <TextField label="Repository (owner/name)" value={repository} onChange={event => setRepository(event.target.value)} required />
         <TextField label="Repository ID" value={id} onChange={event => setId(event.target.value)} required slotProps={{ htmlInput: { inputMode: 'numeric', pattern: '[0-9]+' } }} />

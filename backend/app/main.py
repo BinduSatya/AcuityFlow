@@ -45,6 +45,12 @@ from .delivery import (
 )
 from .evidence_service import list_evidence
 from .exports_service import MIME, create_export, export_details, get_export
+from .github_app_service import (
+    app_configured,
+    find_installation_id,
+    installation_token,
+    list_org_repositories,
+)
 from .github_auth_service import (
     FLOW_COOKIE,
     FLOW_SECONDS,
@@ -145,7 +151,7 @@ from .sprint_service import (
     update_remaining_effort,
 )
 from .sprint_snapshots_service import burndown_series, capture_snapshot
-from .store import Store, open_store
+from .store import JsonStore, Store, open_store
 from .store_s3 import S3JsonStore
 from .worker import run_scheduler
 from .ticket_ops import (
@@ -1428,6 +1434,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return result
 
     def delegated_token(principal: dict, db: JsonStore) -> str:
+        if app_configured(config):
+            return installation_token(config)
         return user_token(
             db,
             principal,
@@ -1438,12 +1446,51 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     def connection_token(principal: dict, db: JsonStore, connection_id: str | None) -> str:
         connection = find(db.snapshot()["tables"]["integration_connections"], connection_id)
+        if app_configured(config):
+            inst_id = connection.get("installation_id") if connection else None
+            return installation_token(config, installation_id=inst_id)
         if connection and connection.get("auth_mode") == "USER":
             return delegated_token(principal, db)
         return config.github_token
 
+    def available_repositories(principal: dict, db: JsonStore) -> list[dict]:
+        if app_configured(config):
+            return list_org_repositories(config)
+        return accessible_repositories(delegated_token(principal, db))
+
+    def repo_action(
+        principal: dict,
+        db: JsonStore,
+        repository_id: int,
+        method: str,
+        kind: str,
+        number: int | None = None,
+        body: dict | None = None,
+    ):
+        if app_configured(config):
+            repo = next(
+                (r for r in list_org_repositories(config) if r["id"] == repository_id),
+                None,
+            )
+            if not repo:
+                raise HTTPException(403, "GitHub repository is unavailable")
+            token = installation_token(config, installation_id=repo.get("installationId"))
+            return repository_action(
+                token, repository_id, method, kind, number=number, body=body, repo=repo
+            )
+        return repository_action(
+            delegated_token(principal, db), repository_id, method, kind, number=number, body=body
+        )
+
     @app.get("/api/v1/github/status", response_model=dict)
     def github_status(principal: dict = Depends(actor), db: JsonStore = Depends(store)):
+        if app_configured(config):
+            return {
+                "linked": True,
+                "authorized": True,
+                "mode": "organization",
+                "login": config.github_org or "organization",
+            }
         user = find(db.snapshot()["tables"]["users"], principal["userId"])
         return {
             "linked": bool(user and user.get("github_user_id")),
@@ -1459,13 +1506,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/github/repositories", response_model=list[dict])
     def github_repositories(principal: dict = Depends(actor), db: JsonStore = Depends(store)):
-        return accessible_repositories(delegated_token(principal, db))
+        return available_repositories(principal, db)
 
     @app.get("/api/v1/github/repositories/{repository_id}/issues", response_model=list[dict])
     def github_issues(
         repository_id: int, principal: dict = Depends(actor), db: JsonStore = Depends(store)
     ):
-        return repository_action(delegated_token(principal, db), repository_id, "GET", "issues")
+        return repo_action(principal, db, repository_id, "GET", "issues")
 
     @app.post(
         "/api/v1/github/repositories/{repository_id}/issues", status_code=201, response_model=dict
@@ -1476,8 +1523,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         principal: dict = Depends(actor),
         db: JsonStore = Depends(store),
     ):
-        return repository_action(
-            delegated_token(principal, db),
+        return repo_action(
+            principal,
+            db,
             repository_id,
             "POST",
             "issues",
@@ -1492,8 +1540,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         principal: dict = Depends(actor),
         db: JsonStore = Depends(store),
     ):
-        return repository_action(
-            delegated_token(principal, db),
+        return repo_action(
+            principal,
+            db,
             repository_id,
             "PATCH",
             "issues",
@@ -1512,11 +1561,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         db: JsonStore = Depends(store),
     ):
         repo = next(
-            (
-                r
-                for r in accessible_repositories(delegated_token(principal, db))
-                if r["id"] == repository_id
-            ),
+            (r for r in available_repositories(principal, db) if r["id"] == repository_id),
             None,
         )
         if not repo:
@@ -1540,12 +1585,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         principal: dict = Depends(actor),
         db: JsonStore = Depends(store),
     ):
-        token = delegated_token(principal, db)
-        repo = next((r for r in accessible_repositories(token) if r["id"] == repository_id), None)
+        repo = next(
+            (r for r in available_repositories(principal, db) if r["id"] == repository_id), None
+        )
         if not repo:
             raise HTTPException(403, "GitHub repository is unavailable")
         return github_request(
-            token,
+            delegated_token(principal, db),
             "POST",
             f"/repos/{repo['fullName']}/issues/{number}/comments",
             body=payload.model_dump(),
@@ -1555,7 +1601,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def github_pulls(
         repository_id: int, principal: dict = Depends(actor), db: JsonStore = Depends(store)
     ):
-        return repository_action(delegated_token(principal, db), repository_id, "GET", "pulls")
+        return repo_action(principal, db, repository_id, "GET", "pulls")
 
     @app.post(
         "/api/v1/github/repositories/{repository_id}/pulls", status_code=201, response_model=dict
@@ -1566,8 +1612,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         principal: dict = Depends(actor),
         db: JsonStore = Depends(store),
     ):
-        return repository_action(
-            delegated_token(principal, db),
+        return repo_action(
+            principal,
+            db,
             repository_id,
             "POST",
             "pulls",
@@ -1582,8 +1629,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         principal: dict = Depends(actor),
         db: JsonStore = Depends(store),
     ):
-        return repository_action(
-            delegated_token(principal, db),
+        return repo_action(
+            principal,
+            db,
             repository_id,
             "PATCH",
             "pulls",
@@ -1603,12 +1651,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         principal: dict = Depends(actor),
         db: JsonStore = Depends(store),
     ):
-        token = delegated_token(principal, db)
-        repo = next((r for r in accessible_repositories(token) if r["id"] == repository_id), None)
+        repo = next(
+            (r for r in available_repositories(principal, db) if r["id"] == repository_id), None
+        )
         if not repo:
             raise HTTPException(403, "GitHub repository is unavailable")
         return github_request(
-            token,
+            delegated_token(principal, db),
             "POST",
             f"/repos/{repo['fullName']}/pulls/{number}/reviews",
             body=payload.model_dump(),
@@ -1618,6 +1667,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def github_connect(
         payload: GithubConnect, principal: dict = Depends(actor), db: Store = Depends(store)
     ):
+        if app_configured(config):
+            inst_id = find_installation_id(config, owner=payload.owner)
+            selected_repo = next(
+                (
+                    row
+                    for row in list_org_repositories(config, installation_id=inst_id)
+                    if row["fullName"].casefold() == f"{payload.owner}/{payload.repo}".casefold()
+                ),
+                None,
+            )
+            if not selected_repo:
+                raise HTTPException(403, "Install the GitHub App on this repository first")
+            token = installation_token(config, installation_id=selected_repo["installationId"])
+            return connect_repository(
+                db,
+                principal,
+                payload.project_id,
+                payload.owner,
+                payload.repo,
+                token,
+                enable_writes=payload.enable_writes,
+                auth_mode="APP",
+                installation_id=selected_repo["installationId"],
+            )
         user = find(db.snapshot()["tables"]["users"], principal["userId"])
         user_mode = bool(user and user.get("github_credentials"))
         token = delegated_token(principal, db) if user_mode else config.github_token

@@ -13,6 +13,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import ValidationError
 
 from .config import Settings
+from .github_app_service import app_configured
 from .github_service import _client
 from .job_queue import ClaimedJob, PermanentJobError, RetryableJobError, checkpoint_job, enqueue_job
 from .object_storage import S3Storage
@@ -127,7 +128,7 @@ def native_github_poll_router(settings: Settings) -> APIRouter:
         def schedule(conn, actor):
             _connection_project(conn, actor, connection_id)
             if (
-                not settings.github_token
+                not (app_configured(settings) or bool(settings.github_token))
                 or getattr(request.app.state, "object_storage", None) is None
             ):
                 raise HTTPException(503, "GitHub polling requires a server token and private S3")

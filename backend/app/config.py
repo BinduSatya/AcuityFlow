@@ -2,6 +2,7 @@ from datetime import datetime
 from pathlib import Path
 
 from pydantic import AliasChoices, Field, SecretStr
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE = Path(__file__).resolve().parents[1]
@@ -42,6 +43,16 @@ class Settings(BaseSettings):
     notification_mode: str = "local"
     github_token: str = ""
     github_webhook_secret: str = ""
+    github_app_id: str = ""
+    github_private_key: str = ""
+    github_private_key_path: str = ""
+    github_installation_id: int | None = None
+    github_org: str = ""
+
+    @field_validator("github_installation_id", mode="before")
+    @classmethod
+    def _empty_installation_id(cls, value):
+        return None if value == "" else value
     github_client_id: str = ""
     github_client_secret: str = ""
     github_callback_url: str = ""

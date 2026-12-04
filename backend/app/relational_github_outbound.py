@@ -16,6 +16,7 @@ from psycopg_pool import ConnectionPool
 from pydantic import ValidationError
 
 from .config import Settings
+from .github_app_service import app_configured
 from .github_service import _client
 from .job_queue import ClaimedJob, PermanentJobError, RetryableJobError, checkpoint_job, enqueue_job
 from .object_storage import ObjectReference, S3Storage, require_s3
@@ -228,7 +229,7 @@ def native_github_outbound_router(settings: Settings) -> APIRouter:
     @router.post("/connections/{connection_id}/work-items/{item_id}/sync", status_code=202)
     def queue_outbound(connection_id: UUID, item_id: UUID, payload: SyncItem, request: Request):
         def queue(conn, actor):
-            if not settings.github_token:
+            if not (app_configured(settings) or bool(settings.github_token)):
                 raise HTTPException(503, "GitHub sync token is not configured")
             require_s3(request.app.state.object_storage)
             return _enqueue(conn, actor, connection_id, item_id, payload.version)

@@ -18,6 +18,7 @@ from psycopg_pool import ConnectionPool
 from pydantic import AwareDatetime, Field, ValidationError
 
 from .config import Settings
+from .github_app_service import app_configured, list_org_repositories
 from .job_queue import ClaimedJob, PermanentJobError, RetryableJobError, enqueue_job
 from .object_storage import ObjectReference, S3Storage, require_s3
 from .relational_identity import NativeActor, audit_identity
@@ -255,10 +256,19 @@ def native_github_router(settings: Settings) -> APIRouter:
 
         return secured(request, "work.read", load)
 
+    @router.get("/repositories")
+    def repositories(request: Request):
+        return secured(
+            request,
+            "integration.manage",
+            lambda _conn, _actor: list_org_repositories(settings),
+            role="ADMIN",
+        )
+
     def require_sync_config(request: Request, poll_enabled: bool, write_enabled: bool):
         if poll_enabled or write_enabled:
             require_s3(getattr(request.app.state, "object_storage", None))
-            if not settings.github_token:
+            if not (app_configured(settings) or bool(settings.github_token)):
                 raise HTTPException(503, "GitHub API token is not configured")
 
     @router.patch("/connections/{connection_id}")
