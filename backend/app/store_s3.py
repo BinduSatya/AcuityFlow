@@ -2,6 +2,7 @@
 
 import copy
 import json
+import os
 import threading
 from contextlib import contextmanager
 from pathlib import Path
@@ -32,11 +33,15 @@ class S3JsonStore:
         if client is None:
             import boto3
 
-            client = (
-                boto3.Session(profile_name=profile, region_name=region).client("s3")
-                if profile
-                else boto3.client("s3", region_name=region)
+            # Deployment credentials take precedence over a local profile that may
+            # have been copied into the serverless environment.
+            has_env_credentials = bool(
+                os.environ.get("AWS_ACCESS_KEY_ID") and os.environ.get("AWS_SECRET_ACCESS_KEY")
             )
+            if profile and not has_env_credentials:
+                client = boto3.Session(profile_name=profile, region_name=region).client("s3")
+            else:
+                client = boto3.client("s3", region_name=region)
         self.client = client
         self.bucket = bucket
         self.key = key

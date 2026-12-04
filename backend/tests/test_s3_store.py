@@ -96,6 +96,30 @@ def test_suite_uses_local_json_even_with_local_s3_env():
     assert Settings().s3_state_bucket == ""
 
 
+def test_environment_credentials_override_unavailable_local_profile(monkeypatch):
+    import boto3
+
+    s3 = FakeS3()
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "test-access-key")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "test-secret-key")
+    monkeypatch.setattr(boto3, "client", lambda *args, **kwargs: s3)
+
+    def fail_session(*args, **kwargs):
+        raise AssertionError("Local AWS profile must not be used with environment credentials")
+
+    monkeypatch.setattr(boto3, "Session", fail_session)
+    store = S3JsonStore(
+        SEED,
+        "test-bucket",
+        "acuityflow/state.json",
+        "ap-southeast-2",
+        "synthetic-password-123",
+        profile="OfficeLaptopAcuityFlow",
+    )
+
+    assert store.snapshot()["tables"]["users"]
+
+
 def test_concurrent_json_update_fails_without_overwriting():
     s3 = FakeS3()
     first = make_store(s3)
