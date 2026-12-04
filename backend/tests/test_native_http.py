@@ -134,7 +134,11 @@ def test_native_work_review_and_private_files():
             employee, "POST", project_path + "/work-items", 201, json={"title": "Test item"}
         )
         item_path = f"/work-items/{item['id']}"
+        assert call(employee, "GET", project_path + "/my-work-items") == []
         call(manager, "POST", item_path + "/assignments", 201, json={"user_id": eid})
+        assert [row["id"] for row in call(employee, "GET", project_path + "/my-work-items")] == [item["id"]]
+        assert call(manager, "GET", project_path + "/my-work-items") == []
+        call(outsider, "GET", project_path + "/my-work-items", 404)
         call(employee, "POST", item_path + "/comments", 201, json={"body": "Verified."})
         call(
             manager,

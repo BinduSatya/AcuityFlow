@@ -1,6 +1,7 @@
 import { Alert, Button, Checkbox, FormControlLabel, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api, write } from '../api/client';
 import { type Project, type WorkItem, display, Feedback, Panel, Status, useChange, useList, useRecord } from './native';
 
@@ -28,6 +29,7 @@ function ConnectRepository({ project }: { project: Project }) {
 
   return <Panel title="Connect a repository">
     {change.error && <Alert severity="error">{change.error.message}</Alert>}
+    {repos.error && <Alert severity="info">Installed GitHub repositories are unavailable: {repos.error.message}. You can enter a permitted repository name and numeric GitHub repository ID manually.</Alert>}
     <Stack component="form" spacing={2} onSubmit={event => {
       event.preventDefault();
       change.mutate(async () => {
@@ -206,6 +208,7 @@ export default function NativeGitHub({ project }: { project?: Project }) {
     <Feedback error={records.error} loading={records.isPending}>
       {records.data?.filter(connection => connection.project_id === project.id).map(connection => <Panel key={connection.id} title={connection.repository}>
         <Stack direction="row" spacing={1} alignItems="center"><Status value={connection.state} /><Typography variant="body2">Repository ID {connection.repository_id}</Typography></Stack>
+        <Button component={Link} to={`/repositories/${encodeURIComponent(`github:${connection.repository_id}`)}`} sx={{ alignSelf: 'flex-start' }}>Open repository workspace</Button>
         <Typography variant="body2" className="breakable">Webhook path · /api/v2{connectionsPath}/{connection.id}/webhook</Typography>
         <ConnectionSettings key={`${connection.id}:${connection.version}`} connection={connection} />
         <InboundSync connection={connection} />

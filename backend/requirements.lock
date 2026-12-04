@@ -140,17 +140,3 @@ sqlalchemy==2.0.44
     # via alembic
 sqlparse==0.5.5
     # via acuityflow-backend (pyproject.toml)
-boto3==1.40.62
-    # via acuityflow-backend (pyproject.toml)
-botocore==1.40.62
-    # via boto3, s3transfer
-jmespath==1.0.1
-    # via boto3, botocore
-python-dateutil==2.9.0.post0
-    # via botocore
-s3transfer==0.14.0
-    # via boto3
-six==1.17.0
-    # via python-dateutil
-urllib3==2.5.0
-    # via botocore

@@ -1,4 +1,4 @@
-import { Alert, Box, Button, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, IconButton, MenuItem, Stack, TextField, Tooltip, Typography } from '@mui/material';
 import DashboardOutlinedIcon from '@mui/icons-material/DashboardOutlined';
 import ViewKanbanOutlinedIcon from '@mui/icons-material/ViewKanbanOutlined';
 import TimelineOutlinedIcon from '@mui/icons-material/TimelineOutlined';
@@ -7,18 +7,24 @@ import EventAvailableOutlinedIcon from '@mui/icons-material/EventAvailableOutlin
 import GroupsOutlinedIcon from '@mui/icons-material/GroupsOutlined';
 import NotificationsNoneOutlinedIcon from '@mui/icons-material/NotificationsNoneOutlined';
 import SyncOutlinedIcon from '@mui/icons-material/SyncOutlined';
+import AccountTreeOutlinedIcon from '@mui/icons-material/AccountTreeOutlined';
+import MenuIcon from '@mui/icons-material/Menu';
+import DarkModeOutlinedIcon from '@mui/icons-material/DarkModeOutlined';
+import LightModeOutlinedIcon from '@mui/icons-material/LightModeOutlined';
 import { useQueryClient } from '@tanstack/react-query';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ApiError, write } from '../api/client';
 import { type Actor, type Membership, type Project, type WorkItem, can, Feedback, useList, useRecord } from './native';
 import { Overview, WorkItems } from './NativeWork';
-import { NativeEntries, NativeEvidence, NativeNotifications } from './NativeEntries';
+import { NativeEntries, NativeEvidence } from './NativeEntries';
+import { ActionCenter, MyWork } from './NativeDaily';
 
 const NativeSprints = lazy(() => import('./NativeSprints'));
 const NativePeople = lazy(() => import('./NativePeople'));
 const NativeReviews = lazy(() => import('./NativeReviews'));
 const NativeGitHub = lazy(() => import('./NativeGitHub'));
+const NativeRepositories = lazy(() => import('./NativeRepositories'));
 
 function SignIn({ onSignedIn }: { onSignedIn: (actor: Actor) => void }) {
   const location = useLocation();
@@ -80,29 +86,32 @@ function SignIn({ onSignedIn }: { onSignedIn: (actor: Actor) => void }) {
 
 const navigation = [
   { id: 'overview', label: 'Overview', icon: DashboardOutlinedIcon, permission: 'work.read' },
-  { id: 'board', label: 'Board', icon: ViewKanbanOutlinedIcon, permission: 'work.read' },
-  { id: 'tickets', label: 'Tickets', icon: ViewKanbanOutlinedIcon, permission: 'work.read' },
+  { id: 'my-work', label: 'My Work', icon: EventAvailableOutlinedIcon, permission: 'work.read' },
+  { id: 'actions', label: 'Action Center', icon: NotificationsNoneOutlinedIcon, permission: 'work.read' },
+  { id: 'repositories', label: 'Repositories', icon: AccountTreeOutlinedIcon, permission: 'work.read' },
   { id: 'sprints', label: 'Sprints', icon: TimelineOutlinedIcon, permission: 'work.read' },
-  { id: 'work', label: 'Work entries', icon: EventAvailableOutlinedIcon, permission: 'work.read' },
+  { id: 'work-items', label: 'Work Items', icon: ViewKanbanOutlinedIcon, permission: 'work.read' },
+  { id: 'work-entries', label: 'Work Entries', icon: EventAvailableOutlinedIcon, permission: 'work.read' },
   { id: 'reviews', label: 'Reviews', icon: RateReviewOutlinedIcon, permission: 'review.read' },
   { id: 'history', label: 'Evidence', icon: TimelineOutlinedIcon, permission: 'ai.read' },
-  { id: 'notifications', label: 'Notifications', icon: NotificationsNoneOutlinedIcon, permission: 'work.read' },
-  { id: 'directory', label: 'People & projects', icon: GroupsOutlinedIcon, permission: 'project.manage' },
+  { id: 'directory', label: 'People & Projects', icon: GroupsOutlinedIcon, permission: 'project.manage' },
   { id: 'github', label: 'GitHub', icon: SyncOutlinedIcon, permission: 'integration.manage', admin: true },
 ];
 
 function Workspace({ actor, logout }: { actor: Actor; logout: () => Promise<void> }) {
   const [selectedProject, setSelectedProject] = useState('');
   const [logoutError, setLogoutError] = useState('');
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [colorMode, setColorMode] = useState<'light' | 'dark'>(() => document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
   const location = useLocation();
   const navigate = useNavigate();
   const [requestedView, workItemId] = location.pathname.split('/').slice(1);
-  const aliases: Record<string, string> = { admin: 'directory', leave: 'work', daily: 'work', retros: 'sprints', projects: 'overview' };
+  const aliases: Record<string, string> = { admin: 'directory', leave: 'work-entries', daily: 'my-work', retros: 'sprints', projects: 'overview', work: 'work-entries', tickets: 'work-items', board: 'work-items', notifications: 'actions' };
   const view = aliases[requestedView] || requestedView;
   const menu = navigation.filter(item => can(actor, item.permission) && (!item.admin || actor.roles.includes('ADMIN')));
-  const currentView = menu.find(item => item.id === view) || menu[0];
+  const currentView = view ? menu.find(item => item.id === view) : menu[0];
   const projects = useList<Project>('/projects', can(actor, 'work.read'));
-  const linkedItem = useRecord<WorkItem>(`/work-items/${workItemId}`, !!workItemId && ['tickets', 'board'].includes(view) && can(actor, 'work.read'));
+  const linkedItem = useRecord<WorkItem>(`/work-items/${workItemId}`, !!workItemId && view === 'work-items' && can(actor, 'work.read'));
   const project = projects.data?.find(row => row.id === (linkedItem.data?.project_id || selectedProject)) || projects.data?.[0];
   const members = useList<Membership>(`/projects/${project?.id}/memberships`, !!project);
   const manages = !!project && can(actor, 'project.manage') && (actor.roles.includes('ADMIN') ||
@@ -113,42 +122,55 @@ function Workspace({ actor, logout }: { actor: Actor; logout: () => Promise<void
     catch (error) { setLogoutError(error instanceof Error ? error.message : 'Could not sign out'); }
   }
 
+  function toggleMode() {
+    const next = colorMode === 'dark' ? 'light' : 'dark';
+    localStorage.setItem('acuity-color-mode', next);
+    document.documentElement.dataset.theme = next;
+    setColorMode(next);
+    window.dispatchEvent(new CustomEvent('acuity-color-mode', { detail: next }));
+  }
+
   let page;
   switch (currentView?.id) {
     case 'reviews': page = <NativeReviews actor={actor} />; break;
     case 'history': page = <NativeEvidence project={project} />; break;
-    case 'notifications': page = <NativeNotifications />; break;
+    case 'actions': page = <ActionCenter actor={actor} project={project} manages={manages} />; break;
+    case 'my-work': page = <MyWork actor={actor} project={project} />; break;
+    case 'repositories': page = <NativeRepositories actor={actor} projects={projects.data || []} repositoryKey={workItemId} />; break;
     case 'directory': page = <NativePeople actor={actor} project={project} members={members.data || []} manages={manages} />; break;
     case 'github': page = <NativeGitHub project={project} />; break;
-    case 'work': page = <NativeEntries actor={actor} project={project} members={members.data || []} manages={manages} />; break;
-    case 'overview': if (project) page = <Overview key={project.id} project={project} />; break;
-    case 'board':
-    case 'tickets':
-      if (project) page = <WorkItems key={project.id} actor={actor} project={project} manages={manages} members={members.data || []} mode={currentView.id} itemId={workItemId} />;
+    case 'work-entries': page = <NativeEntries actor={actor} project={project} members={members.data || []} manages={manages} />; break;
+    case 'overview': if (project) page = <Overview key={project.id} project={project} actor={actor} />; break;
+    case 'work-items':
+      if (project) page = <WorkItems key={project.id} actor={actor} project={project} manages={manages} members={members.data || []} mode="work-items" itemId={workItemId} />;
       break;
     case 'sprints': if (project) page = <NativeSprints key={project.id} actor={actor} project={project} manages={manages} />; break;
   }
 
   return <div className="app-shell">
-    <aside className="app-sidebar">
+    <aside className={`app-sidebar ${menuOpen ? 'open' : ''}`}>
       <div className="app-brand"><span className="brand-mark" aria-hidden="true">A</span><span className="brand-name">AcuityFlow</span></div>
-      <nav aria-label="Workspace">{menu.map(item => <button key={item.id} className={`nav-item ${item.id === currentView?.id ? 'active' : ''}`} aria-current={item.id === currentView?.id ? 'page' : undefined} onClick={() => navigate(`/${item.id}`)}><item.icon />{item.label}</button>)}</nav>
+      <nav aria-label="Workspace">{menu.map(item => <button key={item.id} className={`nav-item ${item.id === currentView?.id ? 'active' : ''}`} aria-current={item.id === currentView?.id ? 'page' : undefined} onClick={() => { navigate(`/${item.id}`); setMenuOpen(false); }}><item.icon />{item.label}</button>)}</nav>
       <div className="sidebar-footer"><Typography variant="subtitle2">{actor.name}</Typography><Typography variant="body2" color="text.secondary">{actor.roles.join(', ')}</Typography></div>
     </aside>
     <main className="workspace-main">
       <header className="workspace-topbar">
-        {project ? <TextField select size="small" label="Project" value={project.id} onChange={event => { setSelectedProject(event.target.value); if (workItemId) navigate(`/${currentView?.id}`); }} sx={{ minWidth: 200 }}>
+        <IconButton className="mobile-menu-button" aria-label="Open navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}><MenuIcon /></IconButton>
+        {view === 'repositories' ? <Typography variant="subtitle2">All permitted repositories</Typography> : project ? <TextField select size="small" label="Project" value={project.id} onChange={event => { setSelectedProject(event.target.value); if (workItemId) navigate(`/${currentView?.id}`); }} sx={{ minWidth: 200 }}>
           {projects.data?.map(row => <MenuItem key={row.id} value={row.id}>{row.name}</MenuItem>)}
         </TextField> : <Typography variant="subtitle2">Workspace</Typography>}
-        <Button onClick={signOut}>Sign out</Button>
+        <Stack direction="row" alignItems="center" spacing={1}>
+          <Tooltip title={colorMode === 'dark' ? 'Use light theme' : 'Use dark theme'}><IconButton aria-label={colorMode === 'dark' ? 'Use light theme' : 'Use dark theme'} onClick={toggleMode}>{colorMode === 'dark' ? <LightModeOutlinedIcon /> : <DarkModeOutlinedIcon />}</IconButton></Tooltip>
+          <Button onClick={signOut}>Sign out</Button>
+        </Stack>
       </header>
       <div className="workspace-content">
         <div className="page-heading"><Typography component="h1" variant="h4">{currentView?.label || 'Workspace'}</Typography></div>
         {logoutError && <Alert severity="error">{logoutError}</Alert>}
         {projects.error && <Alert severity="error">{projects.error.message}</Alert>}
         {members.error && <Alert severity="error">{members.error.message}</Alert>}
-        <Suspense fallback={<Feedback loading />}>{page || <Feedback loading={can(actor, 'work.read') && projects.isPending && !projects.isError}>
-          <Alert severity="info">{currentView ? 'No projects are available to your account.' : 'Your account has no workspace permissions.'}</Alert>
+        <Suspense fallback={<Feedback loading />}>{page || <Feedback loading={!!currentView && can(actor, 'work.read') && projects.isPending && !projects.isError}>
+          <Alert severity={view && !currentView ? 'warning' : 'info'}>{view && !currentView ? 'You do not have access to this page.' : currentView ? 'No projects are available to your account.' : 'Your account has no workspace permissions.'}</Alert>
         </Feedback>}</Suspense>
       </div>
     </main>

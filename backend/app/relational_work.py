@@ -442,6 +442,30 @@ def list_items(
     return secured(request, "work.read", load)
 
 
+@router.get("/projects/{project_id}/my-work-items")
+def list_my_items(
+    project_id: UUID,
+    request: Request,
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+):
+    def load(conn, actor):
+        project_scope(conn, actor, project_id)
+        return rows(
+            conn,
+            """SELECT i.* FROM work.work_items i
+            WHERE i.project_id=%s AND EXISTS (
+                SELECT 1 FROM work.work_assignments a
+                WHERE a.item_id=i.id AND a.user_id=%s
+                  AND tstzrange(a.valid_from,a.valid_to,'[)') @> transaction_timestamp()
+            )
+            ORDER BY i.created_at DESC,i.id LIMIT %s OFFSET %s""",
+            (project_id, actor.user_id, limit, offset),
+        )
+
+    return secured(request, "work.read", load)
+
+
 @router.post("/projects/{project_id}/work-items", status_code=201)
 def create_item(project_id: UUID, payload: ItemCreate, request: Request):
     def create(conn, actor):

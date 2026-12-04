@@ -2,29 +2,40 @@ import { Alert, Button, MenuItem, Stack, TextField, Typography } from '@mui/mate
 import { lazy, Suspense, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { write } from '../api/client';
-import { type Actor, type Membership, type Project, type Sprint, type WorkItem, type WorkStatus, can, display, Feedback, Panel, Status, useChange, useList, useRecord } from './native';
+import { type Actor, type Membership, type Project, type Sprint, type WorkItem, type WorkStatus, businessDate, can, display, Feedback, Panel, Status, useChange, useList, useRecord } from './native';
 
 const OutboundIssue = lazy(() => import('./NativeGitHub').then(module => ({ default: module.OutboundIssue })));
 
 const states: WorkStatus[] = ['open', 'in_progress', 'blocked', 'done', 'cancelled'];
 
-export function Overview({ project }: { project: Project }) {
+export function Overview({ project, actor }: { project: Project; actor: Actor }) {
   const work = useList<WorkItem>(`/projects/${project.id}/work-items`);
   const sprints = useList<Sprint>(`/projects/${project.id}/sprints`);
   const active = sprints.data?.find(sprint => sprint.state === 'active');
+  const blocked = work.data?.filter(item => item.status === 'blocked') || [];
+  const overdue = work.data?.filter(item => item.due_date && item.due_date < businessDate(project.timezone) && !['done', 'cancelled'].includes(item.status)) || [];
   return <Stack spacing={2}>
-    <Typography variant="h6">{project.name} · {project.timezone}</Typography>
+    <Typography variant="body2" color="text.secondary">{project.name} · Business timezone: {project.timezone} · Counts from visible project records</Typography>
     <Feedback error={work.error || sprints.error} loading={work.isPending || sprints.isPending}>
       <div className="metric-grid">{[
         ['Work items', work.data?.length],
-        ['Open items', work.data?.filter(item => ['open', 'in_progress', 'blocked'].includes(item.status)).length],
-        ['Completed', work.data?.filter(item => item.status === 'done').length],
-        ['Sprints', sprints.data?.length],
+        ['In progress', work.data?.filter(item => item.status === 'in_progress').length],
+        ['Blocked', blocked.length],
+        ['Overdue', overdue.length],
       ].map(([label, count]) => <div className="metric-card" key={label}><div className="metric-label">{label}</div><div className="metric-value">{count}</div></div>)}</div>
+      <Panel title="Needs attention">
+        {blocked.length ? blocked.slice(0, 5).map(item => <div className="data-row" key={item.id}><Button component={Link} to={`/work-items/${item.id}`}>{item.title}</Button><Status value={item.status} /></div>)
+          : <Typography color="text.secondary">No blocked items in this project.</Typography>}
+        {overdue.length > 0 && <Typography variant="body2" color="warning.main">{overdue.length} unfinished {overdue.length === 1 ? 'item is' : 'items are'} past due.</Typography>}
+      </Panel>
       <Panel title="Active sprint">
         {active ? <Stack><Typography>{active.name}</Typography><Typography color="text.secondary">{active.start_date} to {active.end_date}</Typography><Button component={Link} to="/sprints" sx={{ alignSelf: 'flex-start' }}>View sprints</Button></Stack>
           : <Typography color="text.secondary">No sprint is active.</Typography>}
       </Panel>
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+        <Button component={Link} to="/my-work" variant="outlined">Open My Work</Button>
+        {can(actor, 'work.approve') && <Button component={Link} to="/actions" variant="outlined">Open Action Center</Button>}
+      </Stack>
     </Feedback>
   </Stack>;
 }

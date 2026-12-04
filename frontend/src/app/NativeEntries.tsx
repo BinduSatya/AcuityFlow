@@ -80,10 +80,10 @@ function EntryForm({ project, manages }: { project?: Project; manages: boolean }
   </Panel>;
 }
 
-export function NativeEntries({ actor, project, members, manages }: { actor: Actor; project?: Project; members: Membership[]; manages: boolean }) {
+export function NativeEntries({ actor, project, members, manages, ownOnly = false }: { actor: Actor; project?: Project; members: Membership[]; manages: boolean; ownOnly?: boolean }) {
   const records = useList<Entry>('/work-entries');
   const change = useChange();
-  const visible = records.data?.filter(row => !project || !row.project_id || row.project_id === project.id);
+  const visible = records.data?.filter(row => (!ownOnly || row.user_id === actor.userId) && (!project || !row.project_id || row.project_id === project.id));
   return <Stack spacing={2}>
     {can(actor, 'work.write') && <EntryForm key={project?.id || 'company'} project={project} manages={manages} />}
     {project && manages && <CheckinPolicy project={project} />}

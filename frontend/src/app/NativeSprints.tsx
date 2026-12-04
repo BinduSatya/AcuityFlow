@@ -15,6 +15,26 @@ const views = [
   { id: 'reviewers', label: 'Reviewers', columns: ['reviewer_id', 'feedback_assignments', 'submitted_feedback'] },
 ];
 
+function BurndownChart({ rows }: { rows: DashboardRow[] }) {
+  const points = rows.map(row => typeof row.remaining_minutes === 'number' ? row.remaining_minutes : null);
+  const valid = points.map((value, index) => ({ value, index })).filter((point): point is { value: number; index: number } => point.value !== null);
+  if (!valid.length) return <Alert severity="info">No remaining-effort snapshots are available for this sprint.</Alert>;
+  const maximum = Math.max(1, ...valid.map(point => point.value));
+  const coordinate = (point: { value: number; index: number }) => `${40 + point.index * 520 / Math.max(1, points.length - 1)},${150 - point.value * 120 / maximum}`;
+  const segments: string[] = [];
+  let previous = -2;
+  valid.forEach(point => { segments.push(`${point.index === previous + 1 ? 'L' : 'M'}${coordinate(point)}`); previous = point.index; });
+  return <div className="burndown-chart" role="img" aria-label={`Remaining effort by business date, from ${valid[0].value} to ${valid[valid.length - 1].value} minutes across ${valid.length} recorded dates`}>
+    <svg viewBox="0 0 600 180" preserveAspectRatio="none" aria-hidden="true">
+      <line x1="40" y1="150" x2="560" y2="150" className="chart-axis" />
+      <line x1="40" y1="30" x2="40" y2="150" className="chart-axis" />
+      <path d={segments.join(' ')} className="chart-line" />
+      {valid.map(point => { const [cx, cy] = coordinate(point).split(','); return <circle key={point.index} cx={cx} cy={cy} r="4" className="chart-point" />; })}
+    </svg>
+    <div className="chart-labels"><span>{String(rows[valid[0].index].business_date || '')}</span><span>Remaining effort · minutes</span><span>{String(rows[valid[valid.length - 1].index].business_date || '')}</span></div>
+  </div>;
+}
+
 function SprintDetails({ sprint, project, actor, manages }: { sprint: Sprint; project: Project; actor: Actor; manages: boolean }) {
   const [viewId, setViewId] = useState('overview');
   const [item, setItem] = useState('');
@@ -53,6 +73,7 @@ function SprintDetails({ sprint, project, actor, manages }: { sprint: Sprint; pr
         {views.filter(row => row.id !== 'reviewers' || can(actor, 'review.read')).map(row => <MenuItem key={row.id} value={row.id}>{row.label}</MenuItem>)}
       </TextField>
       <Feedback error={dashboard.error} loading={dashboard.isPending}>
+        {view.id === 'burndown' && !!dashboard.data?.length && <BurndownChart rows={dashboard.data} />}
         {!dashboard.data?.length ? <Typography color="text.secondary">No {view.label.toLowerCase()} records.</Typography>
           : <div className="table-scroll"><table className="workspace-table"><thead><tr>{view.columns.map(column => <th key={column} scope="col">{display(column)}</th>)}</tr></thead><tbody>
             {dashboard.data.map((record, index) => <tr key={`${index}:${record.id || record.business_date || ''}`}>{view.columns.map(column => <td key={column}>{record[column] == null ? '—' : String(record[column])}</td>)}</tr>)}

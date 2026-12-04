@@ -1,7 +1,7 @@
 import { Alert, Card, CardContent, CircularProgress, Stack, Typography } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
-import { api, list } from '../api/client';
+import { ApiError, api, list } from '../api/client';
 
 export type Actor = { userId: string; name: string; email: string; roles: string[]; permissions: string[] };
 export type User = { userId: string; name: string; email: string | null; employeeNo: string; status: string; version: number };
@@ -44,6 +44,8 @@ export function useChange() {
 
 export function Feedback({ error, loading, children }: { error?: Error | null; loading?: boolean; children?: ReactNode }) {
   if (loading) return <CircularProgress size={24} aria-label="Loading" />;
+  if (error instanceof ApiError && error.status === 403) return <Alert severity="warning">You do not have access to this resource.</Alert>;
+  if (error instanceof ApiError && error.status === 409) return <Alert severity="warning">This record changed. Reload the latest version before trying again.</Alert>;
   if (error) return <Alert severity="error">{error.message}</Alert>;
   return <>{children}</>;
 }
