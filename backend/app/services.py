@@ -375,6 +375,76 @@ def update_ticket(
     return result
 
 
+def refresh_simulated_project(store, actor: dict, project_id: str, business_now: datetime) -> dict:
+    """Refresh linked tickets from provider fixtures without processing outbound writes."""
+    with store.transaction() as tables:
+        require_project(tables, actor, project_id)
+        org_id = actor["organisationId"]
+        simulated = {
+            row["id"] for row in tables["integration_connections"]
+            if row["organisation_id"] == org_id and row["status"] == "SIMULATED"
+        }
+        links = {
+            row["connection_id"] for row in tables["project_connections"]
+            if row["project_id"] == project_id
+        } & simulated
+        if not links:
+            raise HTTPException(404, "Project has no simulated integration")
+        fixtures = {
+            (row["connection_id"], row["external_id"]): row["payload"]
+            for row in tables["provider_simulated_records"]
+            if row["organisation_id"] == org_id
+            and row["connection_id"] in links
+            and row["resource_type"] == "ticket"
+        }
+        fields = (
+            "title", "description", "canonical_status", "raw_status",
+            "severity", "source_updated_at", "blocker_reason",
+        )
+        checked = updated = 0
+        for join in tables["project_tickets"]:
+            if join["project_id"] != project_id or join["organisation_id"] != org_id:
+                continue
+            ticket = find(tables["tickets"], join["ticket_id"])
+            if not ticket or ticket["organisation_id"] != org_id:
+                continue
+            source = fixtures.get((ticket.get("connection_id"), ticket.get("external_id")))
+            if source is None:
+                continue
+            checked += 1
+            source_time = source.get("source_updated_at")
+            local_time = ticket.get("source_updated_at")
+            if source_time and local_time and (
+                datetime.fromisoformat(source_time) < datetime.fromisoformat(local_time)
+            ):
+                continue
+            changes = {
+                field: source[field] for field in fields
+                if field in source and source[field] != ticket.get(field)
+            }
+            if not changes:
+                continue
+            before = {field: ticket.get(field) for field in changes}
+            ticket.update(changes)
+            ticket["version"] += 1
+            tables["ticket_events"].append(
+                {
+                    "id": str(uuid4()),
+                    "organisation_id": org_id,
+                    "project_ticket_id": join["id"],
+                    "ticket_id": ticket["id"],
+                    "event_type": "SIMULATED_PROVIDER_REFRESH",
+                    "actor_employee_id": actor["employeeId"],
+                    "before": before,
+                    "after": changes,
+                    "occurred_at": source_time or business_now.isoformat(),
+                    "ingested_at": now().isoformat(),
+                }
+            )
+            updated += 1
+        return {"mode": "SIMULATED", "checked": checked, "updated": updated}
+
+
 def sync_simulated(store, actor: dict, connection_id: str, business_now: datetime) -> dict:
     with store.transaction() as tables:
         connection = find(tables["integration_connections"], connection_id)

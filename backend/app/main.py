@@ -82,6 +82,7 @@ from .services import (
     find,
     login,
     project_ticket,
+    refresh_simulated_project,
     require_project,
     switch_organisation,
     sync_simulated,
@@ -995,6 +996,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         connection_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
     ):
         return sync_simulated(db, principal, connection_id, business_now())
+
+    @app.post("/api/v1/projects/{project_id}/sync")
+    def project_sync(
+        project_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)
+    ):
+        return refresh_simulated_project(db, principal, project_id, business_now())
 
     @app.get("/api/v1/sprints/{sprint_id}/snapshots")
     def snapshots(sprint_id: str, principal: dict = Depends(actor), db: JsonStore = Depends(store)):
