@@ -3,7 +3,7 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 
-from .services import find, project_ticket, require_project, ticket_view
+from .services import active_project_grant, find, project_ticket, require_project, ticket_view
 
 
 def _manual_ticket(tables: dict, actor: dict, ticket_id: str, *, manage: bool = False):
@@ -105,7 +105,7 @@ def assign_ticket(
             if not any(
                 membership["project_id"] == join["project_id"]
                 and membership["employee_id"] == employee_id
-                and membership.get("valid_to") is None
+                and active_project_grant(membership)
                 for membership in tables["project_memberships"]
             ):
                 raise HTTPException(422, "Assignee is not an active project member")

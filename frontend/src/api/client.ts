@@ -19,7 +19,9 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     const details: unknown = await response.json().catch(() => null);
     const message = typeof details === 'object' && details !== null && 'message' in details && typeof details.message === 'string'
-      ? details.message : `Request failed (${response.status})`;
+      ? details.message
+      : typeof details === 'object' && details !== null && 'detail' in details && typeof details.detail === 'string'
+        ? details.detail : `Request failed (${response.status})`;
     throw new ApiError(response.status, message, details, response.headers.get('x-request-id') ?? undefined);
   }
   if (response.status === 204) return undefined as T;

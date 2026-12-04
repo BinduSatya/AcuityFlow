@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 from fastapi import HTTPException
 
 from .audit_service import append_audit
-from .services import find, require_project, ticket_view
+from .services import active_project_grant, find, require_project, ticket_view
 
 
 def sprint_rows(tables: dict, sprint_id: str) -> list[tuple[dict, dict, dict]]:
@@ -72,7 +72,7 @@ def update_remaining_effort(
                 row["project_id"] == sprint["project_id"]
                 and row["employee_id"] == actor["employeeId"]
                 and row["project_role"] == "MANAGER"
-                and row.get("valid_to") is None
+                and active_project_grant(row)
                 for row in tables["project_memberships"]
             )
             assigned = any(
