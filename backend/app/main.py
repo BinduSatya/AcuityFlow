@@ -118,11 +118,13 @@ from .services import (
     project_ticket,
     refresh_simulated_project,
     require_project,
+    revoke_user_tokens,
     switch_organisation,
     sync_simulated,
     ticket_view,
     update_ticket,
 )
+from .session_token import read_session
 from .sprint_service import (
     add_ticket,
     close_sprint,
@@ -588,7 +590,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return request.app.state.store
 
     def actor(request: Request, af_session: str | None = Cookie(default=None)) -> dict:
-        return actor_from_session(store(request), af_session)
+        return actor_from_session(store(request), af_session, config.session_signing_secret)
 
     @app.middleware("http")
     async def protect_writes(request: Request, call_next):
@@ -600,22 +602,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 )
             if request.url.path not in {"/api/v1/auth/login"} and request.cookies.get("af_session"):
                 csrf = request.headers.get("x-csrf-token", "")
-                if not csrf or csrf != request.cookies.get("af_csrf"):
+                cookie_csrf = request.cookies.get("af_csrf", "")
+                if not csrf or not hmac.compare_digest(csrf, cookie_csrf):
                     return JSONResponse(
                         status_code=403, content={"code": "HTTP_403", "message": "CSRF rejected"}
                     )
-                sessions = request.app.state.store.snapshot()["tables"]["auth_sessions"]
-                session = next(
-                    (
-                        row
-                        for row in sessions
-                        if row["token_digest"] == token_digest(request.cookies["af_session"])
-                    ),
-                    None,
-                )
-                if not session or not hmac.compare_digest(
-                    session["csrf_digest"], token_digest(csrf)
-                ):
+                try:
+                    claims = read_session(
+                        request.cookies["af_session"], config.session_signing_secret
+                    )
+                except HTTPException:
+                    return JSONResponse(
+                        status_code=401, content={"code": "HTTP_401", "message": "Session expired"}
+                    )
+                if not hmac.compare_digest(claims["csrfDigest"], token_digest(csrf)):
                     return JSONResponse(
                         status_code=403, content={"code": "HTTP_403", "message": "CSRF rejected"}
                     )
@@ -650,7 +650,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def github_auth_start(request: Request, intent: str = "login", db: JsonStore = Depends(store)):
         session = request.cookies.get("af_session")
         if intent == "link":
-            actor_from_session(db, session)
+            actor_from_session(db, session, config.session_signing_secret)
         url, flow_cookie = begin_flow(
             config.github_client_id,
             config.github_client_secret,
@@ -697,12 +697,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     token_digest(current_session), flow["session_digest"] or ""
                 ):
                     raise HTTPException(401, "AcuityFlow session changed; sign in and try again")
-                principal = actor_from_session(db, current_session)
+                principal = actor_from_session(db, current_session, config.session_signing_secret)
                 link_user(db, principal["userId"], github_id, github_login)
                 result = "linked"
             else:
                 user_id = linked_user_id(db, github_id)
-                session_token, csrf_token, _ = login_user(db, user_id, config.session_ttl_minutes)
+                session_token, csrf_token, _ = login_user(
+                    db, user_id, config.session_ttl_minutes, config.session_signing_secret
+                )
                 result = "signed_in"
             response = RedirectResponse(
                 f"{config.frontend_origin}/?{urlencode({'github_auth': result})}"
@@ -710,9 +712,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if session_token and csrf_token:
                 secure = config.frontend_origin.startswith("https://")
                 response.set_cookie(
-                    "af_session", session_token, httponly=True, samesite="lax", secure=secure
+                    "af_session",
+                    session_token,
+                    httponly=True,
+                    samesite="lax",
+                    secure=secure,
+                    max_age=config.session_ttl_minutes * 60,
                 )
-                response.set_cookie("af_csrf", csrf_token, samesite="lax", secure=secure)
+                response.set_cookie(
+                    "af_csrf",
+                    csrf_token,
+                    samesite="lax",
+                    secure=secure,
+                    max_age=config.session_ttl_minutes * 60,
+                )
         except HTTPException as exc:
             response = RedirectResponse(
                 f"{config.frontend_origin}/?{urlencode({'github_auth': 'error', 'message': str(exc.detail)})}"
@@ -733,7 +746,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 raise HTTPException(429, "Too many login attempts; retry later")
         try:
             session, csrf, principal = login(
-                db, payload.email, payload.password, config.session_ttl_minutes
+                db,
+                payload.email,
+                payload.password,
+                config.session_ttl_minutes,
+                config.session_signing_secret,
             )
         except HTTPException:
             with login_lock:
@@ -742,8 +759,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         with login_lock:
             failed_logins.pop(key, None)
         secure = config.frontend_origin.startswith("https://")
-        response.set_cookie("af_session", session, httponly=True, samesite="lax", secure=secure)
-        response.set_cookie("af_csrf", csrf, httponly=False, samesite="lax", secure=secure)
+        response.set_cookie(
+            "af_session",
+            session,
+            httponly=True,
+            samesite="lax",
+            secure=secure,
+            max_age=config.session_ttl_minutes * 60,
+        )
+        response.set_cookie(
+            "af_csrf",
+            csrf,
+            httponly=False,
+            samesite="lax",
+            secure=secure,
+            max_age=config.session_ttl_minutes * 60,
+        )
         return principal
 
     @app.post("/api/v1/auth/password-reset/request")
@@ -801,13 +832,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         principal: dict = Depends(actor),
         db: JsonStore = Depends(store),
     ):
-        digest = token_digest(request.cookies["af_session"])
-        with db.transaction() as tables:
-            session = next(
-                (s for s in tables["auth_sessions"] if s["token_digest"] == digest), None
-            )
-            if session:
-                session["revoked_at"] = datetime.now().astimezone().isoformat()
+        revoke_user_tokens(db, principal["userId"])
         response.delete_cookie("af_session")
         response.delete_cookie("af_csrf")
 
@@ -825,10 +850,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             request.cookies["af_session"],
             payload.organisation_id,
             config.session_ttl_minutes,
+            config.session_signing_secret,
         )
         secure = config.frontend_origin.startswith("https://")
-        response.set_cookie("af_session", session, httponly=True, samesite="lax", secure=secure)
-        response.set_cookie("af_csrf", csrf, httponly=False, samesite="lax", secure=secure)
+        response.set_cookie(
+            "af_session",
+            session,
+            httponly=True,
+            samesite="lax",
+            secure=secure,
+            max_age=config.session_ttl_minutes * 60,
+        )
+        response.set_cookie(
+            "af_csrf",
+            csrf,
+            httponly=False,
+            samesite="lax",
+            secure=secure,
+            max_age=config.session_ttl_minutes * 60,
+        )
         return switched
 
     @app.get("/api/v1/projects")

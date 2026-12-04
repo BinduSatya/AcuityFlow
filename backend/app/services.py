@@ -1,10 +1,11 @@
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from uuid import uuid4
 
 from fastapi import HTTPException
 
 from .evidence_service import record_evidence
-from .security import token, token_digest, verify_password
+from .security import token, verify_password
+from .session_token import issue_session, read_session
 
 
 def find(rows: list[dict], key: str) -> dict | None:
@@ -15,36 +16,41 @@ def now() -> datetime:
     return datetime.now(UTC)
 
 
-def actor_from_session(store, session_token: str | None) -> dict:
-    if not session_token:
-        raise HTTPException(401, "Authentication required")
+def actor_from_session(store, session_token: str | None, signing_secret: str) -> dict:
+    claims = read_session(session_token, signing_secret)
     tables = store.snapshot()["tables"]
-    digest = token_digest(session_token)
-    session = next((s for s in tables["auth_sessions"] if s["token_digest"] == digest), None)
-    if (
-        not session
-        or session.get("revoked_at")
-        or datetime.fromisoformat(session["expires_at"]) <= now()
-    ):
-        raise HTTPException(401, "Session expired")
-    membership = find(tables["memberships"], session["membership_id"])
+    membership = find(tables["memberships"], claims["membershipId"])
     employee = find(tables["employees"], membership["employee_id"]) if membership else None
     user = find(tables["users"], membership["user_id"]) if membership else None
     if (
         not membership
+        or not employee
+        or not user
         or membership["status"] != "ACTIVE"
         or employee["status"] != "ACTIVE"
         or user["status"] != "ACTIVE"
+        or user.get("auth_version", 0) != claims["authVersion"]
+        or user["id"] != claims["userId"]
+        or employee["id"] != claims["employeeId"]
+        or membership["organisation_id"] != claims["organisationId"]
+        or membership["role"] != claims["role"]
+        or user["email"] != claims["email"]
+        or employee["display_name"] != claims["name"]
     ):
-        raise HTTPException(401, "Membership inactive")
+        raise HTTPException(401, "Session changed or account inactive")
     return {
-        "userId": user["id"],
-        "employeeId": employee["id"],
-        "organisationId": membership["organisation_id"],
-        "role": membership["role"],
-        "membershipId": membership["id"],
-        "email": user["email"],
-        "name": employee["display_name"],
+        **{
+            key: claims[key]
+            for key in (
+                "userId",
+                "employeeId",
+                "organisationId",
+                "role",
+                "membershipId",
+                "email",
+                "name",
+            )
+        },
         "memberships": [
             {
                 "organisationId": row["organisation_id"],
@@ -57,7 +63,9 @@ def actor_from_session(store, session_token: str | None) -> dict:
     }
 
 
-def login(store, email: str, password: str, ttl_minutes: int) -> tuple[str, str, dict]:
+def login(
+    store, email: str, password: str, ttl_minutes: int, signing_secret: str
+) -> tuple[str, str, dict]:
     tables = store.snapshot()["tables"]
     user = next(
         (u for u in tables["users"] if u["email"].casefold() == email.strip().casefold()), None
@@ -68,10 +76,10 @@ def login(store, email: str, password: str, ttl_minutes: int) -> tuple[str, str,
         or not verify_password(password, user.get("password_hash"))
     ):
         raise HTTPException(401, "Invalid credentials")
-    return login_user(store, user["id"], ttl_minutes)
+    return login_user(store, user["id"], ttl_minutes, signing_secret)
 
 
-def login_user(store, user_id: str, ttl_minutes: int) -> tuple[str, str, dict]:
+def login_user(store, user_id: str, ttl_minutes: int, signing_secret: str) -> tuple[str, str, dict]:
     """Issue the ordinary AcuityFlow session for a verified local user."""
     tables = store.snapshot()["tables"]
     user = find(tables["users"], user_id)
@@ -86,27 +94,53 @@ def login_user(store, user_id: str, ttl_minutes: int) -> tuple[str, str, dict]:
     employee = find(tables["employees"], membership["employee_id"])
     if not employee or employee["status"] != "ACTIVE":
         raise HTTPException(401, "Employee inactive")
-    session_token, csrf_token = token(), token()
-    expiry = now() + timedelta(minutes=ttl_minutes)
-    with store.transaction() as rows:
-        rows["auth_sessions"].append(
-            {
-                "id": str(uuid4()),
-                "organisation_id": membership["organisation_id"],
-                "membership_id": membership["id"],
-                "token_digest": token_digest(session_token),
-                "csrf_digest": token_digest(csrf_token),
-                "created_at": now().isoformat(),
-                "expires_at": expiry.isoformat(),
-                "revoked_at": None,
-            }
-        )
-    return session_token, csrf_token, actor_from_session(store, session_token)
+    return _issue_for_membership(store, membership["id"], ttl_minutes, signing_secret)
+
+
+def _issue_for_membership(store, membership_id, ttl_minutes, signing_secret):
+    tables = store.snapshot()["tables"]
+    membership = find(tables["memberships"], membership_id)
+    user = find(tables["users"], membership["user_id"]) if membership else None
+    employee = find(tables["employees"], membership["employee_id"]) if membership else None
+    if (
+        not membership
+        or not user
+        or not employee
+        or membership["status"] != "ACTIVE"
+        or user["status"] != "ACTIVE"
+        or employee["status"] != "ACTIVE"
+    ):
+        raise HTTPException(401, "Membership inactive")
+    csrf_token = token()
+    session_token = issue_session(
+        {
+            "userId": user["id"],
+            "employeeId": employee["id"],
+            "organisationId": membership["organisation_id"],
+            "membershipId": membership["id"],
+            "role": membership["role"],
+            "email": user["email"],
+            "name": employee["display_name"],
+            "authVersion": user.get("auth_version", 0),
+        },
+        csrf_token,
+        signing_secret,
+        ttl_minutes,
+    )
+    return session_token, csrf_token, actor_from_session(store, session_token, signing_secret)
 
 
 def switch_organisation(
-    store, actor: dict, current_token: str, organisation_id: str, ttl_minutes: int
+    store,
+    actor: dict,
+    current_token: str,
+    organisation_id: str,
+    ttl_minutes: int,
+    signing_secret: str,
 ) -> tuple[str, str, dict]:
+    current = actor_from_session(store, current_token, signing_secret)
+    if current["membershipId"] != actor["membershipId"]:
+        raise HTTPException(401, "Session changed")
     tables = store.snapshot()["tables"]
     membership = next(
         (
@@ -123,33 +157,22 @@ def switch_organisation(
     employee = find(tables["employees"], membership["employee_id"])
     if not employee or employee["status"] != "ACTIVE":
         raise HTTPException(403, "Employee inactive")
-    session_token, csrf_token = token(), token()
-    timestamp = now()
     with store.transaction() as rows:
-        old = next(
-            (
-                row
-                for row in rows["auth_sessions"]
-                if row["token_digest"] == token_digest(current_token)
-            ),
-            None,
-        )
-        if not old or old["membership_id"] != actor["membershipId"] or old.get("revoked_at"):
-            raise HTTPException(401, "Session expired")
-        old["revoked_at"] = timestamp.isoformat()
-        rows["auth_sessions"].append(
-            {
-                "id": str(uuid4()),
-                "organisation_id": organisation_id,
-                "membership_id": membership["id"],
-                "token_digest": token_digest(session_token),
-                "csrf_digest": token_digest(csrf_token),
-                "created_at": timestamp.isoformat(),
-                "expires_at": (timestamp + timedelta(minutes=ttl_minutes)).isoformat(),
-                "revoked_at": None,
-            }
-        )
-    return session_token, csrf_token, actor_from_session(store, session_token)
+        user = find(rows["users"], actor["userId"])
+        target = find(rows["memberships"], membership["id"])
+        if not user or user["status"] != "ACTIVE" or not target or target["status"] != "ACTIVE":
+            raise HTTPException(401, "Membership inactive")
+        user["auth_version"] = user.get("auth_version", 0) + 1
+    return _issue_for_membership(store, membership["id"], ttl_minutes, signing_secret)
+
+
+def revoke_user_tokens(store, user_id: str) -> None:
+    """Invalidate every previously issued token for a user without a session table."""
+    with store.transaction() as tables:
+        user = find(tables["users"], user_id)
+        if not user:
+            raise HTTPException(401, "Account unavailable")
+        user["auth_version"] = user.get("auth_version", 0) + 1
 
 
 def active_project_grant(membership: dict, current: datetime | None = None) -> bool:

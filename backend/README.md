@@ -6,7 +6,7 @@ This JSON-backed local backend reads the immutable supplied seed and writes a se
 
 ## Shared JSON state for the Vercel demo
 
-Vercel functions have separate, temporary `/tmp` files. That makes sessions written by one instance unavailable to another, producing intermittent `401 Session expired` responses. To keep the demo's JSON format while sharing its state, set `S3_STATE_BUCKET` on the **backend** Vercel project. The backend then reads and writes one private S3 JSON object on every request instead of using `RUNTIME_FILE`. Local development still uses the local JSON file when `S3_STATE_BUCKET` is empty.
+Vercel functions have separate, temporary `/tmp` files. AcuityFlow now uses signed, stateless session cookies, but user accounts, roles, GitHub links and token revocation versions still need shared application data. Set `S3_STATE_BUCKET` on the **backend** Vercel project. The backend then reads and writes one private S3 JSON object instead of using `RUNTIME_FILE`. Local development still uses the local JSON file when `S3_STATE_BUCKET` is empty. See [browser authentication](../docs/authentication.md).
 
 For local use of the private S3 state, set `S3_PROFILE` in the gitignored `backend/.env` to a working AWS CLI profile. The repository's test suite clears `S3_STATE_BUCKET` so tests continue to use isolated local JSON files. Vercel cannot read your laptop's AWS profile; set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` as backend Vercel environment variables instead, and leave `S3_PROFILE` unset there. Never add AWS keys to either `.env` file or to frontend variables.
 
@@ -49,6 +49,7 @@ For local use of the private S3 state, set `S3_PROFILE` in the gitignored `backe
    AWS_ACCESS_KEY_ID=YOUR_IAM_ACCESS_KEY_ID
    AWS_SECRET_ACCESS_KEY=YOUR_IAM_SECRET_ACCESS_KEY
    FRONTEND_ORIGIN=https://acuity-flow-hdl3.vercel.app
+   SESSION_SIGNING_SECRET=YOUR_STABLE_RANDOM_SECRET_OF_AT_LEAST_32_CHARACTERS
    EXPORTS_DIR=/tmp/acuityflow/exports
    ATTACHMENTS_DIR=/tmp/acuityflow/attachments
    SCHEDULER_ENABLED=false
@@ -56,7 +57,7 @@ For local use of the private S3 state, set `S3_PROFILE` in the gitignored `backe
 
    Keep the AWS keys only in Vercel's backend environment settings. The frontend needs no AWS values. On the first start, the backend creates the JSON object from the seed if it does not exist. Changes held only in a previous Vercel `/tmp` file are not imported.
 
-5. Redeploy the frontend if needed, sign out, clear old `af_session` and `af_csrf` cookies, and sign in again. In browser DevTools, check that `/api/v1/projects`, `/api/v1/checkins`, `/api/v1/dashboard`, and `/api/v1/integrations` all use the frontend domain and respond without intermittent `401` errors.
+5. Redeploy the frontend if needed, clear old `af_session` and `af_csrf` cookies, and sign in again. Existing opaque session cookies cannot be used after the signed-token change. In browser DevTools, check that `/api/v1/projects`, `/api/v1/checkins`, `/api/v1/dashboard`, and `/api/v1/integrations` all use the frontend domain and respond without intermittent `401` errors.
 
 S3 conditional writes prevent one request from silently overwriting another. A simultaneous write can return `409 State changed; retry the request`; retry that action. Generated export files and uploaded attachment bytes still use temporary local storage and need separate durable storage for reliable downloads. This remains a development demo rather than a production deployment.
 

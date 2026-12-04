@@ -18,7 +18,7 @@ SCHEMES = {
         "type": "apiKey",
         "in": "cookie",
         "name": "af_session",
-        "description": "HttpOnly session cookie issued on login or organisation switch.",
+        "description": "Signed HttpOnly session token issued on password or GitHub login and organisation switch.",
     },
     "CsrfHeader": {
         "type": "apiKey",

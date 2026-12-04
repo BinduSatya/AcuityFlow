@@ -59,10 +59,13 @@ def test_login_is_visible_to_another_instance():
     s3 = FakeS3()
     first = make_store(s3)
     second = make_store(s3)
-    session, _, principal = login(first, "admin@example.test", "synthetic-password-123", 60)
+    signing_secret = "test-only-session-signing-secret-32-characters"
+    session, _, principal = login(
+        first, "admin@example.test", "synthetic-password-123", 60, signing_secret
+    )
 
-    assert actor_from_session(second, session) == principal
-    assert len(second.snapshot()["tables"]["auth_sessions"]) == 1
+    assert actor_from_session(second, session, signing_secret) == principal
+    assert len(second.snapshot()["tables"]["auth_sessions"]) == 0
     assert json.loads(s3.objects[("test-bucket", "acuityflow/state.json")])["tables"]
 
 

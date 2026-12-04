@@ -15,7 +15,9 @@ tokens, issue sync, and webhooks.
 4. Keep the existing frontend `/api/v1` rewrite to the backend. Its same-origin path
    makes the AcuityFlow session cookies available to the frontend.
 5. Configure the backend's shared S3 state as described in [backend setup](../backend/README.md).
-   GitHub sign-in sessions must remain available across Vercel function instances.
+   User accounts, GitHub links and authentication versions must remain available
+   across Vercel function instances. Also set the shared backend
+   `SESSION_SIGNING_SECRET`; see [browser authentication](authentication.md).
 
 For local testing, also register
 `http://localhost:8000/api/v1/auth/github/callback` in the GitHub App and set
