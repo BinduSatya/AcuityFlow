@@ -110,6 +110,7 @@ from .sprint_service import (
 )
 from .sprint_snapshots_service import burndown_series, capture_snapshot
 from .store import JsonStore
+from .store_s3 import S3JsonStore
 from .ticket_ops import (
     add_comment,
     add_dependency,
@@ -467,11 +468,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         config.validate_deployment()
-        app.state.store = JsonStore(
-            config.absolute(config.seed_file),
-            config.absolute(config.runtime_file),
-            config.demo_password,
-        )
+        if config.s3_state_bucket:
+            app.state.store = S3JsonStore(
+                config.absolute(config.seed_file),
+                config.s3_state_bucket,
+                config.s3_state_key,
+                config.s3_region,
+                config.demo_password,
+                profile=config.s3_profile,
+            )
+        else:
+            app.state.store = JsonStore(
+                config.absolute(config.seed_file),
+                config.absolute(config.runtime_file),
+                config.demo_password,
+            )
         stopped = asyncio.Event()
 
         async def scheduled_loop():

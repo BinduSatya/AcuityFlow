@@ -13,6 +13,10 @@ class Settings(BaseSettings):
     demo_password: str = "AcuityFlowDemo!2026"
     seed_file: Path = Path("data/seed/acuityflow_demo_8_users.json")
     runtime_file: Path = Path("data/runtime/state.json")
+    s3_state_bucket: str = ""
+    s3_state_key: str = "acuityflow/state.json"
+    s3_region: str = "ap-southeast-2"
+    s3_profile: str = ""
     exports_dir: Path = Path("data/runtime/exports")
     attachments_dir: Path = Path("data/runtime/attachments")
     demo_now: str = "2026-12-03T18:05:00+05:30"
@@ -30,6 +34,8 @@ class Settings(BaseSettings):
         return path if path.is_absolute() else BASE / path
 
     def validate_deployment(self) -> None:
+        if self.s3_state_bucket and (not self.s3_state_key or self.s3_state_key.startswith("/")):
+            raise RuntimeError("S3_STATE_KEY must be a non-empty relative object key")
         if self.app_env != "development":
             raise RuntimeError("JSON demo backend is restricted to development")
         if len(self.demo_password) < 12:

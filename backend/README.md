@@ -2,7 +2,63 @@
 
 > **Current status (4 December 2026):** The backend and live workspace support local signup/verification, atomic bulk invitations, password reset, organisation switching, manual project and sprint planning/reopening, ticket assignments/comments/dependencies, explicit remaining effort, leave cancellation, versioned capacity and burndown snapshots, local scheduled check-in/report jobs, deterministic scoped chat with confirmed manual ticket actions, evidence, retrospectives, review template/cycle creation, reviewer exception resolution, scoring, approval/publication, submitted form returns, versioned result corrections, private individual/cycle PDF/DOCX/XLSX exports and image attachments, expired credential/export cleanup, and opt-in read-only GitHub issue sync and signed webhooks. Run `python -m pytest -q`, `python -m ruff check .`, and `python -m ruff format --check .` in `backend`; run `npm.cmd test` and `npm.cmd run build` in `frontend`. The full requested backend remains incomplete; see `docs/backend-progress.md`. Signup verification and password reset tokens are shown locally in this development-only demo; they are not emailed.
 
-This JSON-backed local backend reads the immutable supplied seed and writes a separate runtime file. It supports the workflows listed above, along with leave/capacity, worklogs and simulated ticket writes. Simulated writes enter an outbox and become visible after an authorised manager runs local sync. The GitHub adapter contacts GitHub only when explicitly configured and invoked. Do not use this backend in production or run more than one writer process.
+This JSON-backed local backend reads the immutable supplied seed and writes a separate runtime file. It supports the workflows listed above, along with leave/capacity, worklogs and simulated ticket writes. Simulated writes enter an outbox and become visible after an authorised manager runs local sync. The GitHub adapter contacts GitHub only when explicitly configured and invoked. Do not use this backend in production. Run only one writer process when using the local runtime file.
+
+## Shared JSON state for the Vercel demo
+
+Vercel functions have separate, temporary `/tmp` files. That makes sessions written by one instance unavailable to another, producing intermittent `401 Session expired` responses. To keep the demo's JSON format while sharing its state, set `S3_STATE_BUCKET` on the **backend** Vercel project. The backend then reads and writes one private S3 JSON object on every request instead of using `RUNTIME_FILE`. Local development still uses the local JSON file when `S3_STATE_BUCKET` is empty.
+
+For local use of the private S3 state, set `S3_PROFILE` in the gitignored `backend/.env` to a working AWS CLI profile. The repository's test suite clears `S3_STATE_BUCKET` so tests continue to use isolated local JSON files. Vercel cannot read your laptop's AWS profile; set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` as backend Vercel environment variables instead, and leave `S3_PROFILE` unset there. Never add AWS keys to either `.env` file or to frontend variables.
+
+1. Create a private, general-purpose S3 bucket in an enabled AWS Region. For the current AcuityFlow deployment, use **ap-southeast-2** (Sydney): the AWS account has not opted in to ap-south-2. Keep Block Public Access on and enable bucket versioning for recovery. Choose a unique bucket name.
+   After first enabling versioning, AWS recommends waiting 15 minutes before new writes while the change propagates.
+2. Create an IAM user or role limited to that bucket and JSON object. For a Vercel deployment using an IAM access key, attach a policy like this, replacing `YOUR_BUCKET_NAME`:
+
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       {
+         "Effect": "Allow",
+         "Action": "s3:ListBucket",
+         "Resource": "arn:aws:s3:::YOUR_BUCKET_NAME"
+       },
+       {
+         "Effect": "Allow",
+         "Action": ["s3:GetObject", "s3:PutObject"],
+         "Resource": "arn:aws:s3:::YOUR_BUCKET_NAME/acuityflow/state.json"
+       }
+     ]
+   }
+   ```
+
+3. If you want the existing local runtime data in S3, upload it **before** enabling S3 on Vercel. From `backend`, with a valid AWS CLI profile, run:
+
+   ```powershell
+   python -m scripts.upload_state_s3 --bucket YOUR_BUCKET_NAME --region ap-southeast-2 --profile YOUR_PROFILE
+   ```
+
+   This validates `data/runtime/state.json`, writes `acuityflow/state.json` only if that object does not exist, and verifies the uploaded bytes. It refuses to overwrite an existing object. The profile must have the IAM permissions above.
+
+4. Add these environment variables to the **backend** Vercel project, then redeploy it:
+
+   ```text
+   S3_STATE_BUCKET=YOUR_BUCKET_NAME
+   S3_STATE_KEY=acuityflow/state.json
+   S3_REGION=ap-southeast-2
+   AWS_ACCESS_KEY_ID=YOUR_IAM_ACCESS_KEY_ID
+   AWS_SECRET_ACCESS_KEY=YOUR_IAM_SECRET_ACCESS_KEY
+   FRONTEND_ORIGIN=https://acuity-flow-hdl3.vercel.app
+   EXPORTS_DIR=/tmp/acuityflow/exports
+   ATTACHMENTS_DIR=/tmp/acuityflow/attachments
+   SCHEDULER_ENABLED=false
+   ```
+
+   Keep the AWS keys only in Vercel's backend environment settings. The frontend needs no AWS values. On the first start, the backend creates the JSON object from the seed if it does not exist. Changes held only in a previous Vercel `/tmp` file are not imported.
+
+5. Redeploy the frontend if needed, sign out, clear old `af_session` and `af_csrf` cookies, and sign in again. In browser DevTools, check that `/api/v1/projects`, `/api/v1/checkins`, `/api/v1/dashboard`, and `/api/v1/integrations` all use the frontend domain and respond without intermittent `401` errors.
+
+S3 conditional writes prevent one request from silently overwriting another. A simultaneous write can return `409 State changed; retry the request`; retry that action. Generated export files and uploaded attachment bytes still use temporary local storage and need separate durable storage for reliable downloads. This remains a development demo rather than a production deployment.
 
 ## Start the backend on Windows PowerShell
 

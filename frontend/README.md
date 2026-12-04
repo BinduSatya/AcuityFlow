@@ -25,7 +25,7 @@ Open `http://localhost:5173`. The frontend calls `http://localhost:8000/api/v1` 
 
 Set the Vercel project root directory to `frontend`. The included `vercel.json` forwards `/api/v1/*` to `https://acuity-flow-rouge.vercel.app/api/v1/*`. Production builds call `/api/v1` on the frontend's own origin, regardless of `VITE_API_BASE_URL` in the Vercel dashboard. This keeps the `af_session` and `af_csrf` cookies available to the frontend. Redeploy after adding this file. Set backend `FRONTEND_ORIGIN` to the deployed frontend origin, without a trailing slash.
 
-The backend's current JSON runtime uses one in-memory snapshot and a local file. Vercel functions only provide temporary `/tmp` storage, so sessions and data can disappear or differ between requests. A reliable JSON-only deployment needs one backend process with persistent disk; point the rewrite destination at that backend when it is available. Until then, the Vercel backend is suitable only for a temporary smoke test.
+Vercel functions only provide temporary `/tmp` storage. For a shared JSON runtime and reliable sessions, configure the backend's private S3 JSON state as described in [backend setup](../backend/README.md#shared-json-state-for-the-vercel-demo). Uploaded attachment bytes and generated export files still need separate durable storage for reliable downloads.
 
 ## Local demo sign-ins
 
