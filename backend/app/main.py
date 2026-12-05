@@ -649,6 +649,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             sprint_progress,
             sprint_sheet,
         )
+        from .canonical_github_sync import router as canonical_github_sync_router
         from .relational_chat import native_chat_router
         from .relational_files import router as native_files_router
         from .relational_github import native_github_router
@@ -674,6 +675,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.include_router(native_github_poll_router(config))
         app.include_router(native_github_outbound_router(config))
         app.include_router(native_github_user_router(config))
+        app.include_router(canonical_github_sync_router())
         app.include_router(native_notifications_router)
         app.include_router(native_reporting_router)
     failed_logins: dict[tuple[str, str], list[float]] = {}

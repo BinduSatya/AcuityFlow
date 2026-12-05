@@ -841,6 +841,24 @@ def apply_github_webhook(pool: ConnectionPool, storage: S3Storage, job: ClaimedJ
             result = apply_github_issue(conn, repository, issue, reference)
         else:
             result = apply_github_comment(conn, repository, issue, comment, action, reference)
+        from .canonical_github_sync import _upsert_comment, _upsert_item, _upsert_repository
+
+        _upsert_repository(conn, {
+            "id": repo_id, "fullName": repository["full_name"],
+            "private": None, "hasIssues": None, "url": None,
+        })
+        _upsert_item(conn, repo_id, {**issue.model_dump(mode="json"),
+                                    "number": issue.number}, "issues")
+        if comment is not None:
+            _upsert_comment(conn, repo_id, {
+                **comment.model_dump(mode="json"),
+                "issue_url": f"https://api.github.com/repos/{repository['full_name']}/issues/{issue.number}",
+            }, "conversation")
+            if action == "deleted":
+                conn.execute(
+                    """UPDATE integration.github_comments SET deleted_at=now()
+                       WHERE kind='conversation' AND github_id=%s""", (comment.id,),
+                )
         conn.execute(
             "UPDATE integration.connections SET last_success_at = transaction_timestamp() WHERE id = %s",
             (connection_id,),

@@ -1,6 +1,7 @@
-import { Alert, Button, Skeleton, Stack, Typography } from '@mui/material';
+import { Alert, Button, Stack, TextField, Typography } from '@mui/material';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { type Actor, type Project, can, EmptyState, Feedback, Panel, Status, tone, useList, useRecord } from './native';
+import { type Actor, type Project, can, EmptyState, Feedback, Panel, SkeletonScreen, Status, tone, useList, useRecord } from './native';
 import AccountTreeOutlinedIcon from '@mui/icons-material/AccountTreeOutlined';
 import ArrowBackRoundedIcon from '@mui/icons-material/ArrowBackRounded';
 import FolderOutlinedIcon from '@mui/icons-material/FolderOutlined';
@@ -16,6 +17,7 @@ function Freshness({ value, polling }: { value: string | null; polling: boolean 
 }
 
 export default function NativeRepositories({ actor, projects, repositoryKey }: { actor: Actor; projects: Project[]; repositoryKey?: string }) {
+  const [search, setSearch] = useState('');
   const connections = useList<RepositoryConnection>(path);
   const account = useRecord<GitHubAccountStatus>('/github/status', !repositoryKey);
   const personal = useRecord<GitHubAccountRepository[]>('/github/repositories', !repositoryKey && account.data?.authorized === true);
@@ -23,9 +25,10 @@ export default function NativeRepositories({ actor, projects, repositoryKey }: {
   const mapped = new Set(repositories.map(repository => repository.key));
   const personalOnly = (personal.data || []).filter(repository => !mapped.has('github:' + repository.id));
   const projectName = (id: string) => projects.find(project => project.id === id)?.name || 'Permitted project';
+  const shownRepositories = repositories.filter(repository => `${repository.name} ${repository.connections.map(connection => projectName(connection.project_id)).join(' ')}`.toLocaleLowerCase().includes(search.toLocaleLowerCase()));
   const selected = repositories.find(repository => repository.key === repositoryKey || encodeURIComponent(repository.key) === repositoryKey);
 
-  if (connections.isPending) return <div className="card-grid" aria-label="Loading repositories">{[0, 1, 2].map(n => <Skeleton key={n} variant="rounded" height={150} sx={{ borderRadius: 4 }} />)}</div>;
+  if (connections.isPending) return <SkeletonScreen variant="repositories" />;
   if (repositoryKey && connections.error) return <Feedback error={connections.error} />;
   if (repositoryKey && !selected) return <Alert severity="warning">Repository unavailable or you do not have access.</Alert>;
 
@@ -53,30 +56,30 @@ export default function NativeRepositories({ actor, projects, repositoryKey }: {
 
   return <Stack spacing={2.5}>
     <Stack direction="row" justifyContent="space-between" alignItems="center" gap={2} flexWrap="wrap">
-      <Typography variant="body2" color="text.secondary">{repositories.length} {repositories.length === 1 ? 'repository' : 'repositories'} · each appears once across its project mappings</Typography>
+      <Typography variant="body2" color="text.secondary">{connections.error ? 'Repository list unavailable' : `${repositories.length} ${repositories.length === 1 ? 'repository' : 'repositories'} · each appears once across its project mappings`}</Typography>
       <Button component={Link} to="/integrations/github" variant="outlined" startIcon={<SettingsOutlinedIcon />}>
-        {account.data?.authorized ? 'Manage GitHub connections' : 'Connect GitHub'}
+        {account.data?.authorized ? 'Manage GitHub connections' : account.isPending || account.error ? 'GitHub settings' : 'Connect GitHub'}
       </Button>
     </Stack>
+    <TextField size="small" label="Search repositories" value={search} onChange={event => setSearch(event.target.value)} sx={{ maxWidth: 380 }} />
     <Feedback error={connections.error}>
-    {!repositories.length ? <EmptyState icon={AccountTreeOutlinedIcon} title="No project repositories">{admin ? 'Select a project and open Integrations → GitHub to map a repository.' : 'No repositories are mapped to projects you can access.'}</EmptyState>
-      : <div className="card-grid">{repositories.map(repository => {
+    {!shownRepositories.length ? <EmptyState icon={AccountTreeOutlinedIcon} title={search ? 'No matching repositories' : 'No project repositories'}>{search ? 'Try a different repository or project name.' : admin ? 'Select a project and open Integrations → GitHub to map a repository.' : 'No repositories are mapped to projects you can access.'}</EmptyState>
+      : <div className="list">{shownRepositories.map(repository => {
         const projectsFor = [...new Set(repository.connections.map(connection => projectName(connection.project_id)))];
-        return <Link className="entity-card" key={repository.key} to={`/repositories/${encodeURIComponent(repository.key)}`}>
-          <div className="head"><span className="row-icon"><AccountTreeOutlinedIcon /></span><span className="name">{repository.name}</span></div>
-          <Stack direction="row" gap={0.75} flexWrap="wrap">{projectsFor.map(name => <span className="pill" key={name}><FolderOutlinedIcon />{name}</span>)}</Stack>
-          <div className="foot"><Freshness value={repository.lastSuccessAt} polling={repository.connections.some(connection => connection.poll_enabled)} />
-            <Status value={repository.connections.some(connection => connection.state === 'active') ? 'active' : repository.connections[0].state} /></div>
+        return <Link className="list-row repository-row" key={repository.key} to={`/repositories/${encodeURIComponent(repository.key)}`}>
+          <span className="row-icon"><AccountTreeOutlinedIcon /></span>
+          <span className="grow"><strong className="title">{repository.name}</strong><span className="sub">{projectsFor.join(' · ')}</span></span>
+          <Freshness value={repository.lastSuccessAt} polling={repository.connections.some(connection => connection.poll_enabled)} />
+          <Status value={repository.connections.some(connection => connection.state === 'active') ? 'active' : repository.connections[0].state} />
         </Link>;
       })}</div>}
     </Feedback>
     {account.data?.authorized && <Feedback loading={personal.isPending} error={personal.error}>
       {!!personalOnly.length && <Stack spacing={1.5}>
         <Typography variant="h6" component="h2">Other repositories from your GitHub account</Typography>
-        <div className="card-grid">
-          {personalOnly.map(repository => <Link className="entity-card" key={repository.id} to={'/integrations/github?repository=' + repository.id}>
-            <div className="head"><span className="row-icon"><AccountTreeOutlinedIcon /></span><span className="name">{repository.fullName}</span></div>
-            <div className="foot">Browse in AcuityFlow</div>
+        <div className="list">
+          {personalOnly.map(repository => <Link className="list-row repository-row" key={repository.id} to={'/integrations/github?repository=' + repository.id}>
+            <span className="row-icon"><AccountTreeOutlinedIcon /></span><span className="grow"><strong className="title">{repository.fullName}</strong><span className="sub">Available from your GitHub account</span></span>
           </Link>)}
         </div>
       </Stack>}

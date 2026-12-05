@@ -11,6 +11,7 @@ type Item = { number: number; title: string; state: string; html_url: string; pu
 type Comment = { id: number; body: string; user?: { login: string } };
 type PersonalItem = { id: number; number: number; title: string; url: string; state: string; repository: string };
 type PersonalPage = { items: PersonalItem[]; hasMore: boolean; incomplete: boolean };
+type SyncReceipt = { run_id?: string; state: string; queued?: boolean; error?: string };
 const personalWorkPath = '/github/my-work';
 const message = (error: unknown) => error instanceof Error ? error.message : 'GitHub request failed';
 const authNotices: Record<string, string> = {
@@ -70,6 +71,7 @@ export default function NativeGitHubAccount() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [syncRun, setSyncRun] = useState<SyncReceipt>();
   const path = repoId ? `/github/repositories/${repoId}` : '';
   const repositoryItems = useInfiniteQuery({
     queryKey: [path, status?.login, kind],
@@ -103,6 +105,31 @@ export default function NativeGitHubAccount() {
   useEffect(() => {
     setSelected(undefined); setComments([]);
   }, [repoId, kind]);
+  useEffect(() => {
+    if (!syncRun?.run_id || !['pending', 'running'].includes(syncRun.state)) return;
+    const timer = window.setInterval(() => {
+      void api<SyncReceipt>(`/github/sync/${syncRun.run_id}`).then(result => {
+        setSyncRun(result);
+        if (result.state === 'succeeded') {
+          void refreshAccount();
+          void queries.invalidateQueries({ queryKey: [personalWorkPath] });
+          void queries.invalidateQueries({ queryKey: [repositoryWorkPath] });
+          void repositoryItems.refetch();
+        }
+      }).catch(failure => setError(message(failure)));
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [syncRun?.run_id, syncRun?.state]);
+
+  async function queueRefresh(scope: string, label: string) {
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const receipt = await write<SyncReceipt>(scope, 'POST', {});
+      setSyncRun(receipt);
+      setNotice(`${label} sync ${receipt.queued ? 'queued' : 'already running'}.`);
+    } catch (failure) { setError(message(failure)); }
+    finally { setBusy(false); }
+  }
 
   async function run(action: () => Promise<unknown>, success: string, refreshRepository = true) {
     setBusy(true); setError(''); setNotice('');
@@ -135,10 +162,15 @@ export default function NativeGitHubAccount() {
     {authNotice && <Alert severity="info">{authNotice}</Alert>}
     {error && <Alert severity="error">{error}</Alert>}
     {notice && <Alert severity="success">{notice}</Alert>}
+    {syncRun?.run_id && <Alert severity={syncRun.state === 'dead' ? 'error' : 'info'}>
+      GitHub data sync: {syncRun.state}{syncRun.error ? ` (${syncRun.error})` : ''}
+    </Alert>}
     <Panel title="Your GitHub account">
       {status?.authorized ? <Stack spacing={1}>
         <Typography>Connected as {status.login}. Repositories appear when both you and the GitHub App have access.</Typography>
         <Stack direction="row" gap={1} flexWrap="wrap">
+          <Button disabled={busy} onClick={() => void queueRefresh('/github/sync', 'All GitHub data')}>Sync all data</Button>
+          <Button disabled={busy} onClick={() => void queueRefresh('/github/projects/sync', 'GitHub Projects')}>Sync projects</Button>
           <Button onClick={() => void refreshAccount()
             .then(() => Promise.all([
               queries.invalidateQueries({ queryKey: [personalWorkPath] }),
@@ -182,6 +214,10 @@ export default function NativeGitHubAccount() {
             <MenuItem value="issues">Issues</MenuItem><MenuItem value="pulls">Pull requests</MenuItem>
           </TextField>
           <Button disabled={repositoryItems.isFetching} onClick={() => void repositoryItems.refetch()}>Refresh</Button>
+          <Button disabled={busy} onClick={() => void queueRefresh(`/github/repositories/${repoId}/sync`, 'Repository')}>Sync repository data</Button>
+          <Button disabled={busy} onClick={() => void queueRefresh(`/github/repositories/${repoId}/sync?data_type=${kind}`, kind === 'issues' ? 'Issues' : 'Pull requests')}>Sync {kind === 'issues' ? 'issues' : 'pull requests'}</Button>
+          <Button disabled={busy} onClick={() => void queueRefresh(`/github/repositories/${repoId}/sync?data_type=comments`, 'Comments')}>Sync comments</Button>
+          <Button disabled={busy} onClick={() => void queueRefresh(`/github/repositories/${repoId}/sync?data_type=reviews`, 'Reviews')}>Sync reviews</Button>
         </Stack>
       </Panel></div>}
       {repoId && <Panel title={`Create ${kind === 'issues' ? 'issue' : 'pull request'}`}>
@@ -210,6 +246,7 @@ export default function NativeGitHubAccount() {
           <Button onClick={() => void show(item)}>#{item.number} {item.title}</Button>
           <Typography variant="body2">{item.state}</Typography>
           <Button href={item.html_url} target="_blank" rel="noopener noreferrer">GitHub</Button>
+          <Button disabled={busy} onClick={() => void queueRefresh(`${path}/${kind}/${item.number}/sync`, `#${item.number}`)}>Sync item</Button>
           <Button disabled={busy} onClick={() => void run(() => write(`${path}/${kind}/${item.number}`, 'PATCH', { state: item.state === 'open' ? 'closed' : 'open' }), 'Updated on GitHub')}>{item.state === 'open' ? 'Close' : 'Reopen'}</Button>
         </Stack>)}{repositoryItems.isSuccess && !items.length && !repositoryItems.hasNextPage && <Typography>No items found.</Typography>}
           {repositoryItems.hasNextPage && <Button disabled={busy || repositoryItems.isFetching} onClick={() => void repositoryItems.fetchNextPage()}>Load more</Button>}
@@ -217,7 +254,10 @@ export default function NativeGitHubAccount() {
       </Panel>}
       {selected && repoId && <Panel title={`#${selected.number} ${selected.title}`}>
         <Stack spacing={1}>
-          {comments.map(comment => <Typography key={comment.id} variant="body2">{comment.user?.login || 'GitHub user'}: {comment.body}</Typography>)}
+          {comments.map(comment => <Stack key={comment.id} direction="row" alignItems="center" gap={1}>
+            <Typography variant="body2">{comment.user?.login || 'GitHub user'}: {comment.body}</Typography>
+            <Button size="small" disabled={busy} onClick={() => void queueRefresh(`${path}/comments/comments/${comment.id}/sync`, 'Comment')}>Sync comment</Button>
+          </Stack>)}
           <TextField label="Comment or review note" multiline value={note} onChange={event => setNote(event.target.value)} />
           <Stack direction="row" gap={1} flexWrap="wrap">
             <Button disabled={busy || !note.trim()} onClick={() => void run(async () => { await write(`${path}/issues/${selected.number}/comments`, 'POST', { body: note.trim() }); setNote(''); await show(selected); }, 'Comment posted')}>Comment</Button>

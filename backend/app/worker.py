@@ -180,6 +180,10 @@ async def main() -> None:
                     from .relational_github_poll import poll_github_page
 
                     poll_github_page(store.pool, object_storage, job, resolve_github_token(config))
+                case "canonical_github_sync":
+                    from .canonical_github_sync import run_sync
+
+                    run_sync(store.pool, config, job)
                 case "native_github_poll_due" | "native_github_poll_page":
                     from .job_queue import RetryableJobError
 

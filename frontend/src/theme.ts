@@ -1,29 +1,29 @@
 import { createTheme } from '@mui/material/styles';
 
 export const fonts = {
-  display: '"IBM Plex Sans", system-ui, sans-serif',
-  body: '"IBM Plex Sans", system-ui, sans-serif',
+  display: 'Manrope, system-ui, sans-serif',
+  body: 'Manrope, system-ui, sans-serif',
   mono: '"IBM Plex Mono", ui-monospace, monospace',
 };
 
 export function makeTheme(mode: 'light' | 'dark') {
   const dark = mode === 'dark';
-  const border = dark ? '#35434A' : '#D6DDD9';
-  const control = dark ? '#71848C' : '#788780';
-  const surface = dark ? '#20292F' : '#FFFFFF';
-  const accent = dark ? '#65D6C0' : '#086B63';
+  const border = dark ? '#35445D' : '#D6DFEB';
+  const control = dark ? '#788AA7' : '#8292AA';
+  const surface = dark ? '#1E293B' : '#FFFFFF';
+  const accent = dark ? '#91B1F9' : '#254DB5';
   return createTheme({
     palette: {
       mode,
-      primary: { main: accent, contrastText: dark ? '#102722' : '#FFFFFF' },
+      primary: { main: accent, contrastText: dark ? '#101B30' : '#FFFFFF' },
       secondary: { main: accent },
-      background: { default: dark ? '#141B20' : '#F3F4F0', paper: surface },
-      text: { primary: dark ? '#EDF3F4' : '#17252B', secondary: dark ? '#B9C7CC' : '#46565E' },
+      background: { default: dark ? '#101B30' : '#F1F4F9', paper: surface },
+      text: { primary: dark ? '#F1F5F9' : '#17243A', secondary: dark ? '#AAB8CD' : '#53647C' },
       divider: border,
-      error: { main: dark ? '#FFB1BC' : '#A1263D' },
-      warning: { main: dark ? '#FFD18B' : '#84510A' },
-      success: { main: dark ? '#A1E6B3' : '#23643B' },
-      info: { main: dark ? '#A6D0FF' : '#18568C' },
+      error: { main: dark ? '#FFABB9' : '#A61D38' },
+      warning: { main: dark ? '#FFD18A' : '#875006' },
+      success: { main: dark ? '#80D9B5' : '#146347' },
+      info: { main: dark ? '#A8C7FF' : '#2457A6' },
     },
     typography: {
       fontFamily: fonts.body,
@@ -47,7 +47,7 @@ export function makeTheme(mode: 'light' | 'dark') {
         styleOverrides: {
           root: { minHeight: 36, borderRadius: 6, paddingInline: 14 },
           contained: { backgroundImage: 'none' },
-          containedPrimary: { '&:hover': { backgroundColor: dark ? '#8CE6D4' : '#07554F' } },
+          containedPrimary: { '&:hover': { backgroundColor: dark ? '#A9C3FF' : '#1E3F96' } },
           outlined: { borderColor: control },
         },
       },

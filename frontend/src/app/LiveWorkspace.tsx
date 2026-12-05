@@ -1,4 +1,4 @@
-import { Alert, Box, Button, IconButton, MenuItem, Stack, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from '@mui/material';
+import { Alert, Box, Button, Dialog, DialogContent, DialogTitle, Drawer, IconButton, Menu, MenuItem, Stack, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from '@mui/material';
 import DashboardOutlinedIcon from '@mui/icons-material/DashboardOutlined';
 import ViewKanbanOutlinedIcon from '@mui/icons-material/ViewKanbanOutlined';
 import TimelineOutlinedIcon from '@mui/icons-material/TimelineOutlined';
@@ -10,12 +10,12 @@ import ChatBubbleOutlineRoundedIcon from '@mui/icons-material/ChatBubbleOutlineR
 import ExtensionOutlinedIcon from '@mui/icons-material/ExtensionOutlined';
 import AccountTreeOutlinedIcon from '@mui/icons-material/AccountTreeOutlined';
 import MenuIcon from '@mui/icons-material/Menu';
+import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
 import { useQueryClient } from '@tanstack/react-query';
 import { lazy, Suspense, useEffect, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ApiError, write } from '../api/client';
 import { type Actor, type Membership, type Project, type WorkItem, Avatar, can, Feedback, useList, useRecord } from './native';
-import ChevronRightRoundedIcon from '@mui/icons-material/ChevronRightRounded';
 import FactCheckOutlinedIcon from '@mui/icons-material/FactCheckOutlined';
 import WorkHistoryOutlinedIcon from '@mui/icons-material/WorkHistoryOutlined';
 import LogoutRoundedIcon from '@mui/icons-material/LogoutRounded';
@@ -97,17 +97,17 @@ function SignIn({ onSignedIn }: { onSignedIn: (actor: Actor) => void }) {
 }
 
 const navigation = [
-  { id: 'overview', group: 'Home', label: 'Overview', icon: DashboardOutlinedIcon, permission: 'work.read', description: 'A snapshot of your project: what is moving, what is stuck, and where the sprint stands.' },
+  { id: 'overview', group: 'Workspace', label: 'Overview', icon: DashboardOutlinedIcon, permission: 'work.read', description: 'A snapshot of your project: what is moving, what is stuck, and where the sprint stands.' },
   { id: 'my-work', group: 'Workspace', label: 'My Work', icon: EventAvailableOutlinedIcon, permission: 'work.read', description: 'Your assigned items and your own time, check-ins and leave in one place.' },
-  { id: 'actions', group: 'Inbox', label: 'Inbox', icon: NotificationsNoneOutlinedIcon, permission: 'work.read', description: 'Notifications and approvals that are waiting on you.' },
+  { id: 'actions', group: 'Workspace', label: 'Action Center', icon: NotificationsNoneOutlinedIcon, permission: 'work.read', description: 'Notifications and approvals that are waiting on you.' },
   { id: 'chat', group: 'Workspace', label: 'Chat', icon: ChatBubbleOutlineRoundedIcon, permission: 'work.read', description: 'Ask about tickets and sprints in the selected project.' },
   { id: 'work-items', group: 'Delivery', label: 'Work Items', icon: ViewKanbanOutlinedIcon, permission: 'work.read', description: 'Every ticket and action in the project. Drag cards between columns or switch to the list.' },
   { id: 'sprints', group: 'Delivery', label: 'Sprints', icon: TimelineOutlinedIcon, permission: 'work.read', description: 'Pick a sprint to see its progress, burndown, scope and retrospective.' },
   { id: 'repositories', group: 'Delivery', label: 'Repositories', icon: AccountTreeOutlinedIcon, permission: 'work.read', description: 'GitHub repositories connected to the projects you can access.' },
   { id: 'work-entries', group: 'Records', label: 'Work Entries', icon: WorkHistoryOutlinedIcon, permission: 'work.read', description: 'Worklogs, check-ins, attendance and leave — submit new entries and review their approval state.' },
-  { id: 'reviews', group: 'Reviews', label: 'Reviews', icon: RateReviewOutlinedIcon, permission: 'review.read', description: 'Performance review cycles: self reviews, manager feedback and published results.' },
+  { id: 'reviews', group: 'Performance', label: 'Reviews', icon: RateReviewOutlinedIcon, permission: 'review.read', description: 'Performance review cycles: self reviews, manager feedback and published results.' },
   { id: 'history', group: 'Records', label: 'Evidence', icon: FactCheckOutlinedIcon, permission: 'ai.read', description: 'An audit trail of approved work records for this project.' },
-  { id: 'directory', group: 'Admin', label: 'People & Projects', icon: GroupsOutlinedIcon, permission: 'project.manage', description: 'Project members, handovers and — for admins — people, units, projects and roles.' },
+  { id: 'directory', group: 'Settings', label: 'People & Projects', icon: GroupsOutlinedIcon, permission: 'project.manage', description: 'Project members, handovers and — for admins — people, units, projects and roles.' },
   { id: 'integrations', group: 'Settings', label: 'Integrations', icon: ExtensionOutlinedIcon, permission: 'work.read', description: 'Connect GitHub and configure Google Chat.' },
 ];
 
@@ -115,6 +115,11 @@ function Workspace({ actor, logout }: { actor: Actor; logout: () => Promise<void
   const [selectedProject, setSelectedProject] = useState('');
   const [logoutError, setLogoutError] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
+  const [moduleAnchor, setModuleAnchor] = useState<HTMLElement | null>(null);
+  const [openModule, setOpenModule] = useState('');
+  const [profileAnchor, setProfileAnchor] = useState<HTMLElement | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteQuery, setPaletteQuery] = useState('');
   const [chatThreads, setChatThreads] = useState<Record<string, ChatTurn[]>>({});
   const [colorMode, setColorMode] = useState<'system' | 'light' | 'dark'>(() => {
     const saved = localStorage.getItem('acuity-color-mode');
@@ -128,7 +133,9 @@ function Workspace({ actor, logout }: { actor: Actor; logout: () => Promise<void
   const integrationProvider = requestedView === 'github' ? 'github' : workItemId;
   const workItemsMode = new URLSearchParams(location.search).get('view') === 'board' || requestedView === 'board' ? 'board' : 'list';
   const menu = navigation.filter(item => can(actor, item.permission));
+  const modules = [...new Set(menu.map(item => item.group))];
   const currentView = view ? menu.find(item => item.id === view) : menu[0];
+  const paletteItems = menu.filter(item => `${item.group} ${item.label}`.toLowerCase().includes(paletteQuery.trim().toLowerCase()));
   const projects = useList<Project>('/projects', can(actor, 'work.read'));
   const linkedItem = useRecord<WorkItem>(`/work-items/${workItemId}`, !!workItemId && currentView?.id === 'work-items');
   const overviewProject = view === 'overview' ? new URLSearchParams(location.search).get('project') : null;
@@ -136,6 +143,33 @@ function Workspace({ actor, logout }: { actor: Actor; logout: () => Promise<void
   const members = useList<Membership>(`/projects/${project?.id}/memberships`, !!project);
   const manages = !!project && can(actor, 'project.manage') && (actor.roles.includes('ADMIN') ||
     (actor.roles.includes('MANAGER') && members.data?.some(member => member.user_id === actor.userId && member.role === 'manager') === true));
+  const projectScoped = !!currentView && (['overview', 'my-work', 'actions', 'chat', 'work-items', 'sprints', 'work-entries', 'history', 'directory'].includes(currentView.id) || (currentView.id === 'integrations' && integrationProvider === 'github'));
+  const quickActions = [
+    ...(project && can(actor, 'work.write') ? [{ label: 'Create work item', path: '/work-items?create=1' }, { label: 'Log work', path: '/work-entries?kind=worklog' }, { label: 'Check in', path: '/work-entries?kind=checkin' }, { label: 'Request leave', path: '/work-entries?kind=leave' }] : []),
+    ...(project && can(actor, 'work.read') ? [{ label: 'View sprint', path: '/sprints' }, { label: 'Ask about delivery', path: '/chat' }] : []),
+    ...(can(actor, 'review.read') ? [{ label: 'Open reviews', path: '/reviews' }] : []),
+  ];
+  const matchingActions = quickActions.filter(item => item.label.toLowerCase().includes(paletteQuery.trim().toLowerCase()));
+
+  useEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        const target = event.target;
+        if (target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))) return;
+        event.preventDefault();
+        setPaletteOpen(true);
+      }
+    }
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  }, []);
+
+  useEffect(() => {
+    setMenuOpen(false);
+    setModuleAnchor(null);
+    setProfileAnchor(null);
+    setPaletteOpen(false);
+  }, [location.pathname, location.search]);
 
   async function signOut() {
     try { await logout(); }
@@ -174,17 +208,7 @@ function Workspace({ actor, logout }: { actor: Actor; logout: () => Promise<void
 
   return <div className="app-shell">
     <a className="skip-link" href="#workspace-content">Skip to content</a>
-    <aside className={`app-sidebar ${menuOpen ? 'open' : ''}`}>
-      <div className="app-brand"><span className="brand-mark" aria-hidden="true">A</span><span className="brand-name">AcuityFlow<small>Delivery workspace</small></span></div>
-      <nav aria-label="Workspace">{[...new Set(menu.filter(item => item.id !== 'actions').map(item => item.group))].map(group => <div key={group}>
-        <div className="nav-group-label">{group}</div>
-        {menu.filter(item => item.group === group).map(item => <Tooltip key={item.id} title={item.label} placement="right">
-          <button className={`nav-item ${item.id === currentView?.id ? 'active' : ''}`} aria-current={item.id === currentView?.id ? 'page' : undefined} aria-label={item.label} onClick={() => { navigate(`/${item.id}`); setMenuOpen(false); }}><item.icon />{item.label}</button>
-        </Tooltip>)}
-      </div>)}</nav>
-      <div className="sidebar-footer"><Avatar name={actor.name} /><div><Typography variant="subtitle2" component="h6">{actor.name}</Typography><Typography variant="body2" color="text.secondary">{actor.roles.map(role => role[0] + role.slice(1).toLowerCase()).join(' · ')}</Typography></div></div>
-    </aside>
-    <main className="workspace-main">
+    <div className="workspace-main">
       <header className="workspace-topbar">
         <div className="topbar-left">
         <IconButton className="mobile-menu-button" aria-label="Open navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}><MenuIcon /></IconButton>
@@ -193,15 +217,12 @@ function Workspace({ actor, logout }: { actor: Actor; logout: () => Promise<void
         </TextField> : <Typography variant="subtitle2">Workspace</Typography>}
         {currentView && <nav className="crumbs" aria-label="Breadcrumb"><span>{currentView.group}</span><ChevronRightRoundedIcon sx={{ fontSize: 16 }} /><strong>{currentView.label}</strong>{workItemId && <><ChevronRightRoundedIcon sx={{ fontSize: 16 }} /><span>Details</span></>}</nav>}
         </div>
-        <Stack direction="row" alignItems="center" spacing={1}>
-          {can(actor, 'work.read') && <Tooltip title="Inbox"><IconButton aria-label="Inbox" onClick={() => navigate('/actions')}><NotificationsNoneOutlinedIcon /></IconButton></Tooltip>}
-          <TextField select size="small" label="Theme" value={colorMode} onChange={event => selectMode(event.target.value as 'system' | 'light' | 'dark')} sx={{ minWidth: 94 }}>
-            <MenuItem value="system">System</MenuItem><MenuItem value="light">Light</MenuItem><MenuItem value="dark">Dark</MenuItem>
-          </TextField>
-          <Button onClick={signOut} color="inherit" startIcon={<LogoutRoundedIcon />} sx={{ color: 'text.secondary' }}>Sign out</Button>
-        </Stack>
       </header>
-      <div className="workspace-content" id="workspace-content">
+      {currentView && <nav className="contextual-nav" aria-label={`${currentView.group} destinations`}>
+        <span className="contextual-label">{currentView.group}</span>
+        {menu.filter(item => item.group === currentView.group).map(item => <Link key={item.id} to={`/${item.id}`} className={item.id === currentView.id ? 'context-link active' : 'context-link'} aria-current={item.id === currentView.id ? 'page' : undefined}>{item.label}</Link>)}
+      </nav>}
+      <main className="workspace-content" id="workspace-content">
         {currentView?.id !== 'overview' && <div className="page-heading">
           <div>
             <div className="eyebrow">{currentView?.group || 'Workspace'}</div>
@@ -210,7 +231,7 @@ function Workspace({ actor, logout }: { actor: Actor; logout: () => Promise<void
           </div>
           {currentView?.id === 'work-items' && project && !workItemId && <ToggleButtonGroup
             aria-label="Work items view" size="small" exclusive value={workItemsMode}
-            onChange={(_, mode: WorkItemsMode | null) => { if (mode) navigate(workItemsUrl(mode)); }}>
+            onChange={(_, mode: WorkItemsMode | null) => { if (mode) { const params = new URLSearchParams(location.search); if (mode === 'board') params.set('view', 'board'); else params.delete('view'); navigate(`/work-items${params.size ? `?${params}` : ''}`); } }}>
             <ToggleButton value="list">Table</ToggleButton>
             <ToggleButton value="board">Board</ToggleButton>
           </ToggleButtonGroup>}
@@ -221,8 +242,35 @@ function Workspace({ actor, logout }: { actor: Actor; logout: () => Promise<void
         <Suspense fallback={<Feedback loading />}>{page || <Feedback loading={!!currentView && can(actor, 'work.read') && projects.isPending && !projects.isError}>
           <Alert severity={view && !currentView ? 'warning' : 'info'}>{view && !currentView ? 'You do not have access to this page.' : currentView ? 'No projects are available to your account.' : 'Your account has no workspace permissions.'}</Alert>
         </Feedback>}</Suspense>
+      </main>
+    </div>
+    <Menu anchorEl={moduleAnchor} open={!!moduleAnchor} onClose={() => setModuleAnchor(null)}>
+      {menu.filter(item => item.group === openModule).map(item => <MenuItem key={item.id} component={Link} to={`/${item.id}`} selected={item.id === currentView?.id} onClick={() => setModuleAnchor(null)}>{item.label}</MenuItem>)}
+    </Menu>
+    <Menu anchorEl={profileAnchor} open={!!profileAnchor} onClose={() => setProfileAnchor(null)}>
+      <MenuItem disabled>{actor.name}</MenuItem>
+      {can(actor, 'work.read') && <MenuItem component={Link} to="/integrations" onClick={() => setProfileAnchor(null)}>Connections</MenuItem>}
+      {can(actor, 'project.manage') && <MenuItem component={Link} to="/directory" onClick={() => setProfileAnchor(null)}>Administration</MenuItem>}
+      <MenuItem disableRipple sx={{ cursor: 'default' }}><TextField select size="small" label="Theme" value={colorMode} onChange={event => selectMode(event.target.value as 'system' | 'light' | 'dark')} sx={{ minWidth: 180 }}>
+        <MenuItem value="system">System</MenuItem><MenuItem value="light">Light</MenuItem><MenuItem value="dark">Dark</MenuItem>
+      </TextField></MenuItem>
+      <MenuItem onClick={() => { setProfileAnchor(null); void signOut(); }}><LogoutRoundedIcon fontSize="small" sx={{ mr: 1 }} />Sign out</MenuItem>
+    </Menu>
+    <Drawer anchor="left" open={menuOpen} onClose={() => setMenuOpen(false)}>
+      <div className="mobile-modules"><Link className="header-brand" to="/overview" onClick={() => setMenuOpen(false)}><span className="brand-mark" aria-hidden="true">A</span>AcuityFlow</Link>
+        <nav aria-label="All destinations">{modules.map(group => <section key={group}><h2>{group}</h2>{menu.filter(item => item.group === group).map(item => <Link key={item.id} to={`/${item.id}`} aria-current={item.id === currentView?.id ? 'page' : undefined} onClick={() => setMenuOpen(false)}><item.icon fontSize="small" />{item.label}</Link>)}</section>)}</nav>
       </div>
-    </main>
+    </Drawer>
+    <Dialog open={paletteOpen} onClose={() => setPaletteOpen(false)} fullWidth maxWidth="sm" aria-labelledby="command-title">
+      <DialogTitle id="command-title">Go to a destination</DialogTitle>
+      <DialogContent><TextField autoFocus fullWidth size="small" label="Search permitted destinations" value={paletteQuery} onChange={event => setPaletteQuery(event.target.value)} sx={{ mt: 1 }} />
+        <div className="command-results">
+          {paletteItems.map(item => <Link key={item.id} to={`/${item.id}`} onClick={() => { setPaletteOpen(false); setPaletteQuery(''); }}><item.icon fontSize="small" /><span>{item.label}<small>{item.group}</small></span></Link>)}
+          {matchingActions.map(item => <Link key={item.path} to={item.path} onClick={() => { setPaletteOpen(false); setPaletteQuery(''); }}><SearchRoundedIcon fontSize="small" /><span>{item.label}<small>Quick action</small></span></Link>)}
+          {!paletteItems.length && !matchingActions.length && <p>No matching destinations or actions.</p>}
+        </div>
+      </DialogContent>
+    </Dialog>
   </div>;
 }
 

@@ -71,24 +71,28 @@ export default function NativeIntegrations({ actor, project, provider }: { actor
   }
 
   return <Stack spacing={3.5}>
-    {groups.map(group => (
+    {[
+      { id: 'available-integrations', title: 'Available integrations', providers: integrations.filter(item => !('preview' in item)) },
+      { id: 'planned-integrations', title: 'Planned integrations', providers: integrations.filter(item => 'preview' in item) },
+    ].map(group => (
       <Box component="section" key={group.id} aria-labelledby={group.id}>
         <Typography id={group.id} variant="h6" component="h2" sx={{ mb: 1.5 }}>{group.title}</Typography>
         <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(3, minmax(0, 1fr))' } }}>
-          {group.providers.map(({ id, name, icon: Icon, description, ...providerDetails }) => (
-            <Card key={id} variant="outlined">
-              <CardActionArea component={Link} to={'/integrations/' + id} sx={{ height: '100%', p: 2.5 }}>
-                <Stack spacing={1.5} sx={{ height: '100%' }}>
-                  <Stack direction="row" spacing={1.5} alignItems="center">
-                    <Box sx={{ bgcolor: 'action.selected', color: 'primary.main', borderRadius: 2, display: 'grid', placeItems: 'center', width: 42, height: 42, flexShrink: 0 }}><Icon /></Box>
-                    <Typography variant="subtitle1" component="h3" sx={{ flexGrow: 1, fontWeight: 700 }}>{name}</Typography>
-                    {'preview' in providerDetails ? <Chip label="Coming Soon" variant="outlined" size="small" /> : <ArrowForwardOutlinedIcon color="action" fontSize="small" />}
-                  </Stack>
-                  <Typography variant="body2" color="text.secondary">{description}</Typography>
-                </Stack>
-              </CardActionArea>
-            </Card>
-          ))}
+          {group.providers.map(({ id, name, icon: Icon, description, ...providerDetails }) => {
+            const preview = 'preview' in providerDetails;
+            const content = <Stack spacing={1.5} sx={{ height: '100%' }}>
+              <Stack direction="row" spacing={1.5} alignItems="center">
+                <Box sx={{ bgcolor: 'action.selected', color: 'primary.main', borderRadius: 1, display: 'grid', placeItems: 'center', width: 40, height: 40, flexShrink: 0 }}><Icon /></Box>
+                <Typography variant="subtitle1" component="h3" sx={{ flexGrow: 1, fontWeight: 700 }}>{name}</Typography>
+                {preview ? <Chip label="Coming soon" variant="outlined" size="small" /> : <ArrowForwardOutlinedIcon color="action" fontSize="small" />}
+              </Stack>
+              <Typography variant="body2" color="text.secondary">{description}</Typography>
+            </Stack>;
+            return <Card key={id} variant="outlined">{preview
+              ? <Box sx={{ p: 2.5 }}>{content}</Box>
+              : <CardActionArea component={Link} to={'/integrations/' + id} sx={{ height: '100%', p: 2.5 }}>{content}</CardActionArea>}
+            </Card>;
+          })}
         </Box>
       </Box>
     ))}

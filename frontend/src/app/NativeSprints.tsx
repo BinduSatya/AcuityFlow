@@ -412,7 +412,7 @@ function SprintDetails({ sprint, sprints, project, actor, manages }: { sprint: S
       </Tabs>
     </div>
 
-    {tab === 'progress' && <Feedback error={worksheet.error} loading={worksheet.isPending}>{worksheet.data && <BurndownSheet sheet={worksheet.data} sprint={sprint} />}</Feedback>}
+    {tab === 'progress' && <Feedback error={worksheet.error} loading={worksheet.isPending} variant="sprint" onRetry={() => { void worksheet.refetch(); }}>{worksheet.data && <BurndownSheet sheet={worksheet.data} sprint={sprint} />}</Feedback>}
     {tab === 'scope' && <Panel title="Sprint scope" subtitle="Expand an item to see effort and move or re-estimate it." icon={ViewListOutlinedIcon} badge={included.length}>
       {manages && !closed && <Stack component="form" direction={{ xs:'column',sm:'row' }} gap={1} onSubmit={event => {
         event.preventDefault(); change.mutate(async () => { await write(`${path}/items`,'POST',{ item_id:item,initial_minutes:Number(minutes) }); setItem(''); });
@@ -480,7 +480,7 @@ export default function SprintSheets({ actor,project,manages }: { actor: Actor; 
 
     {page === 'sprint' && <>
       {manages && planning && <Panel title="Plan a sprint" subtitle="Name and dates are required. Capacity details can be filled in later." icon={AddRoundedIcon}><Configuration project={project} onCreated={select} /></Panel>}
-      <Feedback error={sprints.error} loading={sprints.isPending}>
+      <Feedback error={sprints.error} loading={sprints.isPending} variant="sprint" onRetry={() => { void sprints.refetch(); }}>
         {sprint ? <>
           <div className="sprint-picker">
             <TextField select size="small" label="Selected sprint" value={sprint.id} onChange={event => select(event.target.value)}>
