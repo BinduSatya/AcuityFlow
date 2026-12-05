@@ -606,6 +606,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
         telemetry={"tracing": False, "metrics": False, "logs": False, "auto_configure": False},
     )
+    from .google_chat import chat_router
+
+    app.include_router(chat_router(config))
     if config.database_url:
         from .relational_files import router as native_files_router
         from .relational_github import native_github_router

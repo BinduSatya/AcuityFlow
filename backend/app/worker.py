@@ -129,6 +129,7 @@ async def run_queue(
 
 
 async def main() -> None:
+    from .google_chat import send_google_chat_notifications
     from .job_queue import JobQueue, PermanentJobError, checkpoint_job
     from .object_storage import build_s3_storage
     from .postgres_store import PostgresStore
@@ -159,6 +160,10 @@ async def main() -> None:
                     with store.pool.connection() as connection:
                         if checkpoint_job(connection, job, job.payload):
                             send_due_checkin_reminders(connection, datetime.now(UTC))
+                case "native_google_chat" if config.google_chat_enabled:
+                    send_google_chat_notifications(store.pool, config)
+                case "native_google_chat":
+                    return
                 case "native_github_poll_due" if github_sync_enabled:
                     from .relational_github_poll import schedule_github_polls
 
@@ -210,6 +215,8 @@ async def main() -> None:
 
         logger.info("Durable job worker started")
         schedule = ("native_checkin_reminders",)
+        if config.google_chat_enabled:
+            schedule += ("native_google_chat",)
         if github_sync_enabled:
             schedule += ("native_github_poll_due",)
         if config.legacy_api_enabled:

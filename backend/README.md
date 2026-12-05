@@ -32,6 +32,23 @@ docker compose run --rm --no-deps migrate python -m scripts.bootstrap_admin \
   --name "Company Admin" --operator "Deploy operator"
 ```
 
+### Google Chat notifications
+
+Use the public HTTPS hostname that routes to the FastAPI service. In Google Cloud Console under Google Chat API → Configuration → Triggers, select **Use a common HTTP endpoint URL for all triggers** and enter:
+
+```text
+https://<public-backend-host>/api/v2/integrations/google-chat/events
+```
+
+1. Set `GOOGLE_CHAT_ENDPOINT_URL` on the API to that exact URL. Save the Google Chat configuration and copy the service account email shown in **Connection settings** to `GOOGLE_CHAT_INVOKER_EMAIL`. This endpoint handles Google Workspace add-on Chat events and verifies a Google ID token with that URL as its audience. [Verify requests from Google Chat](https://developers.google.com/workspace/chat/verify-requests-from-chat)
+2. Create a service account for outbound Chat API calls in the same Google Cloud project as the Chat app. Inject its JSON key as `GOOGLE_CHAT_SERVICE_ACCOUNT_JSON` into the worker through your deployment secrets. The worker uses the `chat.bot` scope. [Authenticate as a Google Chat app](https://developers.google.com/workspace/chat/authenticate-authorize-chat-app)
+3. Give recipients access to the Chat app. Each recipient opens a DM with it and sends a message. The app replies with their numeric Google Chat user ID. Set `GOOGLE_CHAT_USERS` on the worker to a JSON object mapping each employee or manager's AcuityFlow account email to their verified Google Chat ID, for example `{"employee@example.com":"123456789","manager@example.com":"987654321"}`. Workspace-wide installation can also provision the DM, and administrators can look up IDs in the Workspace Directory. Recreate the API and worker containers after changing the mapping so both pick up the new environment. [Find a direct message space](https://developers.google.com/workspace/chat/find-direct-message-in-spaces)
+4. Apply migrations with `alembic upgrade head` and run the standalone `python -m app.worker` process alongside the API. Docker Compose runs both steps and reads the Google Chat settings from the root environment. Set `FRONTEND_ORIGIN` to the app URL so notification links open the workspace. When deploying the API and worker separately, give both processes the same `GOOGLE_CHAT_USERS` mapping.
+
+Mapped employees can ask **“What are my current tickets?”** or **“my tickets”** in a direct message. AcuityFlow returns up to ten of their open assignments, ordered by due date, with status and a link to each ticket.
+
+The worker sends one DM per new ticket assignment. It also reminds the current assignees of unfinished tickets in an active sprint within `GOOGLE_CHAT_SPRINT_DAYS` calendar days of the end date, or earlier if a ticket's planned due date exceeds the sprint end. It uses the project's time zone. During the final `GOOGLE_CHAT_REVIEW_HOURS` before an active review cycle deadline, it reminds each assigned manager whose feedback is still pending. The defaults are 2 days and 48 hours. The worker retries delivery failures and records successful sends in PostgreSQL. To smoke-test delivery, assign an open ticket to a mapped employee and check their DM after the next worker run.
+
 Log in at `POST /api/v2/auth/login`. On native writes, send the `af_native_csrf` cookie value in `X-CSRF-Token`. An Admin creates a department, invites a Manager, assigns the Manager to the department, and creates a project with that Manager as the initial responsible person. The invitation response contains the one-time token for the operator to share privately. Restricted routes recheck the current role grant, capability, and resource scope.
 
 Create a project check-in policy through `PUT /api/v2/projects/{project_id}/checkin-policy`. Use `{"revision":0,"enabled":true,"local_time":"17:00"}` for its first revision. The worker creates deduplicated in-app reminders after the project-local cutoff. Members can read and mark their own notifications through `/api/v2/notifications`.
