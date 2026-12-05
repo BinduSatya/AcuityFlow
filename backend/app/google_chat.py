@@ -13,7 +13,8 @@ from google.auth.transport.urllib3 import Request as GoogleRequest
 from google.oauth2 import id_token, service_account
 from pydantic import ValidationError
 
-from .chat_bedrock import ChatLookup, interpret_chat_question
+from .chat_bedrock import ChatLookup, answer_chat_question, interpret_chat_question
+from .chat_work_data import project_issues, pull_requests, review_status
 from .config import Settings
 from .mail import mail_enabled
 from .relational_mail import enqueue_email
@@ -27,6 +28,9 @@ CURRENT_TICKETS = re.compile(
     r"(?:my (?:(?P<status>current|open|closed|completed|assigned) )?tickets"
     r"|tickets assigned to me)(?: please)?[?.!]*",
     re.IGNORECASE,
+)
+MY_TICKET_COUNT = re.compile(
+    r"how many (?:(?:open|closed|current|assigned) )?tickets do i have[?.!]*", re.IGNORECASE
 )
 TEAM_TICKETS = re.compile(
     r"(?:(?:what are|show(?: me)?|list(?: me)?) )?"
@@ -61,13 +65,10 @@ def _workspace_url(origin: str, path: str) -> str:
     return f"{origin.rstrip('/')}/#/{path.lstrip('/')}"
 
 
-def _current_tickets(request: Request, config: Settings, email: str, *, closed: bool) -> str:
-    from .relational_identity_routes import native_pool
-
-    with native_pool(request).connection() as conn:
-        tickets = conn.execute(
-            """
-            SELECT i.id, i.title, i.status, i.due_date, p.name
+PERSONAL_TICKETS = """
+    WITH assigned AS (
+            SELECT i.id, i.title, i.status, i.due_date, i.created_at, p.name,
+                   i.status IN ('done', 'cancelled') AS is_closed
             FROM people.users u
             JOIN work.work_assignments a ON a.user_id = u.id
             JOIN work.work_items i ON i.id = a.item_id
@@ -75,7 +76,7 @@ def _current_tickets(request: Request, config: Settings, email: str, *, closed: 
             WHERE lower(u.email) = %s AND u.status = 'active'
               AND people.has_permission(u.id, 'work.read')
               AND tstzrange(a.valid_from, a.valid_to, '[)') @> transaction_timestamp()
-              AND i.kind = 'ticket' AND (i.status IN ('done', 'cancelled')) = %s
+              AND i.kind = 'ticket'
               AND (
                   people.has_role(u.id, 'ADMIN', transaction_timestamp())
                   OR EXISTS (
@@ -84,7 +85,20 @@ def _current_tickets(request: Request, config: Settings, email: str, *, closed: 
                         AND tstzrange(m.valid_from, m.valid_to, '[)') @> transaction_timestamp()
                   )
               )
-            ORDER BY i.due_date NULLS LAST, i.created_at DESC, i.id
+    )
+"""
+
+
+def _current_tickets(request: Request, config: Settings, email: str, *, closed: bool) -> str:
+    from .relational_identity_routes import native_pool
+
+    with native_pool(request).connection() as conn:
+        tickets = conn.execute(
+            PERSONAL_TICKETS
+            + """
+            SELECT id, title, status, due_date, name FROM assigned
+            WHERE is_closed = %s
+            ORDER BY due_date NULLS LAST, created_at DESC, id
             LIMIT %s
             """,
             (email, closed, TICKET_LIMIT + 1),
@@ -103,6 +117,21 @@ def _current_tickets(request: Request, config: Settings, email: str, *, closed: 
     if len(tickets) > TICKET_LIMIT:
         lines.append(f"Showing the first {TICKET_LIMIT}. See My Work in AcuityFlow for the rest.")
     return "\n".join(lines)
+
+
+def _ticket_count(request: Request, email: str) -> str:
+    from .relational_identity_routes import native_pool
+
+    with native_pool(request).connection() as conn:
+        opened, closed = conn.execute(
+            PERSONAL_TICKETS
+            + """
+            SELECT count(*) FILTER (WHERE NOT is_closed), count(*) FILTER (WHERE is_closed)
+            FROM assigned
+            """,
+            (email,),
+        ).fetchone()
+    return f"You have {opened + closed} assigned tickets: {opened} open and {closed} closed."
 
 
 def _team_tickets(request: Request, config: Settings, email: str, lookup: ChatLookup) -> str:
@@ -326,6 +355,7 @@ def _project_managers(request: Request, email: str, lookup: ChatLookup) -> str:
 
 def _chat_lookup(question: str) -> ChatLookup | None:
     for pattern, kind in (
+        (MY_TICKET_COUNT, "my_ticket_count"),
         (CURRENT_TICKETS, "my_tickets"),
         (WORKED_TICKETS, "worked_tickets"),
         (TEAM_TICKETS, "team_tickets"),
@@ -350,10 +380,18 @@ def _chat_lookup(question: str) -> ChatLookup | None:
 def _lookup_reply(request: Request, config: Settings, email: str, lookup: ChatLookup) -> str:
     if lookup.kind == "my_tickets":
         return _current_tickets(request, config, email, closed=lookup.status == "closed")
+    if lookup.kind == "my_ticket_count":
+        return _ticket_count(request, email)
     if lookup.kind == "pending_reviews":
         return _pending_reviews(request, email, lookup.project)
     if lookup.kind == "project_manager":
         return _project_managers(request, email, lookup)
+    if lookup.kind == "project_issues":
+        return project_issues(request, config, email, lookup)
+    if lookup.kind in {"pull_requests", "pull_request_reviews"}:
+        return pull_requests(request, config, email, lookup)
+    if lookup.kind == "review_status":
+        return review_status(request, email, lookup)
     return _team_tickets(request, config, email, lookup)
 
 
@@ -404,22 +442,29 @@ def chat_router(config: Settings) -> APIRouter:
                 f"Your Google Chat user ID is {chat_id}."
             )
             lookup = _chat_lookup(query) if len(query) <= 1500 else None
-            if not email and lookup:
+            salutation = query.lower().strip("!?.") in {"hello", "hi", "hey"}
+            if salutation:
+                message = (
+                    "Hi! I can help with AcuityFlow tickets and reviews. "
+                    f"Your Google Chat user ID is {chat_id}."
+                )
+            elif not email and lookup:
                 message = (
                     "Ask your AcuityFlow administrator to link your account. "
                     f"Your Google Chat user ID is {chat_id}."
                 )
             elif email:
                 lookups = [lookup] if lookup else []
-                greeting = query.lower().strip("!?.") in {"hello", "hi", "hey", "help", "my id"}
-                if not greeting and (
+                interpreted = []
+                if query.lower().strip("!?.") not in {"help", "my id"} and (
                     not lookups or re.search(r"\b(?:and|also)\b", query, flags=re.IGNORECASE)
                 ):
-                    lookups = interpret_chat_question(config, query) or lookups
+                    interpreted = interpret_chat_question(config, query)
+                    lookups = interpreted or lookups
                 if lookups:
-                    message = "\n\n".join(
-                        _lookup_reply(request, config, email, lookup) for lookup in lookups
-                    )
+                    facts = [_lookup_reply(request, config, email, lookup) for lookup in lookups]
+                    answer = answer_chat_question(config, query, facts) if interpreted else ""
+                    message = answer or "\n\n".join(facts)
         return {
             "hostAppDataAction": {
                 "chatDataAction": {"createMessageAction": {"message": {"text": message}}}
