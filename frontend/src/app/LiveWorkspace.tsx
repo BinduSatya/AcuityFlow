@@ -19,6 +19,7 @@ import { type Actor, type Membership, type Project, type WorkItem, Avatar, can, 
 import FactCheckOutlinedIcon from '@mui/icons-material/FactCheckOutlined';
 import WorkHistoryOutlinedIcon from '@mui/icons-material/WorkHistoryOutlined';
 import LogoutRoundedIcon from '@mui/icons-material/LogoutRounded';
+import ChevronRightRoundedIcon from '@mui/icons-material/ChevronRightRounded';
 import { Overview, WorkItems, type WorkItemsMode, workItemsUrl } from './NativeWork';
 import { NativeEntries, NativeEvidence } from './NativeEntries';
 import { ActionCenter, MyWork } from './NativeDaily';

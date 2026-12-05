@@ -114,6 +114,11 @@ button { cursor:pointer; }
 
 /* ===== Stat cards ===== */
 .metric-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:16px; }
+.stage-bar { display:flex; height:10px; border-radius:999px; overflow:hidden; background:var(--af-muted); gap:2px; }
+.stage-bar span { background:var(--tone); min-width:6px; }
+.stage-legend { display:flex; flex-wrap:wrap; gap:6px 14px; font-size:12.5px; color:var(--af-secondary); }
+.stage-legend i { display:inline-block; width:9px; height:9px; border-radius:3px; background:var(--tone); margin-right:6px; vertical-align:baseline; }
+.review-tabs { margin-bottom:4px; border-bottom:1px solid var(--af-border); }
 .stat-card { --tone:var(--tone-indigo); position:relative; min-width:0; display:flex; flex-direction:column; gap:14px; padding:20px 22px; border-radius:var(--af-radius); background:var(--af-surface); border:1px solid var(--af-border); box-shadow:var(--af-shadow); transition:transform .18s, box-shadow .18s, border-color .18s; color:inherit; }
 a.stat-card:hover, button.stat-card:hover { transform:translateY(-2px); box-shadow:var(--af-shadow-lift); border-color:color-mix(in srgb,var(--tone) 40%,var(--af-border)); }
 button.stat-card { appearance:none; text-align:left; font:inherit; width:100%; }
