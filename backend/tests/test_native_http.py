@@ -476,6 +476,14 @@ def test_native_work_review_and_private_files():
         assert chat["answer"] == "1 matching ticket in this project."
         chat = call(manager, "POST", chat_path, json={"question": "What is the current sprint?"})
         assert chat["sources"][0]["id"] == sprint["id"]
+        question = {"question": "Give me an overview of all projects"}
+        chat = call(employee, "POST", "/chat", json=question)
+        assert [source["id"] for source in chat["sources"]] == [project["id"]]
+        assert "1 open tickets (0 blocked)" in chat["answer"]
+        assert sprint["name"] in chat["answer"]
+        assert call(employee, "POST", chat_path, json=question) == chat
+        assert call(outsider, "POST", "/chat", json=question)["sources"] == []
+        assert employee.post("/chat", json=question).status_code == 403
 
         call(employee, "POST", item_path + "/comments", 201, json={"body": "Verified."})
         call(
@@ -579,6 +587,18 @@ def test_native_work_review_and_private_files():
         )
         review_path = f"/reviews/{review_id}"
         call(outsider, "GET", review_path, 404)
+        monthly = {"question": f"Show my monthly reviews for {now:%B %Y}"}
+        chat = call(employee, "POST", "/chat", json=monthly)
+        assert [source["id"] for source in chat["sources"]] == [review_id]
+        assert "self-review" in chat["answer"]
+        quarter = (now.month - 1) // 3 + 1
+        quarterly = {"question": f"Quarterly review overview for Q{quarter} {now.year}"}
+        chat = call(manager, "POST", chat_path, json=quarterly)
+        assert [source["id"] for source in chat["sources"]] == [review_id]
+        assert f"monthly reviews for Q{quarter} {now.year}" in chat["answer"]
+        assert call(outsider, "POST", "/chat", json=quarterly)["sources"] == []
+        other_quarter = {"question": f"Show reviews for Q{quarter % 4 + 1} {now.year}"}
+        assert call(employee, "POST", "/chat", json=other_quarter)["sources"] == []
         references = call(employee, "GET", review_path + "/evidence")
         source = next(reference for reference in references if reference["id"] == evidence[0]["id"])
         suggested = call(

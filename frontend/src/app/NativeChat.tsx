@@ -7,18 +7,29 @@ import { Link } from 'react-router-dom';
 import { api } from '../api/client';
 import { type Project, Panel } from './native';
 
-type Source = { id: string; kind: 'ticket' | 'sprint'; title: string; status: string };
+type Source = { id: string; kind: 'ticket' | 'sprint' | 'project' | 'review'; title: string; status: string };
 type Answer = { answer: string; sources: Source[] };
 export type ChatTurn = Answer & { question: string };
 
 const suggestions = [
+  'Give me an overview of all projects',
+  'Show monthly reviews',
+  'Summarize reviews for this quarter',
+];
+const projectSuggestions = [
   'Which tickets are blocked?',
-  'How many tickets are assigned to me?',
   'What is the current sprint?',
 ];
+const sourcePaths: Record<Source['kind'], (id: string) => string> = {
+  ticket: id => `/work-items/${id}`,
+  sprint: id => `/sprints?sprint=${id}`,
+  project: id => `/overview?project=${id}`,
+  review: id => `/reviews?review=${id}`,
+};
 
-export default function NativeChat({ project, turns, onAnswer, onClear }: {
-  project: Project;
+export default function NativeChat({ project, canReadReviews, turns, onAnswer, onClear }: {
+  project?: Project;
+  canReadReviews: boolean;
   turns: ChatTurn[];
   onAnswer: (turn: ChatTurn) => void;
   onClear: () => void;
@@ -45,7 +56,7 @@ export default function NativeChat({ project, turns, onAnswer, onClear }: {
     setPending(question);
     setDraft('');
     try {
-      const result = await api<Answer>(`/projects/${project.id}/chat`, {
+      const result = await api<Answer>(project ? `/projects/${project.id}/chat` : '/chat', {
         method: 'POST', signal: request.signal,
         body: JSON.stringify({ question, previous_question: turns.at(-1)?.question }),
       });
@@ -62,14 +73,15 @@ export default function NativeChat({ project, turns, onAnswer, onClear }: {
     }
   }
 
-  return <Panel title={project.name} icon={ChatBubbleOutlineRoundedIcon}
+  const prompts = canReadReviews ? suggestions : suggestions.slice(0, 1);
+  return <Panel title={project ? project.name : 'Workspace chat'} icon={ChatBubbleOutlineRoundedIcon}
     action={turns.length > 0 && <Button size="small" onClick={() => { onClear(); setError(''); input.current?.focus(); }} disabled={!!pending}>New chat</Button>}>
     <Stack spacing={2.5}>
       <Box className="chat-transcript" role="log" aria-label="Conversation" ref={transcript} aria-busy={!!pending}>
         {!turns.length && !pending && <Stack spacing={2} alignItems="flex-start" className="chat-start">
           <Typography variant="h6">What would you like to know?</Typography>
           <Stack direction="row" flexWrap="wrap" useFlexGap gap={1}>
-            {suggestions.map(question => <Chip key={question} label={question} variant="outlined" onClick={() => void send(question)} />)}
+            {[...prompts, ...(project ? projectSuggestions : [])].map(question => <Chip key={question} label={question} variant="outlined" onClick={() => void send(question)} />)}
           </Stack>
         </Stack>}
         {turns.map((turn, index) => <Stack key={index} spacing={1.5} className="chat-turn">
@@ -79,7 +91,7 @@ export default function NativeChat({ project, turns, onAnswer, onClear }: {
             {turn.sources.length > 0 && <Stack component="nav" aria-label="Sources" direction="row" gap={0.75} flexWrap="wrap" sx={{ mt: 1.5 }}>
               {turn.sources.map(source => <Chip key={source.id} size="small" label={source.title} title={source.title}
                 component={Link} clickable icon={<OpenInNewRoundedIcon />}
-                to={source.kind === 'ticket' ? `/work-items/${source.id}` : `/sprints?sprint=${source.id}`} />)}
+                to={sourcePaths[source.kind](source.id)} />)}
             </Stack>}
           </div>
         </Stack>)}
@@ -87,14 +99,14 @@ export default function NativeChat({ project, turns, onAnswer, onClear }: {
           <Typography className="chat-question"><span className="visually-hidden">You: </span>{pending}</Typography>
           <Stack direction="row" spacing={1} alignItems="center" className="chat-answer" role="status">
             <CircularProgress size={16} aria-hidden="true" />
-            <Typography variant="body2">Checking project records…</Typography>
+            <Typography variant="body2">Checking workspace records…</Typography>
           </Stack>
         </Stack>}
       </Box>
       {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
       <Stack component="form" direction="row" alignItems="flex-end" spacing={1.25}
         onSubmit={event => { event.preventDefault(); void send(draft); }}>
-        <TextField fullWidth multiline minRows={1} maxRows={4} size="small" label="Ask about this project"
+        <TextField fullWidth multiline minRows={1} maxRows={4} size="small" label="Ask about projects or reviews"
           inputRef={input} value={draft} onChange={event => setDraft(event.target.value)}
           slotProps={{ htmlInput: { maxLength: 1500 } }}
           onKeyDown={event => {
