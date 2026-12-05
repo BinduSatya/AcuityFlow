@@ -15,6 +15,9 @@ concurrency:
 
 jobs:
   deploy:
+    if: >-
+      github.repository == 'teambizacuity/hackathon-2026-panchatantra' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/feat/'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -69,11 +72,15 @@ jobs:
                   tar.add(name, arcname=name)
           payload = base64.b64encode(archive.getvalue()).decode('ascii')
           image = shlex.quote(os.environ['IMAGE_URI'])
-          remote = (
+          remote_script = (
               'set -euo pipefail; '
               'cd /home/ubuntu/acuityflow; '
               f'printf %s {shlex.quote(payload)} | base64 -d | tar -xz; '
               f'bash backend/deploy/deploy-ec2.sh {image}'
+          )
+          remote = (
+              'flock -w 900 /var/lock/acuityflow-backend-deploy.lock '
+              f'bash -lc {shlex.quote(remote_script)}'
           )
           pathlib.Path('ssm-parameters.json').write_text(json.dumps({'commands': [remote]}))
           PY

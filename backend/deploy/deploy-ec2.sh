@@ -17,6 +17,10 @@ done
 
 export ACUITY_BACKEND_IMAGE="$image"
 export AWS_REGION=ap-southeast-2
+# This small root disk fills after several image pushes. Keep images used by
+# running containers and the database volumes; old digests remain in ECR.
+sudo docker builder prune --all --force >/dev/null
+sudo docker image prune --all --force >/dev/null
 registry="${image%%/*}"
 aws ecr get-login-password --region "$AWS_REGION" |
     sudo docker login --username AWS --password-stdin "$registry"
@@ -51,6 +55,8 @@ for attempt in 1 2 3 4 5; do
         echo
         "${compose[@]}" ps -a
         echo "Backend ready on attempt $attempt/5"
+        sudo docker image prune --all --force >/dev/null ||
+            echo "Warning: could not prune unused Docker images" >&2
         exit 0
     fi
     echo "Readiness attempt $attempt/5: api=$health worker=$worker_state" >&2
