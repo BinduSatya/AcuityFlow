@@ -28,7 +28,23 @@ aws ecr get-login-password --region "$AWS_REGION" |
 compose=(sudo env "ACUITY_BACKEND_IMAGE=$image" docker compose --env-file backend/.env --env-file .env)
 "${compose[@]}" config --quiet
 "${compose[@]}" pull --quiet migrate api worker
-if ! "${compose[@]}" up --no-build -d db migrate api; then
+if ! "${compose[@]}" up --no-build -d db migrate; then
+    "${compose[@]}" ps -a || true
+    "${compose[@]}" logs --no-color --tail 80 db migrate api worker || true
+    exit 1
+fi
+
+# Wait for migrations before replacing the currently running API. A failed or
+# missing revision must leave the old API container available for recovery.
+migrate_id="$("${compose[@]}" ps -a -q migrate)"
+if [[ -z "$migrate_id" ]] || [[ "$(sudo docker wait "$migrate_id")" != 0 ]]; then
+    echo "Database migration failed; keeping the current API container" >&2
+    "${compose[@]}" ps -a || true
+    "${compose[@]}" logs --no-color --tail 80 db migrate api worker || true
+    exit 1
+fi
+
+if ! "${compose[@]}" up --no-build -d api; then
     "${compose[@]}" ps -a || true
     "${compose[@]}" logs --no-color --tail 80 db migrate api worker || true
     exit 1

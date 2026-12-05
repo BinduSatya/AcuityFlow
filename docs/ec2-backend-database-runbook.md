@@ -13,7 +13,7 @@ Verified on **5 December 2026**. This describes the hackathon deployment that wa
 | Backend | `acuityflow-api-1` healthy; `acuityflow-worker-1` running; latest migration observed: `0011_github_outbound` |
 | HTTPS | Caddy 2.11.9; <https://16-176-130-42.sslip.io/ready> returned HTTP 200 |
 | Frontend integration | `/api/v2/auth/me` returns the expected unauthenticated HTTP 401 through Vercel and directly on EC2; the rewrite is live. `/api/v2/ready` returns 404 because the readiness route is `/ready`, outside the rewritten prefix. |
-| Automatic deployment | The local workflow restricts EC2 deployment to company repository `main` and `feat/*`, but this change is not yet on either remote `main`; the live IAM role still trusts the personal repository. |
+| Automatic deployment | The live IAM role trusts personal and company `main` subjects. The corrected local workflow limits EC2 deployment to company `main`, but that workflow change must be pushed to the remote branches before it takes effect. |
 
 The server had about 2.4 GiB free on its root filesystem and about 229 MiB available memory during verification. There is no swap. These numbers will change as images, logs, and data grow.
 
@@ -179,9 +179,9 @@ Test the SSH tunnel, then test the database connection. DBeaver needs the **priv
 
 ## Deploy code updates
 
-The intended automatic path is [`.github/workflows/deploy-backend.yml`](../.github/workflows/deploy-backend.yml). After the corrected workflow and IAM trust policy are applied, a push to `teambizacuity/hackathon-2026-panchatantra` `main` or `feat/*` builds the backend image on a GitHub runner, pushes it to ECR, and sends an SSM command to EC2. The job skips when the same workflow exists in the personal repository. The host script pulls the image digest, applies migrations, starts the API and worker, and checks `/ready`. See [backend image deployment](ecr-backend-deployment.md) for the current flow and required role trust.
+The intended automatic path is [`.github/workflows/deploy-backend.yml`](../.github/workflows/deploy-backend.yml). After the corrected workflow and IAM trust policy are applied, a push to `teambizacuity/hackathon-2026-panchatantra` `main` builds the backend image on a GitHub runner, pushes it to ECR, and sends an SSM command to EC2. The job skips when the same workflow exists in the personal repository. The host script pulls the image digest, applies migrations, starts the API and worker, and checks `/ready`. See [backend image deployment](ecr-backend-deployment.md) for the current flow and required role trust.
 
-Only code committed to company `main` or `feat/*` is deployed to EC2. The frontend deploys separately when personal repository `main` is pushed to Vercel. A backend push does not redeploy the frontend; changing a Vercel environment variable requires a Vercel redeploy.
+Only code committed to company `main` is deployed to EC2. The frontend deploys separately when personal repository `main` is pushed to Vercel. A backend push does not redeploy the frontend; changing a Vercel environment variable requires a Vercel redeploy.
 
 ## Data persistence and backups
 
@@ -208,6 +208,7 @@ Copy backups off EC2 and test a restore into a **separate** database before rely
 | --- | --- |
 | Public HTTPS fails | Confirm EC2 IP, `sslip.io` DNS resolution, security-group ports 80/443, `sudo systemctl status caddy`, and `/etc/caddy/Caddyfile`. |
 | `/ready` fails on EC2 | Run Compose `ps -a` and `logs --tail 100 api db migrate`; migration must exit 0 before API starts. |
+| `migrate` fails with `Can't locate revision identified by '0016_sprint_operations'` | The database was migrated with `feature/karthik`, while the deployed `main` image lacks `0012_ticket_management`, `0015_merge_ticket_delivery`, and `0016_sprint_operations`. Merge the migration-bearing branch into the deployment branch and redeploy; do not edit or downgrade `alembic_version` to bypass the mismatch. The previous API image can be restarted while waiting for the corrected image. |
 | SSM deployment reports an IPC timeout | Check `/var/log/amazon/ssm/amazon-ssm-agent.log` for the command ID, then check `df -h /` and `sudo docker system df`. On 5 December 2026, command `bd5be4ba-9ae2-4032-841b-b4876a680f97` failed because the root filesystem was full and the SSM worker could not write its result. Removing unused Docker build cache and images restored space without touching containers or database volumes. |
 | GitHub `/api/v2/auth/github/start` returns `GitHub credential encryption is not configured` | Confirm `GITHUB_TOKEN_ENCRYPTION_KEY` is a valid Fernet key in EC2 `backend/.env`, confirm `compose.yaml` passes it to the API, then recreate the API container using both environment files. Also pass `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and the `/api/v2/auth/github/callback` URL. Keep the existing encryption key if users have already linked GitHub accounts. |
 | Vercel `/api/v2/ready` returns 404 | Use `/api/v2/auth/me` to test the rewrite; `/ready` is a backend-root route and `/api/v2/ready` does not exist. A 401 from `/api/v2/auth/me` without a session means the request reached the API. |
