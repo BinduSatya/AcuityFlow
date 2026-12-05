@@ -1,7 +1,28 @@
 import { Alert, Button, Checkbox, FormControlLabel, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { useState } from 'react';
 import { write } from '../api/client';
-import { type Actor, type Membership, type Project, type Sprint, type WorkItem, businessDate, can, display, Feedback, Panel, Status, useChange, useList, useRecord } from './native';
+import { type Actor, type Membership, type Project, type Sprint, type WorkItem, businessDate, can, display, EmptyState, Feedback, Panel, Segmented, Status, statusTone, tone, type Tone, useChange, useList, useRecord } from './native';
+import AccessTimeRoundedIcon from '@mui/icons-material/AccessTimeRounded';
+import BeachAccessOutlinedIcon from '@mui/icons-material/BeachAccessOutlined';
+import CalendarMonthOutlinedIcon from '@mui/icons-material/CalendarMonthOutlined';
+import EditNoteRoundedIcon from '@mui/icons-material/EditNoteRounded';
+import FactCheckOutlinedIcon from '@mui/icons-material/FactCheckOutlined';
+import HowToRegOutlinedIcon from '@mui/icons-material/HowToRegOutlined';
+import MarkEmailReadOutlinedIcon from '@mui/icons-material/MarkEmailReadOutlined';
+import NotificationsNoneOutlinedIcon from '@mui/icons-material/NotificationsNoneOutlined';
+import PieChartOutlineRoundedIcon from '@mui/icons-material/PieChartOutlineRounded';
+import SettingsOutlinedIcon from '@mui/icons-material/SettingsOutlined';
+import WorkHistoryOutlinedIcon from '@mui/icons-material/WorkHistoryOutlined';
+import type { ComponentType } from 'react';
+
+const kindMeta: Record<string, { icon: ComponentType; tone: Tone; label: string }> = {
+  worklog: { icon: AccessTimeRoundedIcon, tone: 'indigo', label: 'Worklog' },
+  checkin: { icon: EditNoteRoundedIcon, tone: 'cyan', label: 'Check-in' },
+  leave: { icon: BeachAccessOutlinedIcon, tone: 'amber', label: 'Leave' },
+  attendance: { icon: HowToRegOutlinedIcon, tone: 'emerald', label: 'Attendance' },
+  allocation: { icon: PieChartOutlineRoundedIcon, tone: 'violet', label: 'Allocation' },
+};
+const metaFor = (kind: string) => kindMeta[kind] || { icon: WorkHistoryOutlinedIcon, tone: 'slate' as Tone, label: display(kind) };
 
 type Entry = { id: string; user_id: string; kind: string; state: string; business_date: string; minutes: number | null; notes: string | null; version: number; project_id: string | null; details: Record<string, string | null> };
 type Policy = { revision: number; enabled: boolean; local_time: string | null };
@@ -25,9 +46,9 @@ function PolicyForm({ policy, path }: { policy: Policy; path: string }) {
 function CheckinPolicy({ project }: { project: Project }) {
   const path = `/projects/${project.id}/checkin-policy`;
   const policy = useRecord<Policy>(path);
-  return <Panel title="Check-in reminders"><Feedback error={policy.error} loading={policy.isPending}>
+  return <details className="disclosure"><summary>Check-in reminders</summary><div style={{ padding: '4px 16px 16px' }}><Feedback error={policy.error} loading={policy.isPending}>
     {policy.data && <PolicyForm key={policy.data.revision} policy={policy.data} path={path} />}
-  </Feedback></Panel>;
+  </Feedback></div></details>;
 }
 
 function EntryForm({ project, manages, members }: { project?: Project; manages: boolean; members: Membership[] }) {
@@ -50,7 +71,7 @@ function EntryForm({ project, manages, members }: { project?: Project; manages: 
   const sprints = useList<Sprint>(`/projects/${project?.id}/sprints`, !!project);
   const projectScoped = !!project && !(kind === 'leave' && companyLeave);
 
-  return <Panel title="Submit work entry">
+  return <Panel title="New entry" subtitle="Choose what you want to record, fill in the details and submit for approval." icon={EditNoteRoundedIcon} collapsible>
     {change.error && <Alert severity="error">{change.error.message}</Alert>}
     <Stack component="form" spacing={2} onSubmit={event => {
       event.preventDefault();
@@ -68,11 +89,10 @@ function EntryForm({ project, manages, members }: { project?: Project; manages: 
         setNotes(''); setCompleted(''); setPlanned(''); setBlockers('');
       });
     }}>
+      <Segmented label="Entry type" value={kind} onChange={value => { setKind(value); setItem(''); setSprint(''); }} options={[
+        ...(project ? ['worklog', 'checkin'] : []), 'leave', 'attendance', ...(project && manages ? ['allocation'] : []),
+      ].map(value => ({ value, label: metaFor(value).label }))} />
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-        <TextField select label="Type" value={kind} onChange={event => { setKind(event.target.value); setItem(''); setSprint(''); }} sx={{ minWidth: 160 }}>
-          <MenuItem value="leave">Leave</MenuItem><MenuItem value="attendance">Attendance</MenuItem>
-          {project && [<MenuItem key="worklog" value="worklog">Worklog</MenuItem>, <MenuItem key="checkin" value="checkin">Check-in</MenuItem>, manages && <MenuItem key="allocation" value="allocation">Allocation</MenuItem>]}
-        </TextField>
         <TextField type="date" label="Business date" value={date} onChange={event => setDate(event.target.value)} required slotProps={{ inputLabel: { shrink: true } }} />
         {!['checkin','attendance'].includes(kind) && <TextField type="number" label="Minutes" value={minutes} onChange={event => setMinutes(event.target.value)} required slotProps={{ htmlInput: { min: 0, max: 1440 } }} />}
       </Stack>
@@ -160,21 +180,21 @@ function EntryActions({ entry, canApprove, canCorrect, canEditLeave }: { entry: 
   const path = `/work-entries/${entry.id}`;
   const history = useList<EntryChange>(`${path}/history`,show);
   const change = useChange();
-  return <Stack gap={1}>
+  return <Stack gap={1} sx={{ mt: 1 }}>
     {change.error && <Alert severity="error">{change.error.message}</Alert>}
-    <Button size="small" onClick={() => setShow(!show)}>{show ? 'Hide changes' : 'Change history'}</Button>
-    {show && <Feedback error={history.error} loading={history.isPending}>{history.data?.map(v => <Typography key={v.id} variant="body2">
-      {display(v.event_type)} ? {v.actor_name} ? {new Date(v.occurred_at).toLocaleString()}{v.reason && ` ? ${v.reason}`}
-      {v.before_data.minutes != null && v.before_data.minutes !== v.after_data.minutes && ` ? ${v.before_data.minutes} ? ${v.after_data.minutes} min`}
-      {v.before_data.business_date && v.before_data.business_date !== v.after_data.business_date && ` ? ${v.before_data.business_date} ? ${v.after_data.business_date}`}
+    <Stack direction="row" gap={1} flexWrap="wrap">
+      {canApprove && <Button size="small" variant="contained" color="success" disabled={change.isPending} onClick={() => change.mutate(() => write(`${path}/decision`,'PATCH',{state:'approved',version:entry.version}))}>Approve</Button>}
+      {canApprove && <Button size="small" variant="outlined" color="error" disabled={change.isPending} onClick={() => setReject(!reject)}>Reject</Button>}
+      {canEditLeave && <Button size="small" onClick={() => setEditingLeave(!editingLeave)}>Edit leave</Button>}
+      <Button size="small" color="inherit" sx={{ color: 'text.secondary' }} onClick={() => setShow(!show)}>{show ? 'Hide changes' : 'Change history'}</Button>
+    </Stack>
+    {show && <Feedback error={history.error} loading={history.isPending}>{history.data?.map(v => <Typography key={v.id} variant="body2" color="text.secondary">
+      {display(v.event_type)} · {v.actor_name} · {new Date(v.occurred_at).toLocaleString()}{v.reason && ` · ${v.reason}`}
+      {v.before_data.minutes != null && v.before_data.minutes !== v.after_data.minutes && ` · ${v.before_data.minutes} → ${v.after_data.minutes} min`}
+      {v.before_data.business_date && v.before_data.business_date !== v.after_data.business_date && ` · ${v.before_data.business_date} → ${v.after_data.business_date}`}
     </Typography>)}</Feedback>}
-    {canApprove && <Stack direction="row" gap={1}>
-      <Button size="small" disabled={change.isPending} onClick={() => change.mutate(() => write(`${path}/decision`,'PATCH',{state:'approved',version:entry.version}))}>Approve</Button>
-      <Button size="small" disabled={change.isPending} onClick={() => setReject(!reject)}>Reject</Button>
-    </Stack>}
     {canApprove && reject && <Stack gap={1}><TextField label="Rejection reason" value={reason} onChange={event => setReason(event.target.value)} />
       <Button disabled={!reason.trim() || change.isPending} onClick={() => change.mutate(() => write(`${path}/decision`,'PATCH',{state:'rejected',version:entry.version,reason}))}>Confirm rejection</Button></Stack>}
-    {canEditLeave && <Button size="small" onClick={() => setEditingLeave(!editingLeave)}>Edit leave</Button>}
     {canEditLeave && editingLeave && <Stack component="form" gap={1} onSubmit={event => {
       event.preventDefault(); change.mutate(() => write(`${path}/leave`,'PATCH',{version:entry.version,business_date:date,minutes:Number(minutes),leave_kind:leaveType}));
     }}>
@@ -188,7 +208,8 @@ function EntryActions({ entry, canApprove, canCorrect, canEditLeave }: { entry: 
     {canCorrect && <Stack component="form" gap={1} onSubmit={event => {
       event.preventDefault(); change.mutate(() => write(`${path}/resubmit`,'POST',{version:entry.version,business_date:date,minutes:Number(minutes),notes}));
     }}>
-      <TextField label="Corrected date" type="date" required value={date} onChange={event => setDate(event.target.value)} slotProps={{inputLabel:{shrink:true}}} />
+      <Typography variant="subtitle2">Correct and resubmit</Typography>
+      <TextField size="small" label="Corrected date" type="date" required value={date} onChange={event => setDate(event.target.value)} slotProps={{inputLabel:{shrink:true}}} />
       <TextField label="Corrected minutes" type="number" required value={minutes} onChange={event => setMinutes(event.target.value)} slotProps={{htmlInput:{min:0,max:1440}}} />
       <TextField label="Corrected description" multiline required value={notes} onChange={event => setNotes(event.target.value)} />
       <Button type="submit" disabled={change.isPending || !notes.trim()}>Resubmit worklog</Button>
@@ -199,32 +220,42 @@ function EntryActions({ entry, canApprove, canCorrect, canEditLeave }: { entry: 
 export function NativeEntries({ actor, project, members, manages, ownOnly = false }: { actor: Actor; project?: Project; members: Membership[]; manages: boolean; ownOnly?: boolean }) {
   const records = useList<Entry>('/work-entries');
   const leaveChange = useChange();
+  const [stateFilter, setStateFilter] = useState('all');
   const visible = records.data?.filter(row => (!ownOnly || row.user_id === actor.userId) && (!project || !row.project_id || row.project_id === project.id));
-  return <Stack spacing={2}>
+  const filtered = visible?.filter(row => stateFilter === 'all' || row.state === stateFilter);
+  return <Stack spacing={3}>
     {can(actor, 'work.write') && <EntryForm key={project?.id || 'company'} project={project} manages={manages} members={members} />}
-    {project && manages && <>
+    {project && manages && <Panel title="Project settings" subtitle="Check-in reminders and business calendars" icon={SettingsOutlinedIcon} collapsible defaultOpen={false}>
       <CheckinPolicy project={project} />
-      <Panel title="Business calendars"><details><summary>Project calendar</summary><CalendarForm project={project} company={false} /></details>
-        {actor.roles.includes('ADMIN') && <details><summary>Company calendar</summary><CalendarForm project={project} company /></details>}</Panel>
-    </>}
-    <Panel title="Work entry history">
+      <details className="disclosure"><summary><CalendarMonthOutlinedIcon fontSize="small" />Project calendar</summary><div style={{ padding: '4px 16px 16px' }}><CalendarForm project={project} company={false} /></div></details>
+      {actor.roles.includes('ADMIN') && <details className="disclosure"><summary><CalendarMonthOutlinedIcon fontSize="small" />Company calendar</summary><div style={{ padding: '4px 16px 16px' }}><CalendarForm project={project} company /></div></details>}
+    </Panel>}
+    <Panel title={ownOnly ? 'My entries' : 'Entry history'} subtitle="Filter by approval state to find what you need." icon={WorkHistoryOutlinedIcon} badge={filtered?.length}
+      action={<Segmented label="Filter by state" value={stateFilter} onChange={setStateFilter} options={['all', 'submitted', 'approved', 'rejected'].map(value => ({
+        value, label: value === 'all' ? 'All' : display(value), count: value === 'all' ? visible?.length : visible?.filter(row => row.state === value).length,
+      }))} />}>
       <Feedback error={records.error} loading={records.isPending}>
-        {!visible?.length && <Typography color="text.secondary">No work entries to display.</Typography>}
-        {visible?.map(row => {
+        {!filtered?.length && <EmptyState icon={WorkHistoryOutlinedIcon} title={stateFilter === 'all' ? 'No work entries yet' : `No ${stateFilter} entries`}>Entries you and your team submit will appear here.</EmptyState>}
+        <div className="list">{filtered?.map(row => {
           const approve = row.state === 'submitted' && row.user_id !== actor.userId && can(actor, 'work.approve') && (row.project_id ? manages : actor.roles.includes('ADMIN'));
           const cancelLeave = row.kind === 'leave' && row.user_id === actor.userId && ['submitted', 'approved'].includes(row.state);
           const name = members.find(member => member.user_id === row.user_id)?.display_name || (row.user_id === actor.userId ? actor.name : row.user_id);
-          return <div className="data-row" key={row.id}><div>
-            <Typography variant="subtitle2">{display(row.kind)} · {row.business_date}</Typography>
-            <Typography variant="body2">{name}{row.minutes != null && ` · ${row.minutes} min`}</Typography>
-            {Object.entries(row.details || {}).filter(([,value]) => value).map(([key,value]) => <Typography variant="body2" key={key}>{display(key)} ? {value}</Typography>)}
-            {row.notes && <Typography sx={{ whiteSpace: 'pre-wrap' }}>{row.notes}</Typography>}
-          </div><Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems="center">
-            <Status value={row.state} />
-            {cancelLeave && <Button size="small" disabled={leaveChange.isPending} onClick={() => leaveChange.mutate(() => write(`/work-entries/${row.id}/cancel`, 'PATCH', { version: row.version }))}>Cancel leave</Button>}
+          const meta = metaFor(row.kind);
+          return <div className="list-row align-top" key={row.id}>
+            <span className="row-icon" style={tone(meta.tone)}><meta.icon /></span>
+            <div className="grow">
+              <Stack direction="row" justifyContent="space-between" gap={1} flexWrap="wrap">
+                <div><div className="title">{meta.label} · {row.business_date}</div>
+                  <div className="sub">{name}{row.minutes != null && ` · ${row.minutes} min`}</div></div>
+                <Stack direction="row" gap={1} alignItems="center"><Status value={row.state} />
+                  {cancelLeave && <Button size="small" color="warning" disabled={leaveChange.isPending} onClick={() => leaveChange.mutate(() => write(`/work-entries/${row.id}/cancel`, 'PATCH', { version: row.version }))}>Cancel leave</Button>}</Stack>
+              </Stack>
+              {Object.entries(row.details || {}).filter(([,value]) => value).map(([key,value]) => <Typography variant="body2" key={key} sx={{ mt: .5 }}><strong>{display(key)}:</strong> {value}</Typography>)}
+              {row.notes && <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', mt: .5 }}>{row.notes}</Typography>}
             <EntryActions key={row.version} entry={row} canEditLeave={row.kind === 'leave' && ['submitted','approved','rejected'].includes(row.state) && (row.user_id === actor.userId || (row.project_id ? manages : actor.roles.includes('ADMIN')))} canApprove={approve} canCorrect={row.kind === 'worklog' && row.state === 'rejected' && row.user_id === actor.userId && can(actor,'work.write')} />
-          </Stack></div>;
-        })}
+            </div>
+          </div>;
+        })}</div>
       </Feedback>
     </Panel>
   </Stack>;
@@ -235,14 +266,23 @@ type Notification = { id: string; subject: string; content: string; scheduled_at
 export function NativeNotifications() {
   const notifications = useList<Notification>('/notifications');
   const change = useChange();
-  return <Panel title="Inbox">
+  const [filter, setFilter] = useState('unread');
+  const unread = notifications.data?.filter(row => !row.read_at) || [];
+  const shown = filter === 'unread' ? unread : notifications.data || [];
+  return <Panel title="Inbox" subtitle="Reminders and updates sent to you" icon={NotificationsNoneOutlinedIcon} badge={unread.length ? `${unread.length} new` : undefined}
+    action={<Segmented label="Inbox filter" value={filter} onChange={setFilter} options={[{ value: 'unread', label: 'Unread', count: unread.length }, { value: 'all', label: 'All', count: notifications.data?.length }]} />}>
     {change.error && <Alert severity="error">{change.error.message}</Alert>}
     <Feedback error={notifications.error} loading={notifications.isPending}>
-      {!notifications.data?.length && <Typography color="text.secondary">No notifications yet.</Typography>}
-      {notifications.data?.map(row => <div className="data-row" key={row.id}><div>
-        <Typography variant="subtitle2">{row.subject}</Typography><Typography>{row.content}</Typography>
-        <Typography variant="body2" color="text.secondary">{new Date(row.scheduled_at).toLocaleString()}</Typography>
-      </div>{row.read_at ? <Status value="read" /> : <Button disabled={change.isPending} onClick={() => change.mutate(() => write(`/notifications/${row.id}/read`, 'PATCH'))}>Mark as read</Button>}</div>)}
+      {!shown.length && <EmptyState icon={MarkEmailReadOutlinedIcon} title={filter === 'unread' ? 'Inbox zero' : 'No notifications yet'}>{filter === 'unread' ? 'You have read everything.' : 'Notifications will appear here.'}</EmptyState>}
+      <div className="list">{shown.map(row => <div className="list-row align-top" key={row.id}>
+        <span className="row-icon" style={tone(row.read_at ? 'slate' : 'indigo')}><NotificationsNoneOutlinedIcon /></span>
+        <div className="grow">
+          <div className="title wrap" style={{ fontWeight: row.read_at ? 500 : 650 }}>{row.subject}</div>
+          <Typography variant="body2" sx={{ mt: .5, whiteSpace: 'pre-wrap' }}>{row.content}</Typography>
+          <Typography variant="caption" color="text.secondary">{new Date(row.scheduled_at).toLocaleString()}</Typography>
+        </div>
+        {row.read_at ? <Status value="read" /> : <Button size="small" disabled={change.isPending} onClick={() => change.mutate(() => write(`/notifications/${row.id}/read`, 'PATCH'))}>Mark as read</Button>}
+      </div>)}</div>
     </Feedback>
   </Panel>;
 }
@@ -254,13 +294,26 @@ type Evidence = {
 
 export function NativeEvidence({ project }: { project?: Project }) {
   const records = useList<Evidence>(project ? `/evidence?project_id=${project.id}` : '/evidence');
-  return <Panel title="Approved work evidence">
+  const [kind, setKind] = useState('all');
+  const day = (record: Evidence) => record.content.business_date || new Date(record.occurred_at).toLocaleDateString('en-CA');
+  const kinds = [...new Set(records.data?.map(record => record.content.kind || record.source_kind) || [])];
+  const shown = (records.data || []).filter(record => kind === 'all' || (record.content.kind || record.source_kind) === kind).sort((a, b) => day(b).localeCompare(day(a)));
+  const totalMinutes = shown.reduce((sum, record) => sum + (record.content.minutes || 0), 0);
+  return <Panel title="Approved work evidence" subtitle={`${shown.length} records${totalMinutes ? ` · ${Math.round(totalMinutes / 6) / 10} h logged` : ''}, newest first`} icon={FactCheckOutlinedIcon}
+    action={kinds.length > 1 ? <Segmented label="Record type" value={kind} onChange={setKind} options={[{ value: 'all', label: 'All' }, ...kinds.map(value => ({ value, label: metaFor(value).label }))]} /> : undefined}>
     <Feedback error={records.error} loading={records.isPending}>
-      {!records.data?.length && <Typography color="text.secondary">No evidence records are available.</Typography>}
-      {records.data?.map(record => <div className="data-row" key={record.id}><div>
-        <Typography variant="subtitle2">{display(record.content.kind || record.source_kind)}</Typography>
-        <Typography variant="body2">{record.content.business_date || new Date(record.occurred_at).toLocaleDateString()}{record.content.minutes != null && ` · ${record.content.minutes} min`}</Typography>
-      </div><Typography variant="body2" color="text.secondary">Revision {record.source_revision}</Typography></div>)}
+      {!shown.length && <EmptyState icon={FactCheckOutlinedIcon} title="No evidence records yet">Approved worklogs and other entries are recorded here as an audit trail.</EmptyState>}
+      {!!shown.length && <div className="timeline">{shown.map((record, index) => {
+        const meta = metaFor(record.content.kind || record.source_kind);
+        return <div key={record.id}>
+          {(index === 0 || day(shown[index - 1]) !== day(record)) && <div className="timeline-day">{day(record)}</div>}
+          <div className="list-row">
+            <span className="row-icon" style={tone(meta.tone)}><meta.icon /></span>
+            <span className="grow"><div className="title">{meta.label}</div><div className="sub">{record.content.minutes != null ? `${record.content.minutes} min` : display(record.source_kind)}</div></span>
+            <span className="pill num">rev {record.source_revision}</span>
+          </div>
+        </div>;
+      })}</div>}
     </Feedback>
   </Panel>;
 }

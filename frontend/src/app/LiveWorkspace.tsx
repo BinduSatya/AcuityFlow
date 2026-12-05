@@ -15,7 +15,11 @@ import { useQueryClient } from '@tanstack/react-query';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ApiError, write } from '../api/client';
-import { type Actor, type Membership, type Project, type WorkItem, can, Feedback, useList, useRecord } from './native';
+import { type Actor, type Membership, type Project, type WorkItem, Avatar, can, Feedback, useList, useRecord } from './native';
+import ChevronRightRoundedIcon from '@mui/icons-material/ChevronRightRounded';
+import FactCheckOutlinedIcon from '@mui/icons-material/FactCheckOutlined';
+import WorkHistoryOutlinedIcon from '@mui/icons-material/WorkHistoryOutlined';
+import LogoutRoundedIcon from '@mui/icons-material/LogoutRounded';
 import { Overview, WorkItems, type WorkItemsMode, workItemsUrl } from './NativeWork';
 import { NativeEntries, NativeEvidence } from './NativeEntries';
 import { ActionCenter, MyWork } from './NativeDaily';
@@ -69,10 +73,12 @@ function SignIn({ onSignedIn }: { onSignedIn: (actor: Actor) => void }) {
   return <main className="login-shell">
     <aside className="login-aside">
       <Stack direction="row" spacing={1.5} alignItems="center"><span className="brand-mark" aria-hidden="true">A</span><Typography variant="h6">AcuityFlow</Typography></Stack>
-      <Typography className="login-description" variant="h4">Work, delivery, and reviews in one workspace.</Typography>
+      <div><Typography className="login-description" variant="h4">Work, delivery, and reviews in one workspace.</Typography>
+        <p className="login-tagline">Plan sprints, track tickets, log time and run reviews — with a clear view of what needs you today.</p></div>
     </aside>
     <div className="login-content"><Stack className="login-form" spacing={2.5} component="form" onSubmit={event => { event.preventDefault(); void submit(); }}>
-      <Typography variant="h4" component="h1">{mode === 'login' ? 'Sign in' : mode === 'invite' ? 'Accept invitation' : 'Reset password'}</Typography>
+      <div><Typography variant="h4" component="h1">{mode === 'login' ? 'Welcome back' : mode === 'invite' ? 'Accept invitation' : 'Reset password'}</Typography>
+        <Typography color="text.secondary" sx={{ mt: 0.5 }}>{mode === 'login' ? 'Sign in to continue to your workspace.' : 'Paste your token and choose a new password.'}</Typography></div>
       {error && <Alert severity="error">{error}</Alert>}
       {notice && <Alert severity="success">{notice}</Alert>}
       {mode === 'login' ? <TextField type="email" label="Email" autoComplete="username" value={email} onChange={event => setEmail(event.target.value)} required />
@@ -90,23 +96,30 @@ function SignIn({ onSignedIn }: { onSignedIn: (actor: Actor) => void }) {
 }
 
 const navigation = [
-  { id: 'overview', label: 'Overview', icon: DashboardOutlinedIcon, permission: 'work.read' },
-  { id: 'my-work', label: 'My Work', icon: EventAvailableOutlinedIcon, permission: 'work.read' },
-  { id: 'actions', label: 'Action Center', icon: NotificationsNoneOutlinedIcon, permission: 'work.read' },
-  { id: 'repositories', label: 'Repositories', icon: AccountTreeOutlinedIcon, permission: 'work.read' },
-  { id: 'sprints', label: 'Sprints', icon: TimelineOutlinedIcon, permission: 'work.read' },
-  { id: 'work-items', label: 'Work Items', icon: ViewKanbanOutlinedIcon, permission: 'work.read' },
-  { id: 'work-entries', label: 'Work Entries', icon: EventAvailableOutlinedIcon, permission: 'work.read' },
-  { id: 'reviews', label: 'Reviews', icon: RateReviewOutlinedIcon, permission: 'review.read' },
-  { id: 'history', label: 'Evidence', icon: TimelineOutlinedIcon, permission: 'ai.read' },
-  { id: 'directory', label: 'People & Projects', icon: GroupsOutlinedIcon, permission: 'project.manage' },
-  { id: 'github', label: 'GitHub', icon: SyncOutlinedIcon, permission: 'work.read' },
+  { id: 'overview', group: 'Workspace', label: 'Overview', icon: DashboardOutlinedIcon, permission: 'work.read', description: 'A snapshot of your project: what is moving, what is stuck, and where the sprint stands.' },
+  { id: 'my-work', group: 'Workspace', label: 'My Work', icon: EventAvailableOutlinedIcon, permission: 'work.read', description: 'Your assigned items and your own time, check-ins and leave in one place.' },
+  { id: 'actions', group: 'Workspace', label: 'Action Center', icon: NotificationsNoneOutlinedIcon, permission: 'work.read', description: 'Notifications and approvals that are waiting on you.' },
+  { id: 'work-items', group: 'Delivery', label: 'Work Items', icon: ViewKanbanOutlinedIcon, permission: 'work.read', description: 'Every ticket and action in the project. Drag cards between columns or switch to the list.' },
+  { id: 'sprints', group: 'Delivery', label: 'Sprints', icon: TimelineOutlinedIcon, permission: 'work.read', description: 'Pick a sprint to see its progress, burndown, scope and retrospective.' },
+  { id: 'repositories', group: 'Delivery', label: 'Repositories', icon: AccountTreeOutlinedIcon, permission: 'work.read', description: 'GitHub repositories connected to the projects you can access.' },
+  { id: 'work-entries', group: 'Records', label: 'Work Entries', icon: WorkHistoryOutlinedIcon, permission: 'work.read', description: 'Worklogs, check-ins, attendance and leave — submit new entries and review their approval state.' },
+  { id: 'reviews', group: 'Records', label: 'Reviews', icon: RateReviewOutlinedIcon, permission: 'review.read', description: 'Performance review cycles: self reviews, manager feedback and published results.' },
+  { id: 'history', group: 'Records', label: 'Evidence', icon: FactCheckOutlinedIcon, permission: 'ai.read', description: 'An audit trail of approved work records for this project.' },
+  { id: 'directory', group: 'Admin', label: 'People & Projects', icon: GroupsOutlinedIcon, permission: 'project.manage', description: 'Project members, handovers and — for admins — people, units, projects and roles.' },
+  { id: 'github', group: 'Admin', label: 'GitHub', icon: SyncOutlinedIcon, permission: 'work.read', description: 'Connect GitHub and sync issues and pull requests.' },
 ];
 
 function Workspace({ actor, logout }: { actor: Actor; logout: () => Promise<void> }) {
   const [selectedProject, setSelectedProject] = useState('');
   const [logoutError, setLogoutError] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
+  const [collapsedNav, setCollapsedNav] = useState(() => window.matchMedia('(max-width:1050px) and (min-width:761px)').matches);
+  useEffect(() => {
+    const query = window.matchMedia('(max-width:1050px) and (min-width:761px)');
+    const update = () => setCollapsedNav(query.matches);
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
   const [colorMode, setColorMode] = useState<'light' | 'dark'>(() => document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
   const location = useLocation();
   const navigate = useNavigate();
@@ -155,31 +168,43 @@ function Workspace({ actor, logout }: { actor: Actor; logout: () => Promise<void
 
   return <div className="app-shell">
     <aside className={`app-sidebar ${menuOpen ? 'open' : ''}`}>
-      <div className="app-brand"><span className="brand-mark" aria-hidden="true">A</span><span className="brand-name">AcuityFlow</span></div>
-      <nav aria-label="Workspace">{menu.map(item => <button key={item.id} className={`nav-item ${item.id === currentView?.id ? 'active' : ''}`} aria-current={item.id === currentView?.id ? 'page' : undefined} onClick={() => { navigate(`/${item.id}`); setMenuOpen(false); }}><item.icon />{item.label}</button>)}</nav>
-      <div className="sidebar-footer"><Typography variant="subtitle2">{actor.name}</Typography><Typography variant="body2" color="text.secondary">{actor.roles.join(', ')}</Typography></div>
+      <div className="app-brand"><span className="brand-mark" aria-hidden="true">A</span><span className="brand-name">AcuityFlow<small>Delivery workspace</small></span></div>
+      <nav aria-label="Workspace">{[...new Set(menu.map(item => item.group))].map(group => <div key={group}>
+        <div className="nav-group-label">{group}</div>
+        {menu.filter(item => item.group === group).map(item => <Tooltip key={item.id} title={item.label} placement="right" disableHoverListener={!collapsedNav}>
+          <button className={`nav-item ${item.id === currentView?.id ? 'active' : ''}`} aria-current={item.id === currentView?.id ? 'page' : undefined} aria-label={item.label} onClick={() => { navigate(`/${item.id}`); setMenuOpen(false); }}><item.icon />{item.label}</button>
+        </Tooltip>)}
+      </div>)}</nav>
+      <div className="sidebar-footer"><Avatar name={actor.name} /><div><Typography variant="subtitle2" component="h6">{actor.name}</Typography><Typography variant="body2" color="text.secondary">{actor.roles.map(role => role[0] + role.slice(1).toLowerCase()).join(' · ')}</Typography></div></div>
     </aside>
     <main className="workspace-main">
       <header className="workspace-topbar">
+        <div className="topbar-left">
         <IconButton className="mobile-menu-button" aria-label="Open navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}><MenuIcon /></IconButton>
         {view === 'repositories' ? <Typography variant="subtitle2">All permitted repositories</Typography> : project ? <TextField select size="small" label="Project" value={project.id} onChange={event => { setSelectedProject(event.target.value); if (workItemId) navigate(view === 'work-items' ? workItemsUrl(workItemsMode) : `/${currentView?.id}`); }} sx={{ minWidth: 200 }}>
           {projects.data?.map(row => <MenuItem key={row.id} value={row.id}>{row.name}</MenuItem>)}
         </TextField> : <Typography variant="subtitle2">Workspace</Typography>}
+        {currentView && <nav className="crumbs" aria-label="Breadcrumb"><span>{currentView.group}</span><ChevronRightRoundedIcon sx={{ fontSize: 16 }} /><strong>{currentView.label}</strong>{workItemId && <><ChevronRightRoundedIcon sx={{ fontSize: 16 }} /><span>Details</span></>}</nav>}
+        </div>
         <Stack direction="row" alignItems="center" spacing={1}>
           <Tooltip title={colorMode === 'dark' ? 'Use light theme' : 'Use dark theme'}><IconButton aria-label={colorMode === 'dark' ? 'Use light theme' : 'Use dark theme'} onClick={toggleMode}>{colorMode === 'dark' ? <LightModeOutlinedIcon /> : <DarkModeOutlinedIcon />}</IconButton></Tooltip>
-          <Button onClick={signOut}>Sign out</Button>
+          <Button onClick={signOut} color="inherit" startIcon={<LogoutRoundedIcon />} sx={{ color: 'text.secondary' }}>Sign out</Button>
         </Stack>
       </header>
       <div className="workspace-content">
-        <div className="page-heading">
-          <Typography component="h1" variant="h4">{currentView?.label || 'Workspace'}</Typography>
+        {currentView?.id !== 'overview' && <div className="page-heading">
+          <div>
+            <div className="eyebrow">{currentView?.group || 'Workspace'}</div>
+            <Typography component="h1" variant="h4">{currentView?.label || 'Workspace'}</Typography>
+            {currentView && !workItemId && <div className="page-sub">{currentView.description}</div>}
+          </div>
           {currentView?.id === 'work-items' && project && !workItemId && <ToggleButtonGroup
             aria-label="Work items view" size="small" exclusive value={workItemsMode}
             onChange={(_, mode: WorkItemsMode | null) => { if (mode) navigate(workItemsUrl(mode)); }}>
             <ToggleButton value="board">Kanban</ToggleButton>
             <ToggleButton value="list">List</ToggleButton>
           </ToggleButtonGroup>}
-        </div>
+        </div>}
         {logoutError && <Alert severity="error">{logoutError}</Alert>}
         {projects.error && <Alert severity="error">{projects.error.message}</Alert>}
         {members.error && <Alert severity="error">{members.error.message}</Alert>}

@@ -2,7 +2,11 @@ import { Alert, Button, Chip, LinearProgress, Stack, Tab, Tabs, TextField, Typog
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { write } from '../api/client';
-import { Feedback, Panel, display, useChange, useRecord } from './native';
+import { EmptyState, Feedback, Panel, display, useChange, useRecord } from './native';
+import AutoAwesomeOutlinedIcon from '@mui/icons-material/AutoAwesomeOutlined';
+import BoltRoundedIcon from '@mui/icons-material/BoltRounded';
+import SummarizeOutlinedIcon from '@mui/icons-material/SummarizeOutlined';
+import SendRoundedIcon from '@mui/icons-material/SendRounded';
 
 type Flag = 'blocked' | 'delayed' | 'over_estimate' | 'stale';
 type ProgressTicket = {
@@ -58,14 +62,16 @@ function SprintBlock({ block }: { block: Block }) {
   const done = block.tickets.filter(t => t.status === 'done').length;
   const behind = burn.ideal_remaining_minutes != null && burn.actual_remaining_minutes > burn.ideal_remaining_minutes;
   const tabs = ['Consolidated tickets', 'Team members', 'Ticket progress', `Needs attention (${block.attention.length})`];
-  return <details open>
-    <summary><strong>{block.project_name}</strong> · {block.sprint_name} · {block.start_date} to {block.end_date}{block.scope === 'own' && ' · showing your work'}</summary>
-    <Stack gap={1.5} sx={{ mt: 1.5 }}>
-      <Typography variant="body2">
-        {done} of {block.tickets.length} {block.scope === 'own' ? 'of your ' : ''}tickets done · {hours(burn.burned_minutes)} burned of {hours(burn.estimated_minutes)} estimated · {hours(burn.available_minutes)} available ·
-        {burn.ideal_remaining_minutes != null && <> ideal remaining today {hours(burn.ideal_remaining_minutes)}, actual {hours(burn.actual_remaining_minutes)}{' '}
-          <Chip size="small" variant="outlined" color={behind ? 'warning' : 'success'} label={behind ? 'Behind plan' : 'On or ahead of plan'} /></>}
-      </Typography>
+  return <Panel collapsible icon={BoltRoundedIcon} title={`${block.project_name} · ${block.sprint_name}`}
+    subtitle={`${block.start_date} → ${block.end_date}${block.scope === 'own' ? ' · showing your work' : ''}`}
+    action={burn.ideal_remaining_minutes != null ? <Chip size="small" color={behind ? 'warning' : 'success'} variant="outlined" label={behind ? 'Behind plan' : 'On track'} /> : undefined}>
+    <Stack gap={2}>
+      <div className="kpis">
+        <div className="kpi"><div className="k">{block.scope === 'own' ? 'Your tickets done' : 'Tickets done'}</div><div className="v num">{done}<small>/ {block.tickets.length}</small></div></div>
+        <div className="kpi"><div className="k">Burned</div><div className="v num">{hours(burn.burned_minutes)}<small>of {hours(burn.estimated_minutes)}</small></div></div>
+        <div className="kpi"><div className="k">Available</div><div className="v num">{hours(burn.available_minutes)}</div></div>
+        {burn.ideal_remaining_minutes != null && <div className={`kpi${behind ? ' warn' : ''}`}><div className="k">Remaining (actual / ideal)</div><div className="v num">{hours(burn.actual_remaining_minutes)}<small>/ {hours(burn.ideal_remaining_minutes)}</small></div></div>}
+      </div>
       <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="scrollable" aria-label={`${block.project_name} sprint views`}>{tabs.map(t => <Tab key={t} label={t} />)}</Tabs>
       {tab === 0 && <Grid columns={['Ticket', 'Category', 'Status', 'Owners', 'Last updated']} rows={block.consolidated.map(t => [
         <Stack direction="row" gap={1} alignItems="center">{ticketLink(t)}{block.scope === 'own' && t.mine && <Chip size="small" label="Mine" />}</Stack>,
@@ -79,19 +85,19 @@ function SprintBlock({ block }: { block: Block }) {
         ticketLink(t), flags(t), t.owners.join(', '), `${hours(t.burned_minutes)} / ${hours(t.estimated_minutes)}`, when(t.last_update),
       ])} />}
     </Stack>
-  </details>;
+  </Panel>;
 }
 
 function DailySummary() {
   const [show, setShow] = useState(false);
   const summaries = useRecord<Summary[]>('/sprint-progress/summary', show);
-  return <Stack gap={1}>
-    <Button sx={{ alignSelf: 'flex-start' }} onClick={() => setShow(!show)}>{show ? 'Hide' : 'Preview'} today's sprint summary</Button>
+  return <Panel title="Today's sprint summary" subtitle="The daily report project managers receive" icon={SummarizeOutlinedIcon}
+    action={<Button size="small" variant={show ? 'text' : 'outlined'} onClick={() => setShow(!show)}>{show ? 'Hide' : 'Preview'}</Button>}>
     {show && <Feedback error={summaries.error} loading={summaries.isPending}>
-      {summaries.data?.map(s => <pre key={s.sprint_id} style={{ whiteSpace: 'pre-wrap', margin: 0, padding: 12, border: '1px solid var(--af-border)', borderRadius: 8, fontFamily: 'inherit', fontSize: 13 }}>{s.text}</pre>)}
-      <Typography variant="body2">Project managers receive this report every working day through Microsoft Teams, or by email when Teams is not configured or fails.</Typography>
+      {summaries.data?.map(s => <pre key={s.sprint_id} style={{ whiteSpace: 'pre-wrap', margin: 0, padding: 16, border: '1px solid var(--af-border)', borderRadius: 12, background: 'var(--af-surface-2)', fontFamily: 'inherit', fontSize: 13, lineHeight: 1.6 }}>{s.text}</pre>)}
     </Feedback>}
-  </Stack>;
+    <Typography variant="body2" color="text.secondary">Sent every working day through Microsoft Teams, or by email when Teams is not configured or fails.</Typography>
+  </Panel>;
 }
 
 function Ask() {
@@ -100,30 +106,29 @@ function Ask() {
   const change = useChange();
   const samples = ['Which tickets are blocked or overdue?', 'What has had no update recently?', 'Are we on track with the burndown?', 'How are my tickets doing?', 'Give me the daily summary'];
   const ask = (text: string) => { setQuestion(text); change.mutate(async () => setAnswer(await write<Answer>('/sprint-progress/query', 'POST', { question: text }))); };
-  return <Stack gap={1}>
-    <Typography variant="subtitle2">Ask about sprint progress</Typography>
-    <Stack direction="row" gap={1} flexWrap="wrap">{samples.map(s => <Chip key={s} label={s} onClick={() => ask(s)} variant="outlined" />)}</Stack>
+  return <Panel title="Ask about sprint progress" subtitle="Ask in plain language or tap a suggestion" icon={AutoAwesomeOutlinedIcon}>
+    <Stack direction="row" gap={1} flexWrap="wrap">{samples.map(s => <Chip key={s} label={s} onClick={() => ask(s)} variant="outlined" color="primary" />)}</Stack>
     <Stack component="form" direction={{ xs: 'column', sm: 'row' }} gap={1} onSubmit={e => { e.preventDefault(); ask(question); }}>
       <TextField fullWidth size="small" label="Question" placeholder="How is Renu doing on MS 225?" value={question} onChange={e => setQuestion(e.target.value)} />
-      <Button type="submit" variant="contained" disabled={!question.trim() || change.isPending}>Ask</Button>
+      <Button type="submit" variant="contained" endIcon={<SendRoundedIcon />} disabled={!question.trim() || change.isPending}>Ask</Button>
     </Stack>
     {change.error && <Alert severity="error">{change.error.message}</Alert>}
-    {answer && <Stack gap={1}>
+    {answer && <Stack gap={1.5} sx={{ p: 2, borderRadius: 3, border: '1px solid var(--af-border)', background: 'var(--af-surface-2)' }}>
       <Typography sx={{ whiteSpace: 'pre-wrap' }}>{answer.answer}</Typography>
       {!!answer.members?.length && <MemberGrid members={answer.members} project />}
       {!!answer.tickets?.length && <Grid columns={['Ticket', 'Status', 'Owners', 'Flags']} rows={answer.tickets.map(t => [ticketLink(t), display(t.status), t.owners.join(', '), flags(t)])} />}
     </Stack>}
-  </Stack>;
+  </Panel>;
 }
 
 export function ActiveSprintProgress() {
   const records = useRecord<Block[]>('/sprint-progress');
-  return <Panel title="Active sprint progress">
+  return <Stack gap={2.5}>
+    <Ask />
     <Feedback error={records.error} loading={records.isPending}>
-      {!records.data?.length && <Typography>No active sprints in your scope.</Typography>}
+      {!records.data?.length && <EmptyState icon={BoltRoundedIcon} title="No active sprints in your scope" />}
       {records.data?.map(block => <SprintBlock key={block.sprint_id} block={block} />)}
     </Feedback>
     <DailySummary />
-    <Ask />
-  </Panel>;
+  </Stack>;
 }
