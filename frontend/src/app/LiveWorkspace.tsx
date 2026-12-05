@@ -10,8 +10,6 @@ import ChatBubbleOutlineRoundedIcon from '@mui/icons-material/ChatBubbleOutlineR
 import ExtensionOutlinedIcon from '@mui/icons-material/ExtensionOutlined';
 import AccountTreeOutlinedIcon from '@mui/icons-material/AccountTreeOutlined';
 import MenuIcon from '@mui/icons-material/Menu';
-import DarkModeOutlinedIcon from '@mui/icons-material/DarkModeOutlined';
-import LightModeOutlinedIcon from '@mui/icons-material/LightModeOutlined';
 import { useQueryClient } from '@tanstack/react-query';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -99,18 +97,18 @@ function SignIn({ onSignedIn }: { onSignedIn: (actor: Actor) => void }) {
 }
 
 const navigation = [
-  { id: 'overview', group: 'Workspace', label: 'Overview', icon: DashboardOutlinedIcon, permission: 'work.read', description: 'A snapshot of your project: what is moving, what is stuck, and where the sprint stands.' },
+  { id: 'overview', group: 'Home', label: 'Overview', icon: DashboardOutlinedIcon, permission: 'work.read', description: 'A snapshot of your project: what is moving, what is stuck, and where the sprint stands.' },
   { id: 'my-work', group: 'Workspace', label: 'My Work', icon: EventAvailableOutlinedIcon, permission: 'work.read', description: 'Your assigned items and your own time, check-ins and leave in one place.' },
-  { id: 'actions', group: 'Workspace', label: 'Action Center', icon: NotificationsNoneOutlinedIcon, permission: 'work.read', description: 'Notifications and approvals that are waiting on you.' },
+  { id: 'actions', group: 'Inbox', label: 'Inbox', icon: NotificationsNoneOutlinedIcon, permission: 'work.read', description: 'Notifications and approvals that are waiting on you.' },
   { id: 'chat', group: 'Workspace', label: 'Chat', icon: ChatBubbleOutlineRoundedIcon, permission: 'work.read', description: 'Ask about tickets and sprints in the selected project.' },
   { id: 'work-items', group: 'Delivery', label: 'Work Items', icon: ViewKanbanOutlinedIcon, permission: 'work.read', description: 'Every ticket and action in the project. Drag cards between columns or switch to the list.' },
   { id: 'sprints', group: 'Delivery', label: 'Sprints', icon: TimelineOutlinedIcon, permission: 'work.read', description: 'Pick a sprint to see its progress, burndown, scope and retrospective.' },
   { id: 'repositories', group: 'Delivery', label: 'Repositories', icon: AccountTreeOutlinedIcon, permission: 'work.read', description: 'GitHub repositories connected to the projects you can access.' },
   { id: 'work-entries', group: 'Records', label: 'Work Entries', icon: WorkHistoryOutlinedIcon, permission: 'work.read', description: 'Worklogs, check-ins, attendance and leave — submit new entries and review their approval state.' },
-  { id: 'reviews', group: 'Records', label: 'Reviews', icon: RateReviewOutlinedIcon, permission: 'review.read', description: 'Performance review cycles: self reviews, manager feedback and published results.' },
+  { id: 'reviews', group: 'Reviews', label: 'Reviews', icon: RateReviewOutlinedIcon, permission: 'review.read', description: 'Performance review cycles: self reviews, manager feedback and published results.' },
   { id: 'history', group: 'Records', label: 'Evidence', icon: FactCheckOutlinedIcon, permission: 'ai.read', description: 'An audit trail of approved work records for this project.' },
   { id: 'directory', group: 'Admin', label: 'People & Projects', icon: GroupsOutlinedIcon, permission: 'project.manage', description: 'Project members, handovers and — for admins — people, units, projects and roles.' },
-  { id: 'integrations', group: 'Admin', label: 'Integrations', icon: ExtensionOutlinedIcon, permission: 'work.read', description: 'Connect GitHub and configure Google Chat.' },
+  { id: 'integrations', group: 'Settings', label: 'Integrations', icon: ExtensionOutlinedIcon, permission: 'work.read', description: 'Connect GitHub and configure Google Chat.' },
 ];
 
 function Workspace({ actor, logout }: { actor: Actor; logout: () => Promise<void> }) {
@@ -118,21 +116,17 @@ function Workspace({ actor, logout }: { actor: Actor; logout: () => Promise<void
   const [logoutError, setLogoutError] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   const [chatThreads, setChatThreads] = useState<Record<string, ChatTurn[]>>({});
-  const [collapsedNav, setCollapsedNav] = useState(() => window.matchMedia('(max-width:1050px) and (min-width:761px)').matches);
-  useEffect(() => {
-    const query = window.matchMedia('(max-width:1050px) and (min-width:761px)');
-    const update = () => setCollapsedNav(query.matches);
-    query.addEventListener('change', update);
-    return () => query.removeEventListener('change', update);
-  }, []);
-  const [colorMode, setColorMode] = useState<'light' | 'dark'>(() => document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
+  const [colorMode, setColorMode] = useState<'system' | 'light' | 'dark'>(() => {
+    const saved = localStorage.getItem('acuity-color-mode');
+    return saved === 'light' || saved === 'dark' ? saved : 'system';
+  });
   const location = useLocation();
   const navigate = useNavigate();
   const [requestedView, workItemId] = location.pathname.split('/').slice(1);
   const aliases: Record<string, string> = { admin: 'directory', leave: 'work-entries', daily: 'my-work', retros: 'sprints', projects: 'overview', work: 'work-entries', board: 'work-items', tickets: 'work-items', notifications: 'actions', github: 'integrations' };
   const view = aliases[requestedView] || requestedView;
   const integrationProvider = requestedView === 'github' ? 'github' : workItemId;
-  const workItemsMode = requestedView === 'tickets' || new URLSearchParams(location.search).get('view') === 'list' ? 'list' : 'board';
+  const workItemsMode = new URLSearchParams(location.search).get('view') === 'board' || requestedView === 'board' ? 'board' : 'list';
   const menu = navigation.filter(item => can(actor, item.permission));
   const currentView = view ? menu.find(item => item.id === view) : menu[0];
   const projects = useList<Project>('/projects', can(actor, 'work.read'));
@@ -147,10 +141,8 @@ function Workspace({ actor, logout }: { actor: Actor; logout: () => Promise<void
     catch (error) { setLogoutError(error instanceof Error ? error.message : 'Could not sign out'); }
   }
 
-  function toggleMode() {
-    const next = colorMode === 'dark' ? 'light' : 'dark';
+  function selectMode(next: 'system' | 'light' | 'dark') {
     localStorage.setItem('acuity-color-mode', next);
-    document.documentElement.dataset.theme = next;
     setColorMode(next);
     window.dispatchEvent(new CustomEvent('acuity-color-mode', { detail: next }));
   }
@@ -178,11 +170,12 @@ function Workspace({ actor, logout }: { actor: Actor; logout: () => Promise<void
   }
 
   return <div className="app-shell">
+    <a className="skip-link" href="#workspace-content">Skip to content</a>
     <aside className={`app-sidebar ${menuOpen ? 'open' : ''}`}>
       <div className="app-brand"><span className="brand-mark" aria-hidden="true">A</span><span className="brand-name">AcuityFlow<small>Delivery workspace</small></span></div>
-      <nav aria-label="Workspace">{[...new Set(menu.map(item => item.group))].map(group => <div key={group}>
+      <nav aria-label="Workspace">{[...new Set(menu.filter(item => item.id !== 'actions').map(item => item.group))].map(group => <div key={group}>
         <div className="nav-group-label">{group}</div>
-        {menu.filter(item => item.group === group).map(item => <Tooltip key={item.id} title={item.label} placement="right" disableHoverListener={!collapsedNav}>
+        {menu.filter(item => item.group === group).map(item => <Tooltip key={item.id} title={item.label} placement="right">
           <button className={`nav-item ${item.id === currentView?.id ? 'active' : ''}`} aria-current={item.id === currentView?.id ? 'page' : undefined} aria-label={item.label} onClick={() => { navigate(`/${item.id}`); setMenuOpen(false); }}><item.icon />{item.label}</button>
         </Tooltip>)}
       </div>)}</nav>
@@ -198,11 +191,14 @@ function Workspace({ actor, logout }: { actor: Actor; logout: () => Promise<void
         {currentView && <nav className="crumbs" aria-label="Breadcrumb"><span>{currentView.group}</span><ChevronRightRoundedIcon sx={{ fontSize: 16 }} /><strong>{currentView.label}</strong>{workItemId && <><ChevronRightRoundedIcon sx={{ fontSize: 16 }} /><span>Details</span></>}</nav>}
         </div>
         <Stack direction="row" alignItems="center" spacing={1}>
-          <Tooltip title={colorMode === 'dark' ? 'Use light theme' : 'Use dark theme'}><IconButton aria-label={colorMode === 'dark' ? 'Use light theme' : 'Use dark theme'} onClick={toggleMode}>{colorMode === 'dark' ? <LightModeOutlinedIcon /> : <DarkModeOutlinedIcon />}</IconButton></Tooltip>
+          {can(actor, 'work.read') && <Tooltip title="Inbox"><IconButton aria-label="Inbox" onClick={() => navigate('/actions')}><NotificationsNoneOutlinedIcon /></IconButton></Tooltip>}
+          <TextField select size="small" label="Theme" value={colorMode} onChange={event => selectMode(event.target.value as 'system' | 'light' | 'dark')} sx={{ minWidth: 94 }}>
+            <MenuItem value="system">System</MenuItem><MenuItem value="light">Light</MenuItem><MenuItem value="dark">Dark</MenuItem>
+          </TextField>
           <Button onClick={signOut} color="inherit" startIcon={<LogoutRoundedIcon />} sx={{ color: 'text.secondary' }}>Sign out</Button>
         </Stack>
       </header>
-      <div className="workspace-content">
+      <div className="workspace-content" id="workspace-content">
         {currentView?.id !== 'overview' && <div className="page-heading">
           <div>
             <div className="eyebrow">{currentView?.group || 'Workspace'}</div>
@@ -212,8 +208,8 @@ function Workspace({ actor, logout }: { actor: Actor; logout: () => Promise<void
           {currentView?.id === 'work-items' && project && !workItemId && <ToggleButtonGroup
             aria-label="Work items view" size="small" exclusive value={workItemsMode}
             onChange={(_, mode: WorkItemsMode | null) => { if (mode) navigate(workItemsUrl(mode)); }}>
-            <ToggleButton value="board">Kanban</ToggleButton>
-            <ToggleButton value="list">List</ToggleButton>
+            <ToggleButton value="list">Table</ToggleButton>
+            <ToggleButton value="board">Board</ToggleButton>
           </ToggleButtonGroup>}
         </div>}
         {logoutError && <Alert severity="error">{logoutError}</Alert>}

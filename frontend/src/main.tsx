@@ -10,14 +10,22 @@ import './styles.css';
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
 function App() {
-  const [mode, setMode] = useState<'light' | 'dark'>(() => {
+  const [choice, setChoice] = useState<'system' | 'light' | 'dark'>(() => {
     const saved = localStorage.getItem('acuity-color-mode');
-    return saved === 'light' || saved === 'dark' ? saved : window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    return saved === 'light' || saved === 'dark' ? saved : 'system';
   });
+  const [systemDark, setSystemDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches);
+  const mode = choice === 'system' ? systemDark ? 'dark' : 'light' : choice;
   useEffect(() => {
-    const change = (event: Event) => setMode((event as CustomEvent<'light' | 'dark'>).detail);
+    const change = (event: Event) => setChoice((event as CustomEvent<'system' | 'light' | 'dark'>).detail);
     window.addEventListener('acuity-color-mode', change);
     return () => window.removeEventListener('acuity-color-mode', change);
+  }, []);
+  useEffect(() => {
+    const query = window.matchMedia('(prefers-color-scheme: dark)');
+    const update = () => setSystemDark(query.matches);
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
   }, []);
   useEffect(() => { document.documentElement.dataset.theme = mode; }, [mode]);
   return <ThemeProvider theme={makeTheme(mode)}><CssBaseline />
