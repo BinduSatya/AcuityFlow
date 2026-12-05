@@ -1,0 +1,65 @@
+name: Deploy backend to EC2
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-ec2
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      EC2_HOST: ${{ vars.EC2_HOST }}
+      EC2_USER: ubuntu
+      DEPLOY_PATH: /home/ubuntu/acuityflow
+
+    steps:
+      - name: Check out the pushed commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Configure SSH
+        env:
+          EC2_SSH_PRIVATE_KEY: ${{ secrets.EC2_SSH_PRIVATE_KEY }}
+          EC2_SSH_KNOWN_HOSTS: ${{ secrets.EC2_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$EC2_HOST" || { echo 'Set the EC2_HOST repository variable'; exit 1; }
+          test -n "$EC2_SSH_PRIVATE_KEY" || { echo 'Set the EC2_SSH_PRIVATE_KEY repository secret'; exit 1; }
+          test -n "$EC2_SSH_KNOWN_HOSTS" || { echo 'Set the EC2_SSH_KNOWN_HOSTS repository secret'; exit 1; }
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$EC2_SSH_PRIVATE_KEY" > "$HOME/.ssh/acuityflow_deploy"
+          printf '%s\n' "$EC2_SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/acuityflow_deploy" "$HOME/.ssh/known_hosts"
+
+      - name: Sync backend code to EC2
+        run: |
+          set -euo pipefail
+          remote="${EC2_USER}@${EC2_HOST}"
+          ssh_cmd='ssh -i ~/.ssh/acuityflow_deploy -o StrictHostKeyChecking=yes -o BatchMode=yes'
+          ssh -i "$HOME/.ssh/acuityflow_deploy" -o StrictHostKeyChecking=yes -o BatchMode=yes \
+            "$remote" "mkdir -p '$DEPLOY_PATH/backend'"
+          rsync -az --delete \
+            --exclude='/.env' \
+            --exclude='/.venv/' \
+            --exclude='/.pytest_tmp/' \
+            --exclude='/data/runtime/' \
+            --exclude='__pycache__/' \
+            --exclude='*.pyc' \
+            --exclude='/tests/' \
+            -e "$ssh_cmd" backend/ "$remote:$DEPLOY_PATH/backend/"
+          rsync -az -e "$ssh_cmd" compose.yaml "$remote:$DEPLOY_PATH/compose.yaml"
+
+      - name: Build and restart services
+        run: |
+          set -euo pipefail
+          ssh -i "$HOME/.ssh/acuityflow_deploy" \
+            -o StrictHostKeyChecking=yes -o BatchMode=yes -o ServerAliveInterval=30 \
+            "$EC2_USER@$EC2_HOST" "bash '$DEPLOY_PATH/backend/deploy/deploy-ec2.sh'"
