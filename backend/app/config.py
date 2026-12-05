@@ -50,6 +50,8 @@ class Settings(BaseSettings):
     google_chat_users: dict[str, str] = Field(default_factory=dict)
     google_chat_sprint_days: int = Field(default=2, ge=0, le=30)
     google_chat_review_hours: int = Field(default=48, ge=1, le=720)
+    google_chat_bedrock_model_id: str = ""
+    google_chat_bedrock_region: str = ""
 
     @field_validator("google_chat_users")
     @classmethod
@@ -80,6 +82,9 @@ class Settings(BaseSettings):
     github_client_id: str = ""
     github_client_secret: str = ""
     github_callback_url: str = ""
+    # Public GitHub App name from https://github.com/apps/<slug>. Enables the
+    # install step after Connect GitHub and the "Manage repository access" link.
+    github_app_slug: str = ""
     github_token_encryption_key: str = ""
     session_signing_secret: str = ""
     scheduler_enabled: bool = False

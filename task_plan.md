@@ -55,3 +55,9 @@ On a new feature branch, reconcile the full PRD and workbooks against Rishendra 
 - [x] Read the mail requirements and delegate SMTP, identity and daily workflow integration.
 - [x] Add durable email jobs and connect review lifecycle events.
 - [x] Verify delivery behavior with mocked SMTP, PostgreSQL role checks and repository tests.
+
+## Automatic personal GitHub sync
+
+- [x] Trace the native account link and installation flows.
+- [x] Load a user-scoped issue and pull request view when the GitHub page opens.
+- [x] Verify access scoping, pagination, and the frontend build.

@@ -88,12 +88,15 @@ from .github_user_service import (
 from .identity_mail import deliver_credential
 from .identity_service import (
     accept_invitation,
+    change_employee_status,
+    change_membership_role,
     complete_password_reset,
     create_employee,
     inspect_invitation,
     issue_bulk_invitations,
     issue_invitation,
     request_password_reset,
+    revoke_invitation,
     signup_organisation,
     verify_signup,
 )
@@ -211,6 +214,23 @@ class EmployeeCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=160)
     email: str = Field(min_length=3, max_length=320)
+
+
+class EmployeeStatusChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    status: Literal["ACTIVE", "INACTIVE"]
+    reason: str = Field(min_length=1, max_length=400)
+
+
+class EmployeeRoleChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    role: Literal["ADMIN", "MANAGER", "CONTRIBUTOR"]
+    reason: str = Field(min_length=1, max_length=400)
+
+
+class InvitationRevoke(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: str = Field(min_length=1, max_length=400)
 
 
 class InvitationAccept(BaseModel):
@@ -971,6 +991,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 invitation["delivery"] = "EMAIL_REQUEST_ACCEPTED"
         return issued
 
+    @app.post("/api/v1/invitations/{invitation_id}/revoke")
+    def invitation_revoke(
+        invitation_id: str,
+        payload: InvitationRevoke,
+        principal: dict = Depends(actor),
+        db: Store = Depends(store),
+    ):
+        return revoke_invitation(db, principal, invitation_id, payload.reason)
+
     @app.get("/api/v1/invitations/{invite_token}")
     def invitation_inspect(invite_token: str, db: Store = Depends(store)):
         return inspect_invitation(db, invite_token)
@@ -1153,6 +1182,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         payload: EmployeeCreate, principal: dict = Depends(actor), db: Store = Depends(store)
     ):
         return create_employee(db, principal, payload.name, payload.email)
+
+    @app.patch("/api/v1/employees/{employee_id}/status")
+    def employee_status_change(
+        employee_id: str,
+        payload: EmployeeStatusChange,
+        principal: dict = Depends(actor),
+        db: Store = Depends(store),
+    ):
+        return change_employee_status(db, principal, employee_id, payload.status, payload.reason)
+
+    @app.patch("/api/v1/employees/{employee_id}/role")
+    def employee_role_change(
+        employee_id: str,
+        payload: EmployeeRoleChange,
+        principal: dict = Depends(actor),
+        db: Store = Depends(store),
+    ):
+        return change_membership_role(db, principal, employee_id, payload.role, payload.reason)
 
     @app.get("/api/v1/tickets")
     def tickets(
