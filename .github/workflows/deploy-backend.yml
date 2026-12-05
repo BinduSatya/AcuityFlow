@@ -43,7 +43,7 @@ jobs:
         run: |
           set -euo pipefail
           remote="${EC2_USER}@${EC2_HOST}"
-          ssh_cmd='ssh -i ~/.ssh/acuityflow_deploy -o StrictHostKeyChecking=yes -o BatchMode=yes'
+          ssh_cmd="ssh -i $HOME/.ssh/acuityflow_deploy -o StrictHostKeyChecking=yes -o BatchMode=yes"
           ssh -i "$HOME/.ssh/acuityflow_deploy" -o StrictHostKeyChecking=yes -o BatchMode=yes \
             "$remote" "mkdir -p '$DEPLOY_PATH/backend'"
           rsync -az --delete \
