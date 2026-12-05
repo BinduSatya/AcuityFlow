@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router-dom';
 import { api, write } from '../api/client';
 import { Panel } from './native';
 import GitHubRepositoryWork, { repositoryWorkPath, type WorkKind } from './GitHubRepositoryWork';
+import type { GitHubAccountRepository, GitHubAccountStatus } from './repositoryModel';
 
-type Status = { linked: boolean; authorized: boolean; login: string | null; installUrl: string | null };
-type Repo = { id: number; fullName: string; url: string };
 type Item = { number: number; title: string; state: string; html_url: string; pull_request?: unknown; assignees?: { login: string }[] };
 type Comment = { id: number; body: string; user?: { login: string } };
 type PersonalItem = { id: number; number: number; title: string; url: string; state: string; repository: string };
@@ -52,8 +52,10 @@ function PersonalWork({ kind, login }: { kind: WorkKind; login: string | null })
 export default function NativeGitHubAccount() {
   const queries = useQueryClient();
   const browser = useRef<HTMLDivElement>(null);
-  const [status, setStatus] = useState<Status>();
-  const [repos, setRepos] = useState<Repo[]>([]);
+  const [searchParams] = useSearchParams();
+  const requestedRepository = searchParams.get('repository');
+  const [status, setStatus] = useState<GitHubAccountStatus>();
+  const [repos, setRepos] = useState<GitHubAccountRepository[]>([]);
   const [repoId, setRepoId] = useState<number | ''>('');
   const [kind, setKind] = useState<WorkKind>('issues');
   const [selected, setSelected] = useState<Item>();
@@ -82,14 +84,18 @@ export default function NativeGitHubAccount() {
   const names = (value: string) => value.split(',').map(name => name.trim()).filter(Boolean);
 
   async function refreshAccount() {
-    const next = await api<Status>('/github/status');
+    const next = await api<GitHubAccountStatus>('/github/status');
     setStatus(next);
+    queries.setQueryData(['/github/status'], next);
     if (next.authorized) {
-      const found = await api<Repo[]>('/github/repositories');
+      const found = await api<GitHubAccountRepository[]>('/github/repositories');
       setRepos(found);
-      setRepoId(current => found.some(repo => repo.id === current) ? current : found[0]?.id ?? '');
+      queries.setQueryData(['/github/repositories'], found);
+      setRepoId(current => found.some(repo => repo.id === current) ? current
+        : found.find(repo => String(repo.id) === requestedRepository)?.id ?? found[0]?.id ?? '');
     } else {
       setRepos([]); setRepoId('');
+      queries.removeQueries({ queryKey: ['/github/repositories'] });
     }
   }
 
@@ -149,7 +155,9 @@ export default function NativeGitHubAccount() {
         </Stack>
       </Stack> : <Stack spacing={1}>
         <Typography>Connect your GitHub account to browse and work on repositories you can access.</Typography>
-        <Button href="/api/v2/auth/github/start?intent=link" variant="contained" sx={{ alignSelf: 'flex-start' }}>Connect GitHub</Button>
+        {status?.connectionError
+          ? <Alert severity="info">GitHub connection is unavailable in this environment. {status.connectionError}.</Alert>
+          : status && <Button href="/api/v2/auth/github/start?intent=link" variant="contained" sx={{ alignSelf: 'flex-start' }}>Connect GitHub</Button>}
       </Stack>}
     </Panel>
     {status?.authorized && <>

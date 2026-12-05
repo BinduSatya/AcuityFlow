@@ -14,6 +14,7 @@ from google.oauth2 import id_token, service_account
 from pydantic import ValidationError
 
 from .chat_bedrock import ChatLookup, answer_chat_question, interpret_chat_question
+from .chat_clarification import AmbiguousEmployee, resolve_choice, save_choice
 from .chat_work_data import project_issues, pull_requests, review_status
 from .config import Settings
 from .mail import mail_enabled
@@ -33,7 +34,7 @@ MY_TICKET_COUNT = re.compile(
     r"how many (?:(?:open|closed|current|assigned) )?tickets do i have[?.!]*", re.IGNORECASE
 )
 TEAM_TICKETS = re.compile(
-    r"(?:(?:what are|show(?: me)?|list(?: me)?) )?"
+    r"(?:(?:what are|(?:show|list)(?: me)?(?: only)?) )?"
     r"(?:(?:my team|the team)(?:['’]s)?|(?P<employee>.+?)['’]s) "
     r"(?:(?P<status>current|open|closed|completed|assigned) )?(?:tickets|tasks)"
     r"(?: in (?P<project>.+?))?(?: please)?[?.!]*",
@@ -139,7 +140,7 @@ def _team_tickets(request: Request, config: Settings, email: str, lookup: ChatLo
 
     employee = lookup.employee
     project = lookup.project
-    history = lookup.kind == "worked_tickets"
+    completed = lookup.kind == "worked_tickets"
     closed = lookup.status == "closed"
     state = "closed" if closed else "open"
     preview = TICKET_LIMIT if employee else TEAM_TICKET_PREVIEW
@@ -148,7 +149,7 @@ def _team_tickets(request: Request, config: Settings, email: str, lookup: ChatLo
             """
             WITH team AS (
                 SELECT p.id AS project_id, p.name AS project_name, u.id AS employee_id,
-                       u.display_name
+                       u.display_name, u.email
                 FROM people.users manager
                 JOIN people.memberships lead ON lead.user_id = manager.id
                     AND lead.role = 'manager'
@@ -170,37 +171,30 @@ def _team_tickets(request: Request, config: Settings, email: str, lookup: ChatLo
                 ORDER BY p.name, u.display_name, p.id, u.id
                 LIMIT %(member_limit)s
             )
-            SELECT team.project_name, team.employee_id, team.display_name,
+            SELECT team.project_name, team.employee_id, team.display_name, team.email,
                    coalesce(max(t.total), 0), coalesce(
-                       jsonb_agg(jsonb_build_array(t.id, t.title, t.status, t.due_date, t.work_date)
-                           ORDER BY t.work_date DESC NULLS LAST, t.due_date NULLS LAST,
+                       jsonb_agg(jsonb_build_array(t.id, t.title, t.status, t.due_date)
+                           ORDER BY t.completion DESC NULLS LAST, t.due_date NULLS LAST,
                                     t.created_at DESC, t.id)
                            FILTER (WHERE t.id IS NOT NULL), '[]'::jsonb)
             FROM team
             LEFT JOIN LATERAL (
-                SELECT i.id, i.title, i.status, i.due_date, i.created_at, activity.work_date,
+                SELECT i.id, i.title, i.status, i.due_date, i.created_at,
+                       CASE WHEN %(completed)s THEN i.closed_at END AS completion,
                        count(*) OVER () AS total
-                FROM (
-                    SELECT a.item_id, NULL::date AS work_date
-                    FROM work.work_assignments a
-                    WHERE NOT %(history)s AND a.user_id = team.employee_id
-                      AND tstzrange(a.valid_from, a.valid_to, '[)') @> transaction_timestamp()
-                    UNION ALL
-                    SELECT w.item_id, max(w.business_date) AS work_date
-                    FROM work.work_entries w
-                    WHERE %(history)s AND w.user_id = team.employee_id
-                      AND w.project_id = team.project_id AND w.item_id IS NOT NULL
-                      AND w.kind = 'worklog' AND w.state = 'approved'
-                    GROUP BY w.item_id
-                ) activity
-                JOIN work.work_items i ON i.id = activity.item_id AND i.project_id = team.project_id
-                WHERE i.kind = 'ticket'
-                  AND (%(history)s OR (i.status IN ('done', 'cancelled')) = %(closed)s)
-                ORDER BY activity.work_date DESC NULLS LAST, i.due_date NULLS LAST,
+                FROM work.work_assignments a
+                JOIN work.work_items i ON i.id = a.item_id AND i.project_id = team.project_id
+                WHERE a.user_id = team.employee_id
+                  AND tstzrange(a.valid_from, a.valid_to, '[)') @> transaction_timestamp()
+                  AND i.kind = 'ticket'
+                  AND CASE WHEN %(completed)s THEN i.status = 'done'
+                           ELSE (i.status IN ('done', 'cancelled')) = %(closed)s END
+                ORDER BY completion DESC NULLS LAST, i.due_date NULLS LAST,
                          i.created_at DESC, i.id
                 LIMIT %(preview)s
             ) t ON true
-            GROUP BY team.project_id, team.project_name, team.employee_id, team.display_name
+            GROUP BY team.project_id, team.project_name, team.employee_id, team.display_name,
+                     team.email
             ORDER BY team.project_name, team.display_name, team.project_id, team.employee_id
             """,
             {
@@ -208,7 +202,7 @@ def _team_tickets(request: Request, config: Settings, email: str, lookup: ChatLo
                 "project": project.lower() if project else None,
                 "employee": employee.lower() if employee else None,
                 "closed": closed,
-                "history": history,
+                "completed": completed,
                 "member_limit": TEAM_MEMBER_LIMIT + 1,
                 "preview": preview,
             },
@@ -219,20 +213,16 @@ def _team_tickets(request: Request, config: Settings, email: str, lookup: ChatLo
             "Try the employee’s full AcuityFlow name or email and the project name or code."
         )
     if employee and len({employee_id for _, employee_id, *_ in teams}) > 1:
-        return "More than one team member matches that name. Try their AcuityFlow email address."
+        raise AmbiguousEmployee([(name, address) for _, _, name, address, *_ in teams if address])
 
-    lines = ["Tickets with approved work logs" if history else f"Team {state} tickets"]
-    for project_name, _, name, total, tickets in teams[:TEAM_MEMBER_LIMIT]:
+    lines = ["Completed tickets" if completed else f"Team {state} tickets"]
+    for project_name, _, name, _, total, tickets in teams[:TEAM_MEMBER_LIMIT]:
         lines.append(
             f"\n{_chat_text(name[:80])} · {_chat_text(project_name[:80])} · "
-            f"{total} {'with logged work' if history else state}"
+            f"{total} {'completed' if completed else state}"
         )
-        for item_id, title, status, due_date, work_date in tickets:
-            when = (
-                f", last worked {work_date}"
-                if work_date
-                else (f", due {due_date}" if due_date else "")
-            )
+        for item_id, title, status, due_date in tickets:
+            when = f", due {due_date}" if due_date and not completed else ""
             label = status.replace("_", " ").capitalize()
             lines.append(
                 f"• {_chat_text(title[:120])} ({label}{when})\n"
@@ -306,7 +296,7 @@ def _project_managers(request: Request, email: str, lookup: ChatLookup) -> str:
     with native_pool(request).connection() as conn:
         managers = conn.execute(
             """
-            SELECT employee.id, employee.display_name, p.name, manager.display_name
+            SELECT employee.id, employee.display_name, employee.email, p.name, manager.display_name
             FROM people.users viewer
             JOIN people.memberships member
               ON tstzrange(member.valid_from, member.valid_to, '[)') @> transaction_timestamp()
@@ -343,11 +333,11 @@ def _project_managers(request: Request, email: str, lookup: ChatLookup) -> str:
     if not managers:
         return "I couldn’t find a current project manager for that person in your project scope."
     if len({employee_id for employee_id, *_ in managers}) > 1:
-        return "More than one person matches that name. Try their AcuityFlow email address."
+        raise AmbiguousEmployee([(name, address) for _, name, address, *_ in managers if address])
     lines = [
         f"{_chat_text(manager[:80])} manages {_chat_text(employee[:80])} "
         f"in {_chat_text(project[:80])}."
-        for _, employee, project, manager in managers[:TICKET_LIMIT]
+        for _, employee, _, project, manager in managers[:TICKET_LIMIT]
     ]
     if len(managers) > TICKET_LIMIT:
         lines.append("Include the project name or code to narrow the results.")
@@ -457,14 +447,33 @@ def chat_router(config: Settings) -> APIRouter:
             elif email:
                 lookups = [lookup] if lookup else []
                 interpreted = []
-                if query.lower().strip("!?.") not in {"help", "my id"} and (
+                chosen, clarification = resolve_choice(request, chat_id, email, query)
+                if clarification:
+                    message = clarification
+                elif chosen:
+                    lookups = [chosen]
+                elif query.lower().strip("!?.") not in {"help", "my id"} and (
                     not lookups or re.search(r"\b(?:and|also)\b", query, flags=re.IGNORECASE)
                 ):
                     interpreted = interpret_chat_question(config, query)
                     lookups = interpreted or lookups
                 if lookups:
-                    facts = [_lookup_reply(request, config, email, lookup) for lookup in lookups]
-                    answer = answer_chat_question(config, query, facts) if interpreted else ""
+                    facts = []
+                    answer = ""
+                    for lookup in lookups:
+                        try:
+                            facts.append(_lookup_reply(request, config, email, lookup))
+                        except AmbiguousEmployee as match:
+                            if len(match.choices) < 2:
+                                facts.append(
+                                    "More than one person matches. Use their full name or work email."
+                                )
+                            else:
+                                facts.append(save_choice(request, chat_id, email, lookup, match))
+                            break
+                    else:
+                        if interpreted:
+                            answer = answer_chat_question(config, query, facts)
                     message = answer or "\n\n".join(facts)
         return {
             "hostAppDataAction": {

@@ -4,7 +4,13 @@ import httpx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app import chat_bedrock, chat_work_data, google_chat, relational_github_user
+from app import (
+    chat_bedrock,
+    chat_clarification,
+    chat_work_data,
+    google_chat,
+    relational_github_user,
+)
 from app.config import Settings
 from app.google_chat import CHAT_API, _send_message, chat_router, id_token
 
@@ -131,6 +137,7 @@ def test_current_tickets_uses_only_the_mapped_sender_in_a_dm(monkeypatch):
                 google_chat_endpoint_url=AUDIENCE,
                 google_chat_invoker_email=INVOKER,
                 google_chat_users={"employee@example.com": "12345"},
+                google_chat_bedrock_model_id="",
             )
         )
     )
@@ -337,6 +344,74 @@ def test_chat_notification_uses_workspace_hash_routes():
 
     assert google_chat._message(assignment, origin).endswith("/#/work-items/ticket-1")
     assert google_chat._message(review, origin).endswith("/#/reviews")
+
+
+def test_show_only_parses_employee_name_without_the_qualifier():
+    lookup = google_chat._chat_lookup("SHOW ONLY Amarnadh's TICKETS")
+
+    assert lookup is not None
+    assert lookup.kind == "team_tickets"
+    assert lookup.employee == "Amarnadh"
+
+
+def test_chat_resumes_the_original_question_after_employee_choice(monkeypatch):
+    from unittest.mock import MagicMock
+
+    monkeypatch.setattr(
+        id_token,
+        "verify_oauth2_token",
+        lambda *args, **kwargs: {"email": INVOKER, "email_verified": True},
+    )
+    pool = MagicMock()
+    conn = pool.connection.return_value.__enter__.return_value
+    monkeypatch.setattr(chat_clarification, "native_pool", lambda _: pool)
+    choices = [
+        ("Amarnadh One", "one@example.com"),
+        ("Amarnadh Two", "two@example.com"),
+    ]
+    lookup = chat_bedrock.ChatLookup(
+        kind="worked_tickets", employee="Amarnadh", project="Atlas Operations"
+    )
+    conn.execute.return_value.fetchone.return_value = (lookup.model_dump(), choices)
+    lookups = []
+
+    def team_tickets(request, config, email, question):
+        lookups.append((email, question))
+        if question.employee == "Amarnadh":
+            raise chat_clarification.AmbiguousEmployee(choices)
+        return f"Completed tickets for {question.employee}"
+
+    monkeypatch.setattr(google_chat, "_team_tickets", team_tickets)
+    app = FastAPI()
+    app.include_router(
+        chat_router(
+            Settings(
+                google_chat_endpoint_url=AUDIENCE,
+                google_chat_invoker_email=INVOKER,
+                google_chat_users={"manager@example.com": "12345"},
+                google_chat_bedrock_model_id="",
+            )
+        )
+    )
+    event = {
+        "chat": {
+            "user": {"name": "users/12345"},
+            "messagePayload": {
+                "space": {"spaceType": "DIRECT_MESSAGE"},
+                "message": {"text": "What tickets did Amarnadh work on in Atlas Operations?"},
+            },
+        }
+    }
+    with TestClient(app, headers={"Authorization": "Bearer trusted"}) as client:
+        response = client.post(PATH, json=event)
+        assert "1. Amarnadh One" in response.text and "2. Amarnadh Two" in response.text
+        event["chat"]["messagePayload"]["message"]["text"] = "2"
+        assert "Completed tickets for two@example.com" in client.post(PATH, json=event).text
+    assert lookups == [
+        ("manager@example.com", lookup),
+        ("manager@example.com", lookup.model_copy(update={"employee": "two@example.com"})),
+    ]
+    assert conn.execute.call_args_list[-2].args[1] == ("12345", "manager@example.com")
 
 
 def test_pr_lookup_requires_project_scope_and_uses_viewers_github_token(monkeypatch):
