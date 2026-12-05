@@ -72,3 +72,10 @@
 - The targeted GitHub tests, frontend tests, build, and mocked Chromium checks for link and install redirects passed.
 - Fixed import order flagged by Ruff. Its format check flags an existing callback line.
 - The full backend suite had 138 passes and 14 skips. All nine date-sensitive failures reproduced against the unchanged checkout with the same local environment.
+
+## GitHub work across authorized repositories
+
+- Confirmed the account page needs repository-wide coverage in addition to personal results.
+- Added automatic repository batches, per-resource errors, and links to the full repository lists.
+- Passed 15 targeted backend tests, six frontend tests, Ruff lint and the frontend build.
+- Chromium loaded both item types for five repositories across two batches after link and installation redirects and opened the selected repository’s full pull request list.

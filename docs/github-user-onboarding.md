@@ -134,6 +134,9 @@ After you connect, the **GitHub** page loads your repositories automatically:
 - For each installation, it lists the repositories you can access.
 - The **Repository** drop-down shows each one as `owner/name`. Private repositories
   are included if the App is installed on them and you have access.
+- **Work across GitHub repositories** automatically loads recent issues and pull
+  requests for every authorized repository. Expand a repository to see both lists,
+  or select **Browse issues** or **Browse pull requests** to see its full history.
 
 To add or remove repositories later, select **Manage repository access**. It opens
 GitHub's install page. Choose **Configure** next to an account, change the repository
@@ -222,6 +225,7 @@ These are the messages AcuityFlow shows, and what to do.
 | Setup URL | `GET /api/v2/github/setup` | GitHub's redirect after install or update. Sends the user to the frontend GitHub page with `github_auth=installed`, or `install_requested` for a pending organization request. It trusts no query parameters; repositories are always read with the user's own token. |
 | Status | `GET /api/v2/github/status` | Returns `linked`, `authorized`, `login` and `installUrl` (`null` when `GITHUB_APP_SLUG` is not set). |
 | Repositories | `GET /api/v2/github/repositories` | Calls `GET /user/installations`, then `GET /user/installations/{id}/repositories` for each one, with the user's token. |
+| Repository work | `GET /api/v2/github/repository-work?repository_id=ID` | Returns recent issues and pull requests for up to four requested repositories after checking that each is available to the connected user. |
 | My work | `GET /api/v2/github/my-work/{kind}?page=N` | Searches GitHub for issues or pull requests authored by or assigned to the connected user and shows results from their App repositories. |
 | Items | `GET /api/v2/github/repositories/{id}/{issues\|pulls}?page=N` | 100 per page, all states. |
 | Disconnect | `DELETE /api/v2/github/authorization` | Deletes the row in `integration.github_users`. |

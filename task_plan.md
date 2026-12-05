@@ -61,3 +61,9 @@ On a new feature branch, reconcile the full PRD and workbooks against Rishendra 
 - [x] Trace the native account link and installation flows.
 - [x] Load a user-scoped issue and pull request view when the GitHub page opens.
 - [x] Verify access scoping, pagination, and the frontend build.
+
+## GitHub work across authorized repositories
+
+- [x] Identify why the account page omits work from installed repositories.
+- [x] Automatically load recent issues and pull requests for each authorized repository.
+- [x] Verify multiple installations, isolated errors, and the existing repository browser.
