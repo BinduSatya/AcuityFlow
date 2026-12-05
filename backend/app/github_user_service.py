@@ -207,6 +207,60 @@ def authorized_repo(token: str, repository_id: int) -> dict:
     return repo
 
 
+def personal_work(token: str, kind: str, page: int) -> dict:
+    repositories = {
+        f"{ROOT}/repos/{repo['fullName']}".casefold(): repo["fullName"]
+        for repo in accessible_repositories(token)
+    }
+    if not repositories:
+        return {"items": [], "hasMore": False, "incomplete": False}
+
+    qualifier = "is:issue" if kind == "issues" else "is:pull-request"
+    page_size = 100
+    result = github_request(
+        token,
+        "GET",
+        "/search/issues",
+        params={
+            "q": f"{qualifier} (author:@me OR assignee:@me)",
+            "advanced_search": "true",
+            "sort": "updated",
+            "order": "desc",
+            "per_page": page_size,
+            "page": page,
+        },
+    )
+    if (
+        not isinstance(result, dict)
+        or not isinstance(result.get("items"), list)
+        or not isinstance(result.get("total_count"), int)
+    ):
+        raise HTTPException(502, "Invalid GitHub search response")
+
+    items = []
+    for item in result["items"]:
+        repository = repositories.get((item.get("repository_url") or "").casefold())
+        if repository:
+            pull_request = item.get("pull_request") or {}
+            items.append(
+                {
+                    "id": item["id"],
+                    "number": item["number"],
+                    "title": item["title"],
+                    "url": item["html_url"],
+                    "state": "merged" if pull_request.get("merged_at") else item["state"],
+                    "repository": repository,
+                }
+            )
+    # Search can include public repositories outside the installation. Use the
+    # unfiltered result count for pagination and GitHub's 1,000-result limit.
+    return {
+        "items": items,
+        "hasMore": page * page_size < min(result["total_count"], 1000),
+        "incomplete": bool(result.get("incomplete_results")) or result["total_count"] > 1000,
+    }
+
+
 def repository_action(
     token: str,
     repository_id: int,

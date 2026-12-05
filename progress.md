@@ -64,3 +64,11 @@
 - Implemented Google Workspace SMTP with the app-password environment variable, native queued review and fallback notices, and daily and credential mail templates.
 - Verified a fresh migration chain, runtime-role enqueue and delivery, and review notices on disposable PostgreSQL. Fixed the existing Alembic merge ID length that blocked the fresh migration.
 - Targeted PostgreSQL suite passed all 19 tests. Frontend tests and the production build passed. Live Gmail delivery remains unverified.
+
+## Automatic personal GitHub sync
+
+- Traced native OAuth, App setup, and account page loading. Verified that GitHub Search requires separate issue and pull request queries for App user tokens.
+- Added automatically loaded personal issue and pull request views with repository access checks and pagination.
+- The targeted GitHub tests, frontend tests, build, and mocked Chromium checks for link and install redirects passed.
+- Fixed import order flagged by Ruff. Its format check flags an existing callback line.
+- The full backend suite had 138 passes and 14 skips. All nine date-sensitive failures reproduced against the unchanged checkout with the same local environment.

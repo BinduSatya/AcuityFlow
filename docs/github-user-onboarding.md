@@ -118,7 +118,10 @@ Sign in with your email and the new password. This first sign-in cannot use GitH
    For an organization you don't own, the button is **Request**, and an owner must
    approve it.
 5. GitHub sends you back to the AcuityFlow **GitHub** page. It shows
-   **Connected as `<your-github-login>`** and your repositories.
+   **Connected as `<your-github-login>`** and your repositories. **My issues** and
+   **My pull requests** load automatically once the App has repository access.
+   They show items you authored or are assigned to across the repositories
+   available to your GitHub App authorization.
 
 AcuityFlow now stores your GitHub user ID and your GitHub tokens. The tokens are
 encrypted, and AcuityFlow renews them automatically.
@@ -219,6 +222,7 @@ These are the messages AcuityFlow shows, and what to do.
 | Setup URL | `GET /api/v2/github/setup` | GitHub's redirect after install or update. Sends the user to the frontend GitHub page with `github_auth=installed`, or `install_requested` for a pending organization request. It trusts no query parameters; repositories are always read with the user's own token. |
 | Status | `GET /api/v2/github/status` | Returns `linked`, `authorized`, `login` and `installUrl` (`null` when `GITHUB_APP_SLUG` is not set). |
 | Repositories | `GET /api/v2/github/repositories` | Calls `GET /user/installations`, then `GET /user/installations/{id}/repositories` for each one, with the user's token. |
+| My work | `GET /api/v2/github/my-work/{kind}?page=N` | Searches GitHub for issues or pull requests authored by or assigned to the connected user and shows results from their App repositories. |
 | Items | `GET /api/v2/github/repositories/{id}/{issues\|pulls}?page=N` | 100 per page, all states. |
 | Disconnect | `DELETE /api/v2/github/authorization` | Deletes the row in `integration.github_users`. |
 

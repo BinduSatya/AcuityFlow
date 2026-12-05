@@ -105,3 +105,8 @@ The initial repository-doc-only backlog has been superseded by the source-driven
 
 - The handbook requires account verification, invitations, reset, check-ins, recipient-scoped reports with separate incomplete-ticket reminders, and review cycle notices. Google Workspace SMTP replaces SES for this implementation.
 - Native scheduled work uses PostgreSQL leases and deduplicated job keys. Reuse this queue for notification email.
+
+## Automatic personal GitHub sync
+
+- Native OAuth and App setup redirects both land on the GitHub account page.
+- Personal GitHub access uses each user's App token. Project issue polling uses separate credentials and requires an explicit project mapping.

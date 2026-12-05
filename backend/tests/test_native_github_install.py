@@ -1,12 +1,17 @@
 """GitHub App install step for the native /api/v2 GitHub connection."""
 
+from uuid import uuid4
+
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app import github_user_service
+from app import github_user_service, relational_github_user
 from app.config import Settings
 from app.github_user_service import app_install_url, has_installation
 from app.relational_github_user import native_github_user_router
+from app.relational_identity import NativeActor
+from app.relational_identity_routes import native_actor, native_pool
 
 
 def test_install_url_uses_public_app_slug():
@@ -62,3 +67,65 @@ def test_setup_url_reports_pending_organization_approval():
     assert response.headers["location"] == (
         "https://flow.example/?github_auth=install_requested#/github"
     )
+
+
+@pytest.mark.parametrize(("kind", "qualifier"), [("issues", "issue"), ("pulls", "pull-request")])
+def test_personal_work_uses_the_linked_token_and_filters_to_installed_repos(
+    monkeypatch, kind, qualifier
+):
+    client = _client()
+    actor = NativeActor(uuid4(), "user@example.test", "User", (), ())
+    pool = object()
+    client.app.dependency_overrides[native_actor] = lambda: actor
+    client.app.dependency_overrides[native_pool] = lambda: pool
+
+    def token(actual_pool, user_id, _settings):
+        assert actual_pool is pool
+        assert user_id == actor.user_id
+        return "linked-token"
+
+    def request(user_token, method, path, *, params):
+        assert user_token == "linked-token"
+        assert method == "GET"
+        if path == "/user/installations":
+            return {"installations": [{"id": 42}]}
+        if path == "/user/installations/42/repositories":
+            return {"repositories": [{"id": 7, "full_name": "Owner/Repo"}]}
+        assert path == "/search/issues"
+        assert params["q"] == f"is:{qualifier} (author:@me OR assignee:@me)"
+        assert params["advanced_search"] == "true"
+        assert params["page"] == 2
+        return {
+            "total_count": 201,
+            "items": [
+                {"id": 12, "repository_url": "https://api.github.com/repos/other/repo"},
+                {
+                    "id": 13,
+                    "number": 3,
+                    "title": "My work",
+                    "state": "open",
+                    "html_url": "https://github.com/owner/repo/issues/3",
+                    "repository_url": "https://api.github.com/repos/owner/repo",
+                },
+            ],
+        }
+
+    monkeypatch.setattr(relational_github_user, "_token", token)
+    monkeypatch.setattr(github_user_service, "github_request", request)
+    response = client.get(f"/api/v2/github/my-work/{kind}?page=2")
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json() == {
+        "items": [
+            {
+                "id": 13,
+                "number": 3,
+                "title": "My work",
+                "state": "open",
+                "url": "https://github.com/owner/repo/issues/3",
+                "repository": "Owner/Repo",
+            }
+        ],
+        "hasMore": True,
+        "incomplete": False,
+    }

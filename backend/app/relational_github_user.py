@@ -2,12 +2,13 @@
 
 import hmac
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 from urllib.parse import urlencode
 from uuid import UUID
 
 import httpx
 from cryptography.fernet import Fernet, InvalidToken
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import RedirectResponse
 from psycopg import errors
 from psycopg_pool import ConnectionPool
@@ -21,6 +22,7 @@ from .github_user_service import (
     authorized_repo,
     github_request,
     has_installation,
+    personal_work,
     repository_action,
 )
 from .relational_identity import NativeActor, login_user_id, require_actor
@@ -344,6 +346,17 @@ def native_github_user_router(settings: Settings) -> APIRouter:
     @router.get("/github/repositories")
     def repositories(actor: NativeActor = ACTOR_DEP, pool: ConnectionPool = POOL_DEP):
         return accessible_repositories(_token(pool, actor.user_id, settings))
+
+    @router.get("/github/my-work/{kind}")
+    def my_work(
+        kind: Literal["issues", "pulls"],
+        response: Response,
+        page: int = Query(1, ge=1, le=10),
+        actor: NativeActor = ACTOR_DEP,
+        pool: ConnectionPool = POOL_DEP,
+    ):
+        response.headers["Cache-Control"] = "no-store"
+        return personal_work(_token(pool, actor.user_id, settings), kind, page)
 
     def repo_token(actor: NativeActor, pool: ConnectionPool, repository_id: int):
         token = _token(pool, actor.user_id, settings)
