@@ -3,11 +3,17 @@ import { Alert, Button, MenuItem, Stack, TextField, Typography } from '@mui/mate
 import { api, write } from '../api/client';
 import { Panel } from './native';
 
-type Status = { linked: boolean; authorized: boolean; login: string | null };
+type Status = { linked: boolean; authorized: boolean; login: string | null; installUrl: string | null };
 type Repo = { id: number; fullName: string; url: string };
 type Item = { number: number; title: string; state: string; html_url: string; pull_request?: unknown; assignees?: { login: string }[] };
 type Comment = { id: number; body: string; user?: { login: string } };
 const message = (error: unknown) => error instanceof Error ? error.message : 'GitHub request failed';
+const authNotices: Record<string, string> = {
+  linked: 'GitHub connected.',
+  signed_in: 'Signed in with GitHub.',
+  installed: 'GitHub repository access updated.',
+  install_requested: 'Installation requested. A GitHub organization owner must approve it before its repositories appear.',
+};
 
 export default function NativeGitHubAccount() {
   const [status, setStatus] = useState<Status>();
@@ -79,8 +85,13 @@ export default function NativeGitHubAccount() {
   }
 
   const auth = new URLSearchParams(window.location.search);
+  const authNotice = authNotices[auth.get('github_auth') ?? ''];
+  const installButton = (label: string, variant: 'text' | 'contained' = 'text') => status?.installUrl
+    ? <Button href={status.installUrl} variant={variant} sx={{ alignSelf: 'flex-start' }}>{label}</Button>
+    : null;
   return <Stack spacing={2}>
     {auth.get('github_auth') === 'error' && <Alert severity="error">{auth.get('message') || 'GitHub connection failed'}</Alert>}
+    {authNotice && <Alert severity="info">{authNotice}</Alert>}
     {error && <Alert severity="error">{error}</Alert>}
     {notice && <Alert severity="success">{notice}</Alert>}
     <Panel title="Your GitHub account">
@@ -88,6 +99,7 @@ export default function NativeGitHubAccount() {
         <Typography>Connected as {status.login}. You can use repositories available to this GitHub App installation.</Typography>
         <Stack direction="row" gap={1} flexWrap="wrap">
           <Button onClick={() => void refreshAccount().catch(failure => setError(message(failure)))}>Refresh repositories</Button>
+          {installButton('Manage repository access')}
           <Button disabled={busy} onClick={() => void run(async () => { await api('/github/authorization', { method: 'DELETE' }); await refreshAccount(); }, 'GitHub disconnected')}>Disconnect</Button>
         </Stack>
       </Stack> : <Stack spacing={1}>
@@ -96,7 +108,9 @@ export default function NativeGitHubAccount() {
       </Stack>}
     </Panel>
     {status?.authorized && <>
-      {!repos.length && <Alert severity="info">No accessible repositories. Install the GitHub App on a repository or ask its owner to grant access.</Alert>}
+      {!repos.length && <Alert severity="info" action={installButton('Install on GitHub', 'contained')}>
+        No accessible repositories yet. Install the AcuityFlow GitHub App and choose which repositories it can use. For an organization, an owner may need to approve it.
+      </Alert>}
       {!!repos.length && <Panel title="GitHub repositories">
         <Stack direction={{ xs: 'column', sm: 'row' }} gap={1}>
           <TextField select label="Repository" size="small" value={repoId} onChange={event => setRepoId(Number(event.target.value))} sx={{ minWidth: 250 }}>

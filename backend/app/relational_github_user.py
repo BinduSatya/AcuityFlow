@@ -17,8 +17,10 @@ from .config import Settings
 from .github_auth_service import FLOW_COOKIE, FLOW_SECONDS, begin_flow, exchange_user, read_flow
 from .github_user_service import (
     accessible_repositories,
+    app_install_url,
     authorized_repo,
     github_request,
+    has_installation,
     repository_action,
 )
 from .relational_identity import NativeActor, login_user_id, require_actor
@@ -274,9 +276,18 @@ def native_github_user_router(settings: Settings) -> APIRouter:
                 _save(pool, row[0], credentials, settings)
                 session_data = login_user_id(pool, row[0], settings.session_ttl_minutes)
                 outcome = "signed_in"
-            result = RedirectResponse(
-                f"{settings.frontend_origin}/?{urlencode({'github_auth': outcome})}#/github"
-            )
+            destination = f"{settings.frontend_origin}/?{urlencode({'github_auth': outcome})}#/github"
+            install_url = app_install_url(settings.github_app_slug)
+            if install_url:
+                # A GitHub App token sees no repositories until the App is installed.
+                # Send first-time users straight to GitHub's install page; its Setup
+                # URL (/api/v2/github/setup) brings them back to the GitHub page.
+                try:
+                    if not has_installation(credentials["access_token"]):
+                        destination = install_url
+                except HTTPException:
+                    pass
+            result = RedirectResponse(destination)
             if session_data:
                 session, csrf, _ = session_data
                 result.set_cookie(
@@ -313,7 +324,16 @@ def native_github_user_router(settings: Settings) -> APIRouter:
             "linked": bool(row),
             "authorized": bool(row and row[1]),
             "login": row[0] if row else None,
+            "installUrl": app_install_url(settings.github_app_slug),
         }
+
+    @router.get("/github/setup")
+    def setup(setup_action: str | None = None):
+        """GitHub App Setup URL: GitHub redirects here after install or update."""
+        outcome = "install_requested" if setup_action == "request" else "installed"
+        return RedirectResponse(
+            f"{settings.frontend_origin}/?{urlencode({'github_auth': outcome})}#/github"
+        )
 
     @router.delete("/github/authorization")
     def disconnect(actor: NativeActor = ACTOR_DEP, pool: ConnectionPool = POOL_DEP):
