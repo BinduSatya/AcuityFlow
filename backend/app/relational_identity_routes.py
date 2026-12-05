@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints
 
 from . import relational_identity as identity
 from .config import Settings
+from .identity_mail import deliver_credential
 from .relational_identity import NativeActor
 
 SESSION_COOKIE = "af_native_session"
@@ -179,7 +180,7 @@ def native_identity_router(settings: Settings) -> APIRouter:
         if not employee_no or not display_name:
             raise HTTPException(422, "Employee number and display name are required")
         response.headers["Cache-Control"] = "no-store"
-        return identity.issue_invitation(
+        issued = identity.issue_invitation(
             pool,
             *native_credentials(request),
             email=payload.email,
@@ -188,6 +189,13 @@ def native_identity_router(settings: Settings) -> APIRouter:
             role_code=payload.role_code,
             reason=payload.reason,
         )
+        issued["delivery"] = deliver_credential(
+            settings,
+            recipient=identity.normalized_email(payload.email),
+            token=issued["invitationToken"],
+            kind="invite",
+        )
+        return issued
 
     @router.post("/invitations/accept")
     def accept(payload: OneTimeCredential, pool: ConnectionPool = Depends(native_pool)):
@@ -204,9 +212,13 @@ def native_identity_router(settings: Settings) -> APIRouter:
         pool: ConnectionPool = Depends(native_pool),
     ):
         response.headers["Cache-Control"] = "no-store"
-        return identity.issue_password_reset(
+        issued, recipient = identity.issue_password_reset(
             pool, *native_credentials(request), user_id, payload.reason
         )
+        issued["delivery"] = deliver_credential(
+            settings, recipient=recipient, token=issued["resetToken"], kind="reset"
+        )
+        return issued
 
     @router.post("/auth/password-reset")
     def reset(payload: OneTimeCredential, pool: ConnectionPool = Depends(native_pool)):

@@ -123,3 +123,39 @@ def test_current_tickets_uses_only_the_mapped_sender_in_a_dm(monkeypatch):
         event["chat"]["user"]["name"] = "users/87654"
         assert "link your account" in client.post(PATH, json=event).text
     assert queries == ["employee@example.com"]
+
+
+def test_unmapped_ticket_assignment_is_queued_for_email(monkeypatch):
+    from unittest.mock import MagicMock, Mock
+
+    settings = Settings(
+        google_app_password="test-secret",
+        google_chat_service_account_json="",
+        frontend_origin="https://work.example.test",
+    )
+    event = {
+        "kind": "assignment",
+        "email": "employee@example.test",
+        "title": "Review sprint work",
+        "item_id": "ticket-1",
+        "event_key": "assignment:event-1",
+    }
+    pool = MagicMock()
+    conn = pool.connection.return_value.__enter__.return_value
+    cursor = conn.cursor.return_value.__enter__.return_value
+    cursor.execute.return_value.fetchall.return_value = [event]
+    enqueue = Mock()
+    monkeypatch.setattr(google_chat, "enqueue_email", enqueue)
+
+    google_chat.send_google_chat_notifications(pool, settings)
+
+    enqueue.assert_called_once_with(
+        conn,
+        recipient="employee@example.test",
+        subject="New AcuityFlow ticket assignment",
+        text_body=(
+            "You were assigned an issue: Review sprint work.\n"
+            "https://work.example.test/#/work-items/ticket-1"
+        ),
+        dedup_key="chat-fallback:assignment:event-1",
+    )

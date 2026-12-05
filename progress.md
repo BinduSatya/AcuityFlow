@@ -57,3 +57,10 @@
 - Chromium completed same-origin v2 login, ticket creation with the native CSRF header, refresh, GitHub connection discovery, and sign-out. The production frontend build and five Node tests passed.
 - Both GitHub suites passed together on disposable PostgreSQL with pgvector (12 tests) after granting the runtime logins CONNECT to the separate test database. The polling tests use the worker login, and the outbound fixture tests restricted API and worker access. GitHub HTTP and S3 responses were simulated.
 - Rebuilt acuityflow-backend:local with the final source and migrations through 0011. The provided environment has GitHub OAuth app credentials; live sync needs a repository-scoped API token.
+
+## Google Workspace mail
+
+- Delegated SMTP configuration, account emails, and daily workflows to subagents. Coordinated a shared transactional email enqueue interface.
+- Implemented Google Workspace SMTP with the app-password environment variable, native queued review and fallback notices, and daily and credential mail templates.
+- Verified a fresh migration chain, runtime-role enqueue and delivery, and review notices on disposable PostgreSQL. Fixed the existing Alembic merge ID length that blocked the fresh migration.
+- Targeted PostgreSQL suite passed all 19 tests. Frontend tests and the production build passed. Live Gmail delivery remains unverified.

@@ -43,6 +43,9 @@ Invitation = view(
     demoToken=str,
     delivery=str,
 )
+IssuedVerification = create_model(
+    "IssuedVerification", __base__=Invitation, demoToken=(str | None, ...)
+)
 Accepted = view("AcceptedInvitation", employeeId=str, organisationId=str, role=Role, status=str)
 Project = row(
     "ProjectRecord", name=str, provider_type=str, timezone=str, status=str, policy_version_id=str
@@ -399,7 +402,7 @@ DomainError = view("DomainError", code=str, message=str)
 RESPONSES = {
     "health": view("Health", status=str, provider=str, ai=str),
     "ready": view("Readiness", status=str, schemaVersion=str),
-    "signup_route": view("SignupVerification", organisationId=str, verification=Invitation),
+    "signup_route": view("SignupVerification", organisationId=str, verification=IssuedVerification),
     "verify_email_route": Accepted,
     "login_route": Principal,
     "password_reset_request": view(

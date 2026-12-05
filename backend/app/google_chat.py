@@ -13,6 +13,8 @@ from google.auth.transport.urllib3 import Request as GoogleRequest
 from google.oauth2 import id_token, service_account
 
 from .config import Settings
+from .mail import mail_enabled
+from .relational_mail import enqueue_email
 
 logger = logging.getLogger(__name__)
 CHAT_API = "https://chat.googleapis.com/v1"
@@ -190,7 +192,10 @@ DUE_NOTIFICATIONS = """
     FROM candidates c
     JOIN people.users u ON u.id = c.user_id AND u.status = 'active'
     LEFT JOIN ops.google_chat_deliveries d ON d.event_key = c.event_key
-    WHERE lower(u.email) = ANY(%(emails)s)
+    WHERE (%(email_enabled)s OR lower(u.email) = ANY(%(emails)s))
+        AND NOT EXISTS (
+            SELECT FROM ops.jobs j WHERE j.dedupe_key = 'email:chat-fallback:' || c.event_key
+        )
         AND d.sent_at IS NULL
         AND (d.retry_at IS NULL OR d.retry_at <= transaction_timestamp())
     ORDER BY CASE c.kind WHEN 'review' THEN 0 WHEN 'assignment' THEN 1 ELSE 2 END,
@@ -253,31 +258,65 @@ def _send_message(client: httpx.Client, chat_id: str, event_key: str, message: s
     response.raise_for_status()
 
 
+def _queue_event_email(conn, config: Settings, event: dict) -> None:
+    subjects = {
+        "assignment": "New AcuityFlow ticket assignment",
+        "sprint": "AcuityFlow sprint deadline reminder",
+        "review": "AcuityFlow review feedback reminder",
+    }
+    enqueue_email(
+        conn,
+        recipient=event["email"],
+        subject=subjects[event["kind"]],
+        text_body=_message(event, config.frontend_origin.rstrip("/") + "/#"),
+        dedup_key=f"chat-fallback:{event['event_key']}",
+    )
+
+
 def send_google_chat_notifications(pool, config: Settings) -> None:
     from psycopg.rows import dict_row
 
+    email_enabled = mail_enabled(config)
+    chat_users = config.google_chat_users if config.google_chat_enabled else {}
     with pool.connection() as conn, conn.cursor(row_factory=dict_row) as cursor:
         events = cursor.execute(
             DUE_NOTIFICATIONS,
             {
                 "sprint_days": config.google_chat_sprint_days,
                 "review_hours": config.google_chat_review_hours,
-                "emails": list(config.google_chat_users),
+                "emails": list(chat_users),
+                "email_enabled": email_enabled,
             },
         ).fetchall()
-    if not events:
+    chat_events = []
+    for event in events:
+        if event["email"] in chat_users:
+            chat_events.append(event)
+        elif email_enabled:
+            with pool.connection() as conn:
+                _queue_event_email(conn, config, event)
+    if not chat_events:
         return
-    account = json.loads(config.google_chat_service_account_json.get_secret_value())
-    credentials = service_account.Credentials.from_service_account_info(
-        account, scopes=[CHAT_SCOPE]
-    )
-    credentials.refresh(GOOGLE_REQUEST)
+    try:
+        account = json.loads(config.google_chat_service_account_json.get_secret_value())
+        credentials = service_account.Credentials.from_service_account_info(
+            account, scopes=[CHAT_SCOPE]
+        )
+        credentials.refresh(GOOGLE_REQUEST)
+    except (exceptions.GoogleAuthError, ValueError, TypeError):
+        if not email_enabled:
+            raise
+        logger.warning("Google Chat authentication failed, queuing email fallback")
+        with pool.connection() as conn:
+            for event in chat_events:
+                _queue_event_email(conn, config, event)
+        return
     with httpx.Client(
         base_url=CHAT_API,
         headers={"Authorization": f"Bearer {credentials.token}"},
         timeout=8,
     ) as client:
-        for event in events:
+        for event in chat_events:
             key = event["event_key"]
             with pool.connection() as conn:
                 claimed = conn.execute(CLAIM_DELIVERY, (key,)).fetchone()
@@ -286,16 +325,15 @@ def send_google_chat_notifications(pool, config: Settings) -> None:
             try:
                 _send_message(
                     client,
-                    config.google_chat_users[event["email"]],
+                    chat_users[event["email"]],
                     key,
                     _message(event, config.frontend_origin.rstrip("/")),
                 )
-            except httpx.HTTPStatusError as exc:
-                logger.warning(
-                    "Google Chat delivery %s failed (HTTP %d)", key, exc.response.status_code
-                )
-            except (httpx.RequestError, ValueError, KeyError) as exc:
+            except (httpx.HTTPError, ValueError, KeyError) as exc:
                 logger.warning("Google Chat delivery %s failed (%s)", key, type(exc).__name__)
+                if email_enabled:
+                    with pool.connection() as conn:
+                        _queue_event_email(conn, config, event)
             else:
                 with pool.connection() as conn:
                     conn.execute(

@@ -40,6 +40,8 @@ class Settings(BaseSettings):
     provider_mode: str = "simulated"
     ai_mode: str = "deterministic"
     notification_mode: str = "local"
+    google_mail_sender: str = "rishendra.tiruveedhula@bizacuity.com"
+    google_app_password: SecretStr | None = None
     google_chat_endpoint_url: str = ""
     google_chat_invoker_email: str = ""
     google_chat_service_account_json: SecretStr | None = None

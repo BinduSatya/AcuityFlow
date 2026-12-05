@@ -4,6 +4,8 @@ import type { FormEvent } from 'react';
 import { write } from '../api/client';
 import { type Actor, type Membership, type Project, type Unit, type User, can, Feedback, Panel, Status, useChange, useList, useRecord } from './native';
 
+type CredentialDelivery = 'LOCAL_ONLY' | 'EMAIL_SENT' | 'EMAIL_FAILED';
+
 type Role = { code: string; name: string; system: boolean; active: boolean; permissions: string[]; version: number };
 type Handover = {
   id: string; project_id: string | null; unit_id: string | null; incoming_id: string;
@@ -30,7 +32,7 @@ function UserSelect({ users, name, label }: { users: User[]; name: string; label
 function AdminPeople({ actor, users, units }: { actor: Actor; users: User[]; units: Unit[] }) {
   const roles = useRecord<Role[]>('/roles', can(actor, 'rbac.manage'));
   const change = useChange();
-  const [token, setToken] = useState<string | null>(null);
+  const [credential, setCredential] = useState<{ token: string; delivery: CredentialDelivery } | null>(null);
   const [editRole, setEditRole] = useState('');
   const [unitKind, setUnitKind] = useState('department');
   const active = users.filter(user => user.status === 'active');
@@ -39,22 +41,26 @@ function AdminPeople({ actor, users, units }: { actor: Actor; users: User[]; uni
   const [accountId, setAccountId] = useState('');
   const account = users.find(user => user.userId === accountId);
 
-  function clearToken() { setToken(null); }
+  function clearCredential() { setCredential(null); }
 
   return <Stack spacing={2}>
     {change.error && <Alert severity="error">{change.error.message}</Alert>}
     {roles.error && <Alert severity="error">{roles.error.message}</Alert>}
-    {token && <Alert severity="success" onClose={clearToken}>Share this one-time token privately: <code className="breakable">{token}</code></Alert>}
+    {credential?.delivery === 'EMAIL_SENT' && <Alert severity="success" onClose={clearCredential}>Email sent.</Alert>}
+    {credential && credential.delivery !== 'EMAIL_SENT' && <Alert severity={credential.delivery === 'EMAIL_FAILED' ? 'warning' : 'info'} onClose={clearCredential}>
+      {credential.delivery === 'EMAIL_FAILED' && 'The email could not be sent. '}
+      Share this one-time token privately. <code className="breakable">{credential.token}</code>
+    </Alert>}
     <Panel title="Invite a person">
       {can(actor, 'rbac.manage') && <Stack component="form" spacing={2} onSubmit={event => {
         const data = fields(event);
-        clearToken();
+        clearCredential();
         change.mutate(async () => {
-          const result = await write<{ invitationToken: string }>('/invitations', 'POST', {
+          const result = await write<{ invitationToken: string; delivery: CredentialDelivery }>('/invitations', 'POST', {
             email: formText(data, 'email'), display_name: formText(data, 'display_name'), employee_no: formText(data, 'employee_no'),
             role_code: formText(data, 'role_code'), reason: formText(data, 'reason'),
           });
-          setToken(result.invitationToken);
+          setCredential({ token: result.invitationToken, delivery: result.delivery });
         });
       }}>
         <Stack direction={{ xs: 'column', lg: 'row' }} spacing={2}>
@@ -76,12 +82,12 @@ function AdminPeople({ actor, users, units }: { actor: Actor; users: User[]; uni
         const data = fields(event);
         if (!account) return;
         const action = submitter?.getAttribute('data-action');
-        clearToken();
+        clearCredential();
         change.mutate(async () => {
           const reason = formText(data, 'reason');
           if (action === 'reset') {
-            const result = await write<{ resetToken: string }>(`/users/${account.userId}/reset-token`, 'POST', { reason });
-            setToken(result.resetToken);
+            const result = await write<{ resetToken: string; delivery: CredentialDelivery }>(`/users/${account.userId}/reset-token`, 'POST', { reason });
+            setCredential({ token: result.resetToken, delivery: result.delivery });
           } else {
             await write(`/users/${account.userId}/status`, 'PATCH', {
               status: account.status === 'inactive' ? 'active' : 'inactive', version: account.version, reason,

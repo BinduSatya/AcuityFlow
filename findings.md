@@ -100,3 +100,8 @@ The initial repository-doc-only backlog has been superseded by the source-driven
 - Native UI needs project member, handover, and GitHub connection discovery endpoints.
 - GitHub issue polling shares the verified webhook's normalization and conflict handling. Provider polling and outbound writes require per-repository opt-in.
 - The outbound queue uses an explicit user action after saving a native issue. The worker rechecks the user's current scope before sending provider changes.
+
+## Google Workspace mail
+
+- The handbook requires account verification, invitations, reset, check-ins, recipient-scoped reports with separate incomplete-ticket reminders, and review cycle notices. Google Workspace SMTP replaces SES for this implementation.
+- Native scheduled work uses PostgreSQL leases and deduplicated job keys. Reuse this queue for notification email.

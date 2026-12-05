@@ -26,7 +26,8 @@ def reminder_connection():
 def test_checkin_reminders_respect_calendar_recipient_eligibility_and_dedupe(reminder_connection):
     from psycopg.types.json import Jsonb
 
-    from app.relational_notifications import send_due_checkin_reminders
+    from app.config import Settings
+    from app.relational_notifications import send_due_checkin_reminders, send_due_daily_reports
 
     conn = reminder_connection
     prefix = uuid4().hex
@@ -60,10 +61,10 @@ def test_checkin_reminders_respect_calendar_recipient_eligibility_and_dedupe(rem
     for account, status in (("due", "active"), ("submitted", "active"), ("disabled", "disabled")):
         users[account] = conn.execute(
             """
-            INSERT INTO people.users (employee_no, display_name, status)
-            VALUES (%s, %s, %s) RETURNING id
+            INSERT INTO people.users (employee_no, display_name, status, email)
+            VALUES (%s, %s, %s, %s) RETURNING id
             """,
-            (f"{prefix}:{account}", account, status),
+            (f"{prefix}:{account}", account, status, f"{prefix}.{account}@example.test"),
         ).fetchone()[0]
         conn.execute(
             """
@@ -78,6 +79,14 @@ def test_checkin_reminders_respect_calendar_recipient_eligibility_and_dedupe(rem
             VALUES (%s, %s, 'member', %s, %s)
             """,
             (users[account], project, start, users[account]),
+        )
+    for user_id in users.values():
+        conn.execute(
+            """
+            INSERT INTO people.user_roles (user_id, role_id, valid_from)
+            SELECT %s, id, %s FROM people.roles WHERE code = 'EMPLOYEE'
+            """,
+            (user_id, start),
         )
     conn.execute("SET CONSTRAINTS ALL IMMEDIATE")
     conn.execute(
@@ -94,11 +103,27 @@ def test_checkin_reminders_respect_calendar_recipient_eligibility_and_dedupe(rem
         """,
         (f"project-checkin:{project}",),
     )
+    conn.execute(
+        """
+        WITH item AS (
+            INSERT INTO work.work_items (project_id, kind, title, status, creator_id)
+            VALUES (%s, 'ticket', 'Assigned <ticket>', 'blocked', %s) RETURNING id
+        )
+        INSERT INTO work.work_assignments (item_id, user_id, assigned_by, valid_from)
+        SELECT id, %s, %s, %s FROM item
+        """,
+        (project, users["due"], users["due"], users["due"], start),
+    )
+    settings = Settings(google_app_password="mocked-password")
     conn.execute("SET LOCAL ROLE acuity_worker")
     assert send_due_checkin_reminders(conn, monday) == 0
     assert send_due_checkin_reminders(conn, tuesday_before_due) == 0
-    assert send_due_checkin_reminders(conn, tuesday_after_due) == 1
-    assert send_due_checkin_reminders(conn, tuesday_after_due) == 0
+    assert send_due_checkin_reminders(conn, tuesday_after_due, settings=settings) == 1
+    assert send_due_checkin_reminders(conn, tuesday_after_due, settings=settings) == 0
+    assert send_due_daily_reports(conn, tuesday_after_due, settings=settings) == 0
+    report_due = datetime(2026, 12, 8, 13, 30, tzinfo=UTC)
+    assert send_due_daily_reports(conn, report_due, settings=settings) == 2
+    assert send_due_daily_reports(conn, report_due, settings=settings) == 0
     conn.execute("RESET ROLE")
     notice = conn.execute("""
         SELECT recipient_id, channel, state, scheduled_at, content
@@ -113,3 +138,23 @@ def test_checkin_reminders_respect_calendar_recipient_eligibility_and_dedupe(rem
             "Submit today's check-in for Scoped project.",
         )
     ]
+
+    messages = conn.execute(
+        "SELECT payload FROM ops.jobs WHERE kind = 'delivery' AND payload->>'recipient' LIKE %s",
+        (f"{prefix}.%",),
+    ).fetchall()
+    emails = {
+        (payload["recipient"].split(".")[1].split("@")[0], payload["subject"]): payload
+        for (payload,) in messages
+    }
+    assert set(emails) == {
+        ("due", "Daily check-in · Scoped project"),
+        ("due", "Daily report · Scoped project"),
+        ("due", "Your incomplete tickets · Scoped project"),
+        ("submitted", "Daily report · Scoped project"),
+    }
+    assert "Still open: 1" in emails["due", "Daily report · Scoped project"]["text_body"]
+    assert "Still open: 0" in emails["submitted", "Daily report · Scoped project"]["text_body"]
+    incomplete = emails["due", "Your incomplete tickets · Scoped project"]
+    assert "Assigned &lt;ticket&gt;" in incomplete["html_body"]
+    assert "/#/work-items/" in incomplete["text_body"]

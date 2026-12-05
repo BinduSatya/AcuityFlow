@@ -8,7 +8,7 @@ type Policy = { revision: number; enabled: boolean; local_time: string | null };
 
 function PolicyForm({ policy, path }: { policy: Policy; path: string }) {
   const [enabled, setEnabled] = useState(policy.enabled);
-  const [time, setTime] = useState(policy.local_time || '17:00');
+  const [time, setTime] = useState(policy.local_time || '18:00');
   const change = useChange();
 
   return <Stack component="form" spacing={2} onSubmit={event => {

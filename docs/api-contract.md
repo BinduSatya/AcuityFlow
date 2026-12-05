@@ -10,7 +10,7 @@ FastAPI generates request schemas. The contract layer in `backend/app/api_contra
 - Explicit application rejections use `{"code":"HTTP_409","message":"..."}` with the corresponding status code. Invalid request fields use FastAPI's standard 422 `detail` array. A request can also receive a domain 422 with the application envelope. Clients should handle both shapes.
 - GitHub sends signed webhook requests with `X-Hub-Signature-256` and a stable `X-GitHub-Delivery` ID. Configure the `issues` event and preserve the exact body bytes when signing. This route uses provider authentication.
 - Attachment upload and download use binary image media types. Review downloads use binary PDF, DOCX or XLSX responses. Session and access checks still apply to file retrieval.
-- Local signup verification and password reset return development tokens. The local adapter sends no email.
+- With Google Workspace mail enabled, signup verification and password reset send one-time credentials by email. Public responses set `demoToken` to null. Password reset returns the same response for known and unknown accounts. Local development without mail enabled returns development tokens. Admin invitation responses include a one-time token for private manual delivery.
 
 ## Workflows relevant to the handbook
 

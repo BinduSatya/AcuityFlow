@@ -34,7 +34,7 @@ async def run_scheduler(
     """Keep the in-process scheduler for standalone local development."""
     while not stopped.is_set():
         try:
-            await asyncio.to_thread(run_due, store, config.business_now())
+            await asyncio.to_thread(run_due, store, config.business_now(), settings=config)
             await asyncio.to_thread(
                 run_retention,
                 store,
@@ -131,9 +131,11 @@ async def run_queue(
 async def main() -> None:
     from .google_chat import send_google_chat_notifications
     from .job_queue import JobQueue, PermanentJobError, checkpoint_job
+    from .mail import mail_enabled
     from .object_storage import build_s3_storage
     from .postgres_store import PostgresStore
-    from .relational_notifications import send_due_checkin_reminders
+    from .relational_mail import deliver_email
+    from .relational_notifications import send_due_checkin_reminders, send_due_daily_reports
 
     config = Settings()
     config.validate_deployment()
@@ -155,12 +157,14 @@ async def main() -> None:
         def scheduled(job: "ClaimedJob") -> None:
             match job.payload.get("task"):
                 case "checkins_reports":
-                    run_due(store, config.business_now())
+                    run_due(store, config.business_now(), settings=config)
                 case "native_checkin_reminders":
                     with store.pool.connection() as connection:
                         if checkpoint_job(connection, job, job.payload):
-                            send_due_checkin_reminders(connection, datetime.now(UTC))
-                case "native_google_chat" if config.google_chat_enabled:
+                            now = datetime.now(UTC)
+                            send_due_checkin_reminders(connection, now, settings=config)
+                            send_due_daily_reports(connection, now, settings=config)
+                case "native_google_chat" if config.google_chat_enabled or mail_enabled(config):
                     send_google_chat_notifications(store.pool, config)
                 case "native_google_chat":
                     return
@@ -189,6 +193,8 @@ async def main() -> None:
                     raise PermanentJobError("UNKNOWN_SCHEDULED_TASK")
 
         handlers = {"scheduled": scheduled}
+        if mail_enabled(config):
+            handlers["delivery"] = lambda job: deliver_email(config, job)
         if object_storage is not None:
 
             def webhook(job: "ClaimedJob") -> None:
@@ -215,7 +221,7 @@ async def main() -> None:
 
         logger.info("Durable job worker started")
         schedule = ("native_checkin_reminders",)
-        if config.google_chat_enabled:
+        if config.google_chat_enabled or mail_enabled(config):
             schedule += ("native_google_chat",)
         if github_sync_enabled:
             schedule += ("native_github_poll_due",)
