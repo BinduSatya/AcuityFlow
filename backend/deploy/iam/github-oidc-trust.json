@@ -8,8 +8,13 @@
     "Action": "sts:AssumeRoleWithWebIdentity",
     "Condition": {
       "StringEquals": {
-        "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-        "token.actions.githubusercontent.com:sub": "repo:BinduSatya@109725199/AcuityFlow@1480381464:ref:refs/heads/main"
+        "token.actions.githubusercontent.com:aud": "sts.amazonaws.com"
+      },
+      "StringLike": {
+        "token.actions.githubusercontent.com:sub": [
+          "repo:BinduSatya@109725199/AcuityFlow@1480381464:ref:refs/heads/main",
+          "repo:BinduSatya@109725199/AcuityFlow@1480381464:ref:refs/heads/feat/*"
+        ]
       }
     }
   }]
