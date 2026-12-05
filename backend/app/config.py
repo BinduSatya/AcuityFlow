@@ -48,6 +48,8 @@ class Settings(BaseSettings):
     google_chat_users: dict[str, str] = Field(default_factory=dict)
     google_chat_sprint_days: int = Field(default=2, ge=0, le=30)
     google_chat_review_hours: int = Field(default=48, ge=1, le=720)
+    google_chat_bedrock_model_id: str = ""
+    google_chat_bedrock_region: str = ""
 
     @field_validator("google_chat_users")
     @classmethod

@@ -4,7 +4,7 @@ import httpx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app import google_chat
+from app import chat_bedrock, google_chat
 from app.config import Settings
 from app.google_chat import CHAT_API, _send_message, chat_router, id_token
 
@@ -92,6 +92,7 @@ def test_current_tickets_uses_only_the_mapped_sender_in_a_dm(monkeypatch):
     queries = []
     team_queries = []
     review_queries = []
+    manager_queries = []
 
     def current_tickets(request, config, email, *, closed):
         queries.append((email, closed))
@@ -101,8 +102,8 @@ def test_current_tickets_uses_only_the_mapped_sender_in_a_dm(monkeypatch):
 
     monkeypatch.setattr(google_chat, "_current_tickets", current_tickets)
 
-    def team_tickets(request, config, email, query):
-        team_queries.append((email, query["employee"], query["status"], query["project"]))
+    def team_tickets(request, config, email, lookup):
+        team_queries.append((email, lookup.employee, lookup.status, lookup.project))
         return "Team ticket: Review sprint work"
 
     monkeypatch.setattr(google_chat, "_team_tickets", team_tickets)
@@ -112,6 +113,12 @@ def test_current_tickets_uses_only_the_mapped_sender_in_a_dm(monkeypatch):
         return "Pending feedback for Mohan"
 
     monkeypatch.setattr(google_chat, "_pending_reviews", pending_reviews)
+
+    def project_managers(request, email, lookup):
+        manager_queries.append((email, lookup.employee, lookup.project))
+        return "Daniel manages Amarnadh in Atlas Operations."
+
+    monkeypatch.setattr(google_chat, "_project_managers", project_managers)
     app = FastAPI()
     app.include_router(
         chat_router(
@@ -143,12 +150,27 @@ def test_current_tickets_uses_only_the_mapped_sender_in_a_dm(monkeypatch):
             "What are Mohan’s closed tasks in Atlas Operations?"
         )
         assert "Review sprint work" in client.post(PATH, json=event).text
+        event["chat"]["messagePayload"]["message"]["text"] = (
+            "What tickets did Mohan work on in Atlas Operations?"
+        )
+        assert "Review sprint work" in client.post(PATH, json=event).text
         event["chat"]["messagePayload"]["message"]["text"] = "Whose reviews in my team are pending?"
         assert "Pending feedback for Mohan" in client.post(PATH, json=event).text
+        event["chat"]["messagePayload"]["message"]["text"] = (
+            "Who is the manager of Amarnadh in Atlas Operations?"
+        )
+        assert "Daniel manages Amarnadh" in client.post(PATH, json=event).text
+        event["chat"]["messagePayload"]["message"]["text"] = "Who is my manager?"
+        assert "Daniel manages Amarnadh" in client.post(PATH, json=event).text
         event["chat"]["messagePayload"]["message"]["text"] = (
             "Show pending reviews in Atlas Operations."
         )
         assert "Pending feedback for Mohan" in client.post(PATH, json=event).text
+        event["chat"]["messagePayload"]["message"]["text"] = f"Show {'x' * 255}'s open tickets"
+        assert client.post(PATH, json=event).status_code == 200
+        event["chat"]["messagePayload"]["message"]["text"] = (
+            "Show pending reviews in Atlas Operations."
+        )
         event["chat"]["messagePayload"]["space"]["spaceType"] = "SPACE"
         assert "Pending feedback for Mohan" not in client.post(PATH, json=event).text
         event["chat"]["messagePayload"]["space"]["spaceType"] = "DIRECT_MESSAGE"
@@ -158,10 +180,15 @@ def test_current_tickets_uses_only_the_mapped_sender_in_a_dm(monkeypatch):
     assert team_queries == [
         ("employee@example.com", None, "open", "Atlas Operations"),
         ("employee@example.com", "Mohan", "closed", "Atlas Operations"),
+        ("employee@example.com", "Mohan", "open", "Atlas Operations"),
     ]
     assert review_queries == [
         ("employee@example.com", None),
         ("employee@example.com", "Atlas Operations"),
+    ]
+    assert manager_queries == [
+        ("employee@example.com", "Amarnadh", "Atlas Operations"),
+        ("employee@example.com", None, None),
     ]
 
 
@@ -199,3 +226,95 @@ def test_unmapped_ticket_assignment_is_queued_for_email(monkeypatch):
         ),
         dedup_key="chat-fallback:assignment:event-1",
     )
+
+
+def test_bedrock_dispatches_supported_lookups_for_the_mapped_sender(monkeypatch):
+    from unittest.mock import MagicMock, Mock
+
+    monkeypatch.setattr(
+        id_token,
+        "verify_oauth2_token",
+        lambda *args, **kwargs: {"email": INVOKER, "email_verified": True},
+    )
+    client_factory = MagicMock()
+    converse = client_factory.return_value.__enter__.return_value.converse
+    converse.return_value = {
+        "output": {
+            "message": {
+                "content": [
+                    {
+                        "text": json.dumps(
+                            {
+                                "lookups": [
+                                    {
+                                        "kind": "worked_tickets",
+                                        "employee": "Karthik",
+                                        "project": "Keen",
+                                    },
+                                    {"kind": "pending_reviews", "project": "Keen"},
+                                ]
+                            }
+                        )
+                    }
+                ]
+            }
+        }
+    }
+    monkeypatch.setattr(chat_bedrock.boto3, "client", client_factory)
+    tickets = Mock(return_value="Work history")
+    reviews = Mock(return_value="Pending manager feedback")
+    monkeypatch.setattr(google_chat, "_team_tickets", tickets)
+    monkeypatch.setattr(google_chat, "_pending_reviews", reviews)
+    app = FastAPI()
+    app.include_router(
+        chat_router(
+            Settings(
+                google_chat_endpoint_url=AUDIENCE,
+                google_chat_invoker_email=INVOKER,
+                google_chat_users={"manager@example.com": "12345"},
+                google_chat_bedrock_model_id="test-inference-profile",
+                google_chat_bedrock_region="us-west-2",
+            )
+        )
+    )
+    question = "How has Karthik been contributing in Keen and what reviews do I still owe there?"
+    event = {
+        "chat": {
+            "user": {"name": "users/12345"},
+            "messagePayload": {
+                "space": {"spaceType": "DIRECT_MESSAGE"},
+                "message": {"text": question},
+            },
+        }
+    }
+    with TestClient(app, headers={"Authorization": "Bearer trusted"}) as client:
+        response = client.post(PATH, json=event)
+        assert "Work history" in response.text and "Pending manager feedback" in response.text
+        assert tickets.call_args.args[2] == reviews.call_args.args[1] == "manager@example.com"
+        assert tickets.call_args.args[3].employee == "Karthik"
+        assert reviews.call_args.args[2] == "Keen"
+        assert client_factory.call_args.kwargs["region_name"] == "us-west-2"
+        assert converse.call_args.kwargs["modelId"] == "test-inference-profile"
+        assert converse.call_args.kwargs["messages"] == [
+            {"role": "user", "content": [{"text": question}]}
+        ]
+        converse.return_value["output"]["message"]["content"][0]["text"] = (
+            '{"lookups":[{"kind":"delete_ticket"}]}'
+        )
+        assert "Work history" not in client.post(PATH, json=event).text
+        event["chat"]["messagePayload"]["space"]["spaceType"] = "SPACE"
+        client.post(PATH, json=event)
+        event["chat"]["messagePayload"]["space"]["spaceType"] = "DIRECT_MESSAGE"
+        event["chat"]["user"]["name"] = "users/87654"
+        client.post(PATH, json=event)
+    assert converse.call_count == 2
+    assert tickets.call_count == reviews.call_count == 1
+
+
+def test_chat_notification_uses_workspace_hash_routes():
+    origin = "https://work.example.test/"
+    assignment = {"kind": "assignment", "title": "Ticket", "item_id": "ticket-1"}
+    review = {"kind": "review", "title": "Employee", "context": "Project", "deadline": "Friday"}
+
+    assert google_chat._message(assignment, origin).endswith("/#/work-items/ticket-1")
+    assert google_chat._message(review, origin).endswith("/#/reviews")
