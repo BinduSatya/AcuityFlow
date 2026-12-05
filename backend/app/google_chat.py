@@ -26,7 +26,22 @@ CURRENT_TICKETS = re.compile(
     r"|tickets assigned to me)(?: please)?[?.!]*",
     re.IGNORECASE,
 )
+TEAM_TICKETS = re.compile(
+    r"(?:(?:what are|show(?: me)?|list(?: me)?) )?"
+    r"(?:(?:my team|the team)(?:['’]s)?|(?P<employee>.+?)['’]s) "
+    r"(?:(?P<status>current|open|closed|completed|assigned) )?(?:tickets|tasks)"
+    r"(?: in (?P<project>.+?))?(?: please)?[?.!]*",
+    re.IGNORECASE,
+)
+PENDING_REVIEWS = re.compile(
+    r"(?:whose reviews(?: in my team)? are pending(?: in my team)?|who is pending (?:a )?review"
+    r"|(?:(?:show(?: me)?|list(?: me)?) )?(?:(?:my team(?:['’]s)?|my) )?pending reviews)"
+    r"(?: in (?P<project>.+?))?(?: please)?[?.!]*",
+    re.IGNORECASE,
+)
 TICKET_LIMIT = 10
+TEAM_MEMBER_LIMIT = 20
+TEAM_TICKET_PREVIEW = 3
 
 
 def _current_tickets(request: Request, config: Settings, email: str, *, closed: bool) -> str:
@@ -74,6 +89,149 @@ def _current_tickets(request: Request, config: Settings, email: str, *, closed: 
     return "\n".join(lines)
 
 
+def _team_tickets(request: Request, config: Settings, email: str, query: re.Match) -> str:
+    from .relational_identity_routes import native_pool
+
+    employee = query["employee"]
+    project = query["project"]
+    closed = (query["status"] or "").lower() in {"closed", "completed"}
+    state = "closed" if closed else "open"
+    preview = TICKET_LIMIT if employee else TEAM_TICKET_PREVIEW
+    with native_pool(request).connection() as conn:
+        teams = conn.execute(
+            """
+            WITH team AS (
+                SELECT p.id AS project_id, p.name AS project_name, u.id AS employee_id,
+                       u.display_name
+                FROM people.users manager
+                JOIN people.memberships lead ON lead.user_id = manager.id
+                    AND lead.role = 'manager'
+                    AND tstzrange(lead.valid_from, lead.valid_to, '[)') @> transaction_timestamp()
+                JOIN people.projects p ON p.id = lead.project_id AND p.status = 'active'
+                JOIN people.memberships member ON member.project_id = p.id
+                    AND member.role = 'member'
+                    AND tstzrange(member.valid_from, member.valid_to, '[)') @> transaction_timestamp()
+                JOIN people.users u ON u.id = member.user_id
+                    AND u.status = 'active' AND u.id <> manager.id
+                WHERE lower(manager.email) = %(email)s AND manager.status = 'active'
+                  AND people.has_role(manager.id, 'MANAGER', transaction_timestamp())
+                  AND people.has_permission(manager.id, 'work.read')
+                  AND (%(project)s::text IS NULL OR lower(p.name) = %(project)s
+                       OR lower(p.code) = %(project)s)
+                  AND (%(employee)s::text IS NULL OR %(employee)s IN (
+                       lower(u.display_name), lower(u.email)))
+                ORDER BY p.name, u.display_name, p.id, u.id
+                LIMIT %(member_limit)s
+            )
+            SELECT team.project_name, team.employee_id, team.display_name,
+                   coalesce(max(t.total), 0), coalesce(
+                       jsonb_agg(jsonb_build_array(t.id, t.title, t.status, t.due_date)
+                           ORDER BY t.due_date NULLS LAST, t.created_at DESC, t.id)
+                           FILTER (WHERE t.id IS NOT NULL), '[]'::jsonb)
+            FROM team
+            LEFT JOIN LATERAL (
+                SELECT i.id, i.title, i.status, i.due_date, i.created_at, count(*) OVER () AS total
+                FROM work.work_assignments a
+                JOIN work.work_items i ON i.id = a.item_id AND i.project_id = team.project_id
+                WHERE a.user_id = team.employee_id
+                  AND tstzrange(a.valid_from, a.valid_to, '[)') @> transaction_timestamp()
+                  AND i.kind = 'ticket' AND (i.status IN ('done', 'cancelled')) = %(closed)s
+                ORDER BY i.due_date NULLS LAST, i.created_at DESC, i.id
+                LIMIT %(preview)s
+            ) t ON true
+            GROUP BY team.project_id, team.project_name, team.employee_id, team.display_name
+            ORDER BY team.project_name, team.display_name, team.project_id, team.employee_id
+            """,
+            {
+                "email": email,
+                "project": project.lower() if project else None,
+                "employee": employee.lower() if employee else None,
+                "closed": closed,
+                "member_limit": TEAM_MEMBER_LIMIT + 1,
+                "preview": preview,
+            },
+        ).fetchall()
+    if not teams:
+        return (
+            "I couldn’t find a matching team member in a project you manage. "
+            "Try the employee’s full AcuityFlow name or email and the project name or code."
+        )
+    if employee and len({employee_id for _, employee_id, *_ in teams}) > 1:
+        return "More than one team member matches that name. Try their AcuityFlow email address."
+
+    origin = config.frontend_origin.rstrip("/")
+    lines = [f"Team {state} tickets"]
+    for project_name, _, name, total, tickets in teams[:TEAM_MEMBER_LIMIT]:
+        lines.append(
+            f"\n{_chat_text(name[:80])} · {_chat_text(project_name[:80])} · {total} {state}"
+        )
+        for item_id, title, status, due_date in tickets:
+            due = f", due {due_date}" if due_date else ""
+            label = status.replace("_", " ").capitalize()
+            lines.append(
+                f"• {_chat_text(title[:120])} ({label}{due})\n{origin}/work-items/{item_id}"
+            )
+        if total > len(tickets):
+            lines.append(f"Showing {len(tickets)} of {total}.")
+    if len(teams) > TEAM_MEMBER_LIMIT:
+        lines.append("Specify a project or employee to narrow the results.")
+    return "\n".join(lines)
+
+
+def _pending_reviews(request: Request, email: str, project: str | None) -> str:
+    from .relational_identity_routes import native_pool
+
+    with native_pool(request).connection() as conn:
+        pending = conn.execute(
+            """
+            SELECT employee.display_name, p.name, c.name,
+                   to_char(c.deadline AT TIME ZONE p.timezone, 'YYYY-MM-DD HH24:MI'),
+                   p.timezone, c.deadline < transaction_timestamp() AS overdue
+            FROM people.users manager
+            JOIN review.review_submissions f ON f.assignee_id = manager.id
+                AND f.kind = 'feedback' AND f.state = 'draft'
+            JOIN review.reviews r ON r.id = f.review_id AND r.state = 'draft'
+            JOIN review.review_cycles c ON c.id = r.cycle_id AND c.state = 'active'
+            JOIN people.users employee ON employee.id = r.employee_id AND employee.status = 'active'
+            JOIN people.projects p ON p.id = f.project_id AND p.status = 'active'
+            WHERE lower(manager.email) = %(email)s AND manager.status = 'active'
+              AND people.has_role(manager.id, 'MANAGER', transaction_timestamp())
+              AND people.has_permission(manager.id, 'review.feedback')
+              AND (%(project)s::text IS NULL OR lower(p.name) = %(project)s
+                   OR lower(p.code) = %(project)s)
+              AND EXISTS (
+                  SELECT FROM people.memberships m
+                  WHERE m.project_id = p.id AND m.user_id = manager.id AND m.role = 'manager'
+                    AND tstzrange(m.valid_from, m.valid_to, '[)') @> transaction_timestamp()
+              )
+              AND EXISTS (
+                  SELECT FROM people.memberships m
+                  WHERE m.project_id = p.id AND m.user_id = employee.id AND m.role = 'member'
+                    AND tstzrange(m.valid_from, m.valid_to, '[)') @> transaction_timestamp()
+              )
+            ORDER BY c.deadline, employee.display_name, p.name, f.id
+            LIMIT %(limit)s
+            """,
+            {
+                "email": email,
+                "project": project.lower() if project else None,
+                "limit": TICKET_LIMIT + 1,
+            },
+        ).fetchall()
+    if not pending:
+        return "I found no pending feedback assignments for you in the matching projects you lead."
+    lines = ["Your pending manager feedback"]
+    for employee, project_name, cycle, deadline, timezone, overdue in pending[:TICKET_LIMIT]:
+        due = "Overdue since" if overdue else "Due"
+        lines.append(
+            f"• {_chat_text(employee[:80])} · {_chat_text(project_name[:80])} · "
+            f"{_chat_text(cycle[:80])}\n{due} {deadline} ({timezone})"
+        )
+    if len(pending) > TICKET_LIMIT:
+        lines.append(f"Showing the first {TICKET_LIMIT}. Specify a project to narrow the results.")
+    return "\n".join(lines)
+
+
 def chat_router(config: Settings) -> APIRouter:
     router = APIRouter()
     email_by_chat_id = {user_id: email for email, user_id in config.google_chat_users.items()}
@@ -114,22 +272,30 @@ def chat_router(config: Settings) -> APIRouter:
             email = email_by_chat_id.get(chat_id)
             query = " ".join((incoming.get("text") or "").split())
             ticket_request = CURRENT_TICKETS.fullmatch(query)
-            if ticket_request:
-                if email:
+            team_request = TEAM_TICKETS.fullmatch(query)
+            review_request = PENDING_REVIEWS.fullmatch(query)
+            if ticket_request or team_request or review_request:
+                if not email:
+                    message = (
+                        "Ask your AcuityFlow administrator to link your account. "
+                        f"Your Google Chat user ID is {chat_id}."
+                    )
+                elif ticket_request:
                     message = _current_tickets(
                         request,
                         config,
                         email,
                         closed=(ticket_request["status"] or "").lower() in {"closed", "completed"},
                     )
-                else:
-                    message = (
-                        "Ask your AcuityFlow administrator to link your account. "
-                        f"Your Google Chat user ID is {chat_id}."
-                    )
+                elif team_request:
+                    message = _team_tickets(request, config, email, team_request)
+                elif review_request:
+                    message = _pending_reviews(request, email, review_request["project"])
             else:
                 message = (
                     "Ask “What are my open tickets?” or “What are my closed tickets?” "
+                    "Managers can ask “Show my team’s open tickets in [project].” "
+                    "Or ask “Whose reviews in my team are pending?” "
                     f"Your Google Chat user ID is {chat_id}."
                 )
         return {
