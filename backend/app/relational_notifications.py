@@ -262,7 +262,8 @@ def send_due_daily_reports(conn: Connection, when: datetime, *, settings: Settin
                        AND people.has_role(u.id, 'MANAGER', t.at)) AS project_scope,
                    concat('daily-report:', t.project_id, ':', u.id, ':', t.business_date) AS key
             FROM due_projects AS t
-            JOIN people.users AS u ON u.status = 'active'
+            JOIN people.projects AS p ON p.id = t.project_id
+            JOIN people.users AS u ON u.status = 'active' AND u.organisation_id=p.organisation_id
             LEFT JOIN people.memberships AS m
                 ON m.project_id = t.project_id AND m.user_id = u.id
                AND m.valid_from <= t.at AND (m.valid_to IS NULL OR m.valid_to > t.at)

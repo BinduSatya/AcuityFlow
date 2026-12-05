@@ -132,6 +132,7 @@ async def main() -> None:
     from .google_chat import send_google_chat_notifications
     from .job_queue import JobQueue, PermanentJobError, checkpoint_job
     from .mail import mail_enabled
+    from .native_sprint_snapshots import capture_daily_sprint_snapshots
     from .object_storage import build_s3_storage
     from .postgres_store import PostgresStore
     from .relational_mail import deliver_email
@@ -162,6 +163,7 @@ async def main() -> None:
                     with store.pool.connection() as connection:
                         if checkpoint_job(connection, job, job.payload):
                             now = datetime.now(UTC)
+                            capture_daily_sprint_snapshots(connection, now)
                             send_due_checkin_reminders(connection, now, settings=config)
                             send_due_daily_reports(connection, now, settings=config)
                 case "native_google_chat" if config.google_chat_enabled or mail_enabled(config):
@@ -175,9 +177,7 @@ async def main() -> None:
                 case "native_github_poll_page" if github_sync_enabled:
                     from .relational_github_poll import poll_github_page
 
-                    poll_github_page(
-                        store.pool, object_storage, job, resolve_github_token(config)
-                    )
+                    poll_github_page(store.pool, object_storage, job, resolve_github_token(config))
                 case "native_github_poll_due" | "native_github_poll_page":
                     from .job_queue import RetryableJobError
 
@@ -213,9 +213,7 @@ async def main() -> None:
             from .relational_github_outbound import apply_github_outbound
 
             def outbound(job: "ClaimedJob") -> None:
-                apply_github_outbound(
-                    store.pool, object_storage, job, resolve_github_token(config)
-                )
+                apply_github_outbound(store.pool, object_storage, job, resolve_github_token(config))
 
             handlers["outbound"] = outbound
 

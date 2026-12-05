@@ -11,8 +11,12 @@ export type WorkStatus = 'open' | 'in_progress' | 'blocked' | 'done' | 'cancelle
 export type WorkItem = {
   id: string; project_id: string; title: string; description: string | null; kind: string;
   status: WorkStatus; version: number; creator_id: string; due_date: string | null;
+  archived_at: string | null; requirements: string | null; acceptance_criteria: string | null;
+  priority: string | null; severity: string | null; category_id: string | null;
+  estimate_minutes: number | null; baseline_estimate_minutes: number | null;
+  remaining_minutes: number | null; assignee_ids: string[]; blocked_by_ids: string[]; allowed_statuses: WorkStatus[];
 };
-export type Sprint = { id: string; name: string; state: 'planned' | 'active' | 'closed'; version: number; start_date: string; end_date: string };
+export type Sprint = { id: string; name: string; state: 'planned' | 'active' | 'closed'; version: number; start_date: string; end_date: string; capacity_rules?: { goal?: string | null } };
 export type Unit = { id: string; name: string; kind: string; code: string };
 
 export function can(actor: Actor, permission: string) {

@@ -90,12 +90,28 @@ def test_current_tickets_uses_only_the_mapped_sender_in_a_dm(monkeypatch):
         lambda *args, **kwargs: {"email": INVOKER, "email_verified": True},
     )
     queries = []
+    team_queries = []
+    review_queries = []
 
-    def current_tickets(request, config, email):
-        queries.append(email)
+    def current_tickets(request, config, email, *, closed):
+        queries.append((email, closed))
+        if closed:
+            return "Your closed ticket: Finish the dashboard"
         return "Your open ticket: Fix the dashboard"
 
     monkeypatch.setattr(google_chat, "_current_tickets", current_tickets)
+
+    def team_tickets(request, config, email, query):
+        team_queries.append((email, query["employee"], query["status"], query["project"]))
+        return "Team ticket: Review sprint work"
+
+    monkeypatch.setattr(google_chat, "_team_tickets", team_tickets)
+
+    def pending_reviews(request, email, project):
+        review_queries.append((email, project))
+        return "Pending feedback for Mohan"
+
+    monkeypatch.setattr(google_chat, "_pending_reviews", pending_reviews)
     app = FastAPI()
     app.include_router(
         chat_router(
@@ -117,12 +133,36 @@ def test_current_tickets_uses_only_the_mapped_sender_in_a_dm(monkeypatch):
     }
     with TestClient(app, headers={"Authorization": "Bearer trusted"}) as client:
         assert "Fix the dashboard" in client.post(PATH, json=event).text
+        event["chat"]["messagePayload"]["message"]["text"] = "What are my closed tickets?"
+        assert "Finish the dashboard" in client.post(PATH, json=event).text
+        event["chat"]["messagePayload"]["message"]["text"] = (
+            "Show my team’s open tickets in Atlas Operations."
+        )
+        assert "Review sprint work" in client.post(PATH, json=event).text
+        event["chat"]["messagePayload"]["message"]["text"] = (
+            "What are Mohan’s closed tasks in Atlas Operations?"
+        )
+        assert "Review sprint work" in client.post(PATH, json=event).text
+        event["chat"]["messagePayload"]["message"]["text"] = "Whose reviews in my team are pending?"
+        assert "Pending feedback for Mohan" in client.post(PATH, json=event).text
+        event["chat"]["messagePayload"]["message"]["text"] = (
+            "Show pending reviews in Atlas Operations."
+        )
+        assert "Pending feedback for Mohan" in client.post(PATH, json=event).text
         event["chat"]["messagePayload"]["space"]["spaceType"] = "SPACE"
-        assert "Fix the dashboard" not in client.post(PATH, json=event).text
+        assert "Pending feedback for Mohan" not in client.post(PATH, json=event).text
         event["chat"]["messagePayload"]["space"]["spaceType"] = "DIRECT_MESSAGE"
         event["chat"]["user"]["name"] = "users/87654"
         assert "link your account" in client.post(PATH, json=event).text
-    assert queries == ["employee@example.com"]
+    assert queries == [("employee@example.com", False), ("employee@example.com", True)]
+    assert team_queries == [
+        ("employee@example.com", None, "open", "Atlas Operations"),
+        ("employee@example.com", "Mohan", "closed", "Atlas Operations"),
+    ]
+    assert review_queries == [
+        ("employee@example.com", None),
+        ("employee@example.com", "Atlas Operations"),
+    ]
 
 
 def test_unmapped_ticket_assignment_is_queued_for_email(monkeypatch):
