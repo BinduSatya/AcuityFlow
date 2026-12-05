@@ -462,6 +462,21 @@ def test_native_work_review_and_private_files():
         ]
         assert call(manager, "GET", project_path + "/my-work-items") == []
         call(outsider, "GET", project_path + "/my-work-items", 404)
+
+        chat_path = project_path + "/chat"
+        question = {"question": 'Find tickets called "Test item"'}
+        call(outsider, "POST", chat_path, 404, json=question)
+        rejected = employee.post(chat_path, json=question)
+        assert rejected.status_code == 403
+        chat = call(employee, "POST", chat_path, json=question)
+        assert chat["sources"] == [
+            {"id": item["id"], "kind": "ticket", "title": "Test item", "status": "open"}
+        ]
+        chat = call(employee, "POST", chat_path, json={"question": "How many tickets are mine?"})
+        assert chat["answer"] == "1 matching ticket in this project."
+        chat = call(manager, "POST", chat_path, json={"question": "What is the current sprint?"})
+        assert chat["sources"][0]["id"] == sprint["id"]
+
         call(employee, "POST", item_path + "/comments", 201, json={"body": "Verified."})
         call(
             manager,

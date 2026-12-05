@@ -24,6 +24,8 @@ On a fresh data volume, PostgreSQL initializes the three extensions and separate
 
 The PostgreSQL API exposes native identity, RBAC, projects, handovers, tickets, sprints, work entries, evidence, reviews, and notifications under `/api/v2`. Use `/docs` on the API host for the route contract. The frontend uses this native API and its independently bootstrapped accounts. For a native-only deployment, set `LEGACY_API_ENABLED=false`, `APP_ENV=production`, and `COOKIE_SECURE=true`. Terminate HTTPS on the host reverse proxy and set `FRONTEND_ORIGIN` to the exact origin of a native API client.
 
+**Workspace → Chat** answers ticket and sprint questions for the selected project. It checks the native session, CSRF token, and project access on each request. Replies use current PostgreSQL records and link to the corresponding ticket or sprint. Set `CHATBOT_BEDROCK_MODEL_ID` with the backend's AWS region and credentials or IAM role to enable Bedrock question interpretation and summaries of scoped results. Queries and citations work with PostgreSQL alone.
+
 Create the first native Admin on a fresh database from the deployment host. The command prompts for the password and records the operator in the audit history.
 
 ```sh

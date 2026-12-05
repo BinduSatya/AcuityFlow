@@ -6,6 +6,7 @@ import RateReviewOutlinedIcon from '@mui/icons-material/RateReviewOutlined';
 import EventAvailableOutlinedIcon from '@mui/icons-material/EventAvailableOutlined';
 import GroupsOutlinedIcon from '@mui/icons-material/GroupsOutlined';
 import NotificationsNoneOutlinedIcon from '@mui/icons-material/NotificationsNoneOutlined';
+import ChatBubbleOutlineRoundedIcon from '@mui/icons-material/ChatBubbleOutlineRounded';
 import ExtensionOutlinedIcon from '@mui/icons-material/ExtensionOutlined';
 import AccountTreeOutlinedIcon from '@mui/icons-material/AccountTreeOutlined';
 import MenuIcon from '@mui/icons-material/Menu';
@@ -23,12 +24,14 @@ import LogoutRoundedIcon from '@mui/icons-material/LogoutRounded';
 import { Overview, WorkItems, type WorkItemsMode, workItemsUrl } from './NativeWork';
 import { NativeEntries, NativeEvidence } from './NativeEntries';
 import { ActionCenter, MyWork } from './NativeDaily';
+import type { ChatTurn } from './NativeChat';
 
 const NativeSprints = lazy(() => import('./NativeSprints'));
 const NativePeople = lazy(() => import('./NativePeople'));
 const NativeReviews = lazy(() => import('./NativeReviews'));
 const NativeIntegrations = lazy(() => import('./NativeIntegrations'));
 const NativeRepositories = lazy(() => import('./NativeRepositories'));
+const NativeChat = lazy(() => import('./NativeChat'));
 
 function SignIn({ onSignedIn }: { onSignedIn: (actor: Actor) => void }) {
   const location = useLocation();
@@ -99,6 +102,7 @@ const navigation = [
   { id: 'overview', group: 'Workspace', label: 'Overview', icon: DashboardOutlinedIcon, permission: 'work.read', description: 'A snapshot of your project: what is moving, what is stuck, and where the sprint stands.' },
   { id: 'my-work', group: 'Workspace', label: 'My Work', icon: EventAvailableOutlinedIcon, permission: 'work.read', description: 'Your assigned items and your own time, check-ins and leave in one place.' },
   { id: 'actions', group: 'Workspace', label: 'Action Center', icon: NotificationsNoneOutlinedIcon, permission: 'work.read', description: 'Notifications and approvals that are waiting on you.' },
+  { id: 'chat', group: 'Workspace', label: 'Chat', icon: ChatBubbleOutlineRoundedIcon, permission: 'work.read', description: 'Ask about tickets and sprints in the selected project.' },
   { id: 'work-items', group: 'Delivery', label: 'Work Items', icon: ViewKanbanOutlinedIcon, permission: 'work.read', description: 'Every ticket and action in the project. Drag cards between columns or switch to the list.' },
   { id: 'sprints', group: 'Delivery', label: 'Sprints', icon: TimelineOutlinedIcon, permission: 'work.read', description: 'Pick a sprint to see its progress, burndown, scope and retrospective.' },
   { id: 'repositories', group: 'Delivery', label: 'Repositories', icon: AccountTreeOutlinedIcon, permission: 'work.read', description: 'GitHub repositories connected to the projects you can access.' },
@@ -113,6 +117,7 @@ function Workspace({ actor, logout }: { actor: Actor; logout: () => Promise<void
   const [selectedProject, setSelectedProject] = useState('');
   const [logoutError, setLogoutError] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
+  const [chatThreads, setChatThreads] = useState<Record<string, ChatTurn[]>>({});
   const [collapsedNav, setCollapsedNav] = useState(() => window.matchMedia('(max-width:1050px) and (min-width:761px)').matches);
   useEffect(() => {
     const query = window.matchMedia('(max-width:1050px) and (min-width:761px)');
@@ -152,6 +157,11 @@ function Workspace({ actor, logout }: { actor: Actor; logout: () => Promise<void
 
   let page;
   switch (currentView?.id) {
+    case 'chat':
+      if (project) page = <NativeChat key={project.id} project={project} turns={chatThreads[project.id] || []}
+        onAnswer={turn => setChatThreads(threads => ({ ...threads, [project.id]: [...(threads[project.id] || []), turn] }))}
+        onClear={() => setChatThreads(threads => ({ ...threads, [project.id]: [] }))} />;
+      break;
     case 'reviews': page = <NativeReviews actor={actor} />; break;
     case 'history': page = <NativeEvidence project={project} />; break;
     case 'actions': page = <ActionCenter actor={actor} project={project} manages={manages} />; break;

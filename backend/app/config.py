@@ -55,6 +55,7 @@ class Settings(BaseSettings):
     google_chat_review_hours: int = Field(default=48, ge=1, le=720)
     google_chat_bedrock_model_id: str = ""
     google_chat_bedrock_region: str = ""
+    chatbot_bedrock_model_id: str = ""
 
     @field_validator("google_chat_users")
     @classmethod

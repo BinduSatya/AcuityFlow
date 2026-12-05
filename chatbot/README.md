@@ -2,7 +2,7 @@
 
 A FastAPI app with a unified Agent 1 chat and independent Agent 2, 3, and 4 tabs. Agent 1 invokes Agent 2 for PostgreSQL-snapshot document evidence, Agent 3 for authorized live SQL analytics, and Agent 4 for conversation and capabilities. Agent 5 normalizes specialist results and applies the configured evidence authority before the final Agent 1 response is saved.
 
-On `main`, the workbench runs as a standalone demo alongside AcuityFlow's native `/api/v2` backend and React frontend. See the [PostgreSQL, S3, and Bedrock integration notes](docs/S3_KNOWLEDGE_INGESTION_SPEC.md#integration-with-main) before using real application data.
+The native React app has **Workspace → Chat** for questions about the signed-in user's selected project. It uses the native API and live PostgreSQL. This workbench remains available separately for the demo agents and their S3 Knowledge Base. See the [PostgreSQL, S3, and Bedrock integration notes](docs/S3_KNOWLEDGE_INGESTION_SPEC.md#integration-with-main) for native Knowledge Base deployment.
 
 ## Structure
 
