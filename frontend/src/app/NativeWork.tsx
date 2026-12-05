@@ -51,12 +51,7 @@ export type WorkItemsMode = 'board' | 'list';
 
 export function workItemsUrl(mode: WorkItemsMode, itemId?: string) {
   const path = itemId ? `/work-items/${itemId}` : '/work-items';
-  return mode === 'list' ? `${path}?view=list` : path;
-}
-
-function greeting() {
-  const hour = new Date().getHours();
-  return hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+  return mode === 'board' ? `${path}?view=board` : path;
 }
 
 export function Overview({ project, actor }: { project: Project; actor: Actor }) {
@@ -75,7 +70,6 @@ export function Overview({ project, actor }: { project: Project; actor: Actor })
   const lists = { blocked, overdue, mine };
   const shown = lists[focus];
   const elapsed = active && sprintElapsed(active, today);
-  const firstName = actor.name.split(' ')[0];
   const breakdown = states.map(status => ({ status, count: items.filter(item => item.status === status).length }));
 
   return <Stack spacing={3}>
@@ -83,7 +77,7 @@ export function Overview({ project, actor }: { project: Project; actor: Actor })
       <div className="hero-grid">
         <div>
           <span className="hero-kicker"><span className="pulse" />{project.name} · {new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</span>
-          <h2 id="overview-title">{greeting()}, {firstName}.</h2>
+          <h2 id="overview-title">{project.name} overview</h2>
           <p>{work.isPending ? 'Loading your project snapshot…' : blocked.length || overdue.length
             ? `${blocked.length} blocked and ${overdue.length} overdue ${blocked.length + overdue.length === 1 ? 'item needs' : 'items need'} attention. You have ${mine.length} open ${mine.length === 1 ? 'item' : 'items'} assigned.`
             : `Nothing is blocked or overdue. You have ${mine.length} open ${mine.length === 1 ? 'item' : 'items'} assigned.`}</p>
@@ -619,12 +613,17 @@ export function WorkItems({ actor, project, manages, members, mode, itemId }: {
     {creating && <Panel title={creating === 'board' ? 'New ticket' : 'New work item'} subtitle="Only the title is required — you can fill in the rest later." icon={AddRoundedIcon}><ItemForm ticketOnly={creating === 'board'} projectId={project.id} onCreated={item => { setCreating(null); navigate(workItemsUrl(mode, item.id)); }} /></Panel>}
     <Feedback error={records.error} loading={records.isPending}>
       {!shown.length && <EmptyState icon={SearchRoundedIcon} title={search || activeFilters ? 'No work items match your filters' : 'No work items yet'}>{search || activeFilters ? 'Try a different search or clear the filters.' : 'Create the first one with the New button.'}</EmptyState>}
-      {mode === 'board' ? <TicketBoard key={String(archived)} items={shown} actor={actor} manages={manages} itemMeta={itemMeta} refresh={records.refetch} /> : !!shown.length && <div className="list">
-        {shown.map(item => <Link className="list-row" key={item.id} to={workItemsUrl(mode, item.id)} style={{ background: 'var(--af-surface)', borderColor: 'var(--af-border)' }}>
-          <span className="dot" style={tone(statusTone[item.status] || 'slate')} />
-          <span className="grow"><div className="title">{item.title}</div><div className="board-ticket-meta" style={{ marginTop: 6 }}>{itemMeta(item)}</div></span>
-          <span className="pill">{display(item.kind)}</span><Status value={item.status} />
-        </Link>)}
+      {mode === 'board' ? <TicketBoard key={String(archived)} items={shown} actor={actor} manages={manages} itemMeta={itemMeta} refresh={records.refetch} /> : !!shown.length && <div className="table-scroll" role="region" aria-label="Work items table" tabIndex={0}>
+        <table className="workspace-table work-items-table">
+          <thead><tr><th scope="col">Work item</th><th scope="col">Status</th><th scope="col">Priority</th><th scope="col">Owner</th><th scope="col">Due</th></tr></thead>
+          <tbody>{shown.map(item => <tr key={item.id}>
+            <td><Link to={workItemsUrl(mode, item.id)}>{item.title}</Link><span className="table-item-kind">{display(item.kind)}</span></td>
+            <td><Status value={item.status} /></td>
+            <td>{item.priority ? display(item.priority) : '—'}</td>
+            <td>{item.assignee_ids.length ? item.assignee_ids.map(id => members.find(member => member.user_id === id)?.display_name || 'Unknown member').join(', ') : 'Unassigned'}</td>
+            <td>{item.due_date || '—'}</td>
+          </tr>)}</tbody>
+        </table>
       </div>}
     </Feedback>
   </Stack>;

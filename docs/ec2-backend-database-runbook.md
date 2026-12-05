@@ -7,11 +7,11 @@ Verified on **5 December 2026**. This describes the hackathon deployment that wa
 | Item | Verified state |
 | --- | --- |
 | AWS | Account `945379027186`, Region `ap-southeast-2`, instance `i-0918e29148aaf4ed7` (`AcuityFlow-backend`) in `ap-southeast-2b` |
-| Server | Ubuntu 26.04.1 LTS, `t3.micro` (1 GiB class), public IP `16.176.130.42` |
+| Server | Ubuntu 26.04.1 LTS, instance size changed; confirm current type in EC2, public IP `54.79.2.92` |
 | Docker | Engine 29.10.1; Compose v5.8.1; Docker and Caddy systemd services active |
 | PostgreSQL | PostgreSQL 16.16 with pgvector in the separate `acuityflow-db-1` container; healthy |
 | Backend | `acuityflow-api-1` healthy; `acuityflow-worker-1` running; latest migration observed: `0011_github_outbound` |
-| HTTPS | Caddy 2.11.9; <https://16-176-130-42.sslip.io/ready> returned HTTP 200 |
+| HTTPS | Caddy 2.11.9; <https://54-79-2-92.sslip.io/ready> returned HTTP 200 |
 | Frontend integration | `/api/v2/auth/me` returns the expected unauthenticated HTTP 401 through Vercel and directly on EC2; the rewrite is live. `/api/v2/ready` returns 404 because the readiness route is `/ready`, outside the rewritten prefix. |
 | Automatic deployment | The live IAM role trusts personal and company `main` subjects. The corrected local workflow limits EC2 deployment to company `main`, but that workflow change must be pushed to the remote branches before it takes effect. |
 
@@ -38,7 +38,7 @@ The frontend uses `/api/v2` on its **own** Vercel origin. The rewrite in [`front
 
 | Component | Location / identity |
 | --- | --- |
-| EC2 login | `ubuntu@16.176.130.42`, SSH port 22 |
+| EC2 login | `ubuntu@54.79.2.92`, SSH port 22 |
 | EC2 SSH key on the original laptop | `C:\Users\amarnadh.bellamkonda\Downloads\acuityflow-ec2-key.pem` |
 | Application directory on EC2 | `/home/ubuntu/acuityflow` (owned by `ubuntu`) |
 | Compose definition on EC2 | `/home/ubuntu/acuityflow/compose.yaml` |
@@ -75,7 +75,7 @@ PostgreSQL is also reachable from the API and worker containers as Docker hostna
 | Repository root [`.env`](../.env) on the original laptop | Local copy of the generated Compose passwords and production flags. Git ignored. |
 | Repository `backend/.env` on the original laptop | Source of the backend environment used for this EC2 deployment. Git ignored. |
 | `frontend/.env` on the laptop | Local Vite development settings; it is not the deployed Vercel project's environment. |
-| Vercel project environment | Set `ACUITY_API_ORIGIN=https://16-176-130-42.sslip.io` in the **frontend** Vercel project, then redeploy. |
+| Vercel project environment | Set `ACUITY_API_ORIGIN=https://54-79-2-92.sslip.io` in the **frontend** Vercel project, then redeploy. |
 | GitHub Actions settings | Company repository secret `AWS_DEPLOY_ROLE_ARN` for OIDC. The current ECR and SSM workflow does not use the older SSH deployment secrets. |
 
 Compose is always invoked here with **both** environment files, in this order:
@@ -105,21 +105,21 @@ The database is named `acuityflow`. The initial DDL is [`backend/migrations/vers
 
 ## Use the backend application
 
-- Public API health: <https://16-176-130-42.sslip.io/ready>
-- Native API prefix: <https://16-176-130-42.sslip.io/api/v2>
-- FastAPI OpenAPI UI: <https://16-176-130-42.sslip.io/docs>
+- Public API health: <https://54-79-2-92.sslip.io/ready>
+- Native API prefix: <https://54-79-2-92.sslip.io/api/v2>
+- FastAPI OpenAPI UI: <https://54-79-2-92.sslip.io/docs>
 - Frontend: <https://acuity-flow-hdl3.vercel.app>
 
 The backend accepts the exact frontend origin set in `FRONTEND_ORIGIN`. Native browser sign-in sets secure session and CSRF cookies; authenticated writes send the CSRF cookie value in `X-CSRF-Token`. The Vercel `/api/v2` rewrite reaches EC2; test it with a real native route such as `/api/v2/auth/me`, which returns 401 without a session. See the frontend [deployment instructions](../frontend/README.md).
 
-Caddy serves `16-176-130-42.sslip.io` with an automatically managed trusted TLS certificate and proxies to `127.0.0.1:8000`. The free `sslip.io` hostname embeds the EC2 public IP. If that IP changes, update the Caddy hostname, GitHub `EC2_HOST` variable, and Vercel `ACUITY_API_ORIGIN`, then reload Caddy and redeploy Vercel.
+Caddy serves `54-79-2-92.sslip.io` with an automatically managed trusted TLS certificate and proxies to `127.0.0.1:8000`. The free `sslip.io` hostname embeds the EC2 public IP. If that IP changes, update the Caddy hostname and Vercel `ACUITY_API_ORIGIN`, then reload Caddy and redeploy Vercel. The current GitHub Actions deployment targets the EC2 instance ID through SSM; its `EC2_HOST` variable is unused.
 
 ## Connect to EC2 and inspect the stack
 
 From the original Windows laptop:
 
 ```powershell
-ssh -i C:\Users\amarnadh.bellamkonda\Downloads\acuityflow-ec2-key.pem ubuntu@16.176.130.42
+ssh -i C:\Users\amarnadh.bellamkonda\Downloads\acuityflow-ec2-key.pem ubuntu@54.79.2.92
 ```
 
 On EC2, run commands from the deployment directory:
@@ -169,7 +169,7 @@ Enable DBeaver's **SSH tunnel** (sometimes under Network → SSH):
 
 | SSH field | Value |
 | --- | --- |
-| Host | `16.176.130.42` |
+| Host | `54.79.2.92` |
 | Port | `22` |
 | User | `ubuntu` |
 | Authentication | Public Key |
