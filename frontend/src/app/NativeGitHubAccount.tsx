@@ -81,8 +81,9 @@ export default function NativeGitHubAccount() {
     getNextPageParam: (last, _pages, page) => last.length === 100 ? page + 1 : undefined,
     gcTime: 0,
   });
-  const items = repositoryItems.data?.pages.flat()
-    .filter(item => kind === 'pulls' || !item.pull_request) ?? [];
+  const items = [...new Map((repositoryItems.data?.pages.flat() ?? [])
+    .filter(item => kind === 'pulls' || !item.pull_request)
+    .map(item => [item.number, item] as const)).values()];
   const names = (value: string) => value.split(',').map(name => name.trim()).filter(Boolean);
 
   async function refreshAccount() {
@@ -217,6 +218,7 @@ export default function NativeGitHubAccount() {
           <Button disabled={busy} onClick={() => void queueRefresh(`/github/repositories/${repoId}/sync`, 'Repository')}>Sync repository data</Button>
           <Button disabled={busy} onClick={() => void queueRefresh(`/github/repositories/${repoId}/sync?data_type=${kind}`, kind === 'issues' ? 'Issues' : 'Pull requests')}>Sync {kind === 'issues' ? 'issues' : 'pull requests'}</Button>
           <Button disabled={busy} onClick={() => void queueRefresh(`/github/repositories/${repoId}/sync?data_type=comments`, 'Comments')}>Sync comments</Button>
+          <Button disabled={busy} onClick={() => void queueRefresh(`/github/repositories/${repoId}/sync?data_type=review_comments`, 'PR review comments')}>Sync PR review comments</Button>
           <Button disabled={busy} onClick={() => void queueRefresh(`/github/repositories/${repoId}/sync?data_type=reviews`, 'Reviews')}>Sync reviews</Button>
         </Stack>
       </Panel></div>}

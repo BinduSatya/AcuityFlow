@@ -1,6 +1,6 @@
 # Canonical GitHub sync plan
 
-**Status:** Proposed. No schema or application changes have been made.
+**Status:** Partially implemented in migrations `0023_canonical_github` and `0024_github_comment_copies` and the `/api/v2/github/*/sync` worker. The canonical provider tables, backfill, login trigger, incremental jobs, manual refresh controls, and targeted reconciliation after direct GitHub writes exist. Project comments read canonical bodies and the second stored comment body is retired where a canonical match exists. The legacy project importer still stores issue fields and native ticket copies, and the personal GitHub screens still read live GitHub responses. The no-duplicate-storage goal is therefore **not complete** until those remaining read/write paths are converted to canonical references and old copies are retired.
 
 ## Goal and invariant
 

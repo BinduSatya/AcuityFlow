@@ -376,15 +376,21 @@ def poll_github_page(
         if linked["full_name"] != repository["full_name"]:
             raise PermanentJobError("GITHUB_POLL_REPOSITORY_CHANGED")
         for issue in issues:
-            apply_github_issue(conn, linked, issue, payload["raw_object"])
+            applied = apply_github_issue(conn, linked, issue, payload["raw_object"])
             from .canonical_github_sync import _upsert_item, _upsert_repository
 
             _upsert_repository(conn, {
                 "id": int(repository["external_id"]), "fullName": repository["full_name"],
                 "private": None, "hasIssues": None, "url": None,
             })
-            _upsert_item(conn, int(repository["external_id"]),
-                         issue.model_dump(mode="json"), "issues")
+            canonical_id = _upsert_item(conn, int(repository["external_id"]),
+                                        issue.model_dump(mode="json"), "issues")
+            if applied.get("item_id"):
+                conn.execute(
+                    """UPDATE work.work_items SET github_item_id=%s
+                       WHERE id=%s AND github_item_id IS NULL""",
+                    (canonical_id, applied["item_id"]),
+                )
         if payload["has_next"]:
             next_payload = {
                 key: payload[key]

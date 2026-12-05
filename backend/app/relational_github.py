@@ -746,14 +746,6 @@ def apply_github_comment(conn, repository, issue, comment, action, reference) ->
             action != "deleted" and record["provider_updated_at"] >= comment.updated_at
         ):
             return {"status": "stale"}
-        if action != "deleted":
-            conn.execute(
-                """
-                UPDATE work.work_comments SET body=%s,edited_at=%s,updated_at=now(),version=version+1
-                WHERE id=%s
-            """,
-                (comment.body, comment.updated_at, record["comment_id"]),
-            )
         conn.execute(
             """
             UPDATE integration.external_records SET state=%s,provider_updated_at=%s,
@@ -786,26 +778,12 @@ def apply_github_comment(conn, repository, issue, comment, action, reference) ->
         """,
             (repository["id"], str(comment.user.id)),
         )
-    saved = row(
-        conn,
-        """
-        INSERT INTO work.work_comments (item_id,external_author_id,body,posted_at,edited_at,source)
-        VALUES (%s,%s,%s,%s,%s,'github') RETURNING id
-    """,
-        (
-            linked_issue["item_id"],
-            identity["id"],
-            comment.body,
-            comment.created_at,
-            comment.updated_at if comment.updated_at > comment.created_at else None,
-        ),
-    )
     conn.execute(
         """
         INSERT INTO integration.external_records
-            (connection_id,kind,external_id,parent_id,project_id,item_id,comment_id,author_identity_id,
+            (connection_id,kind,external_id,parent_id,project_id,item_id,author_identity_id,
              state,occurred_at,provider_updated_at,synced_at,raw_payload_key,raw_payload_version)
-        VALUES (%s,'comment',%s,%s,%s,%s,%s,%s,%s,%s,%s,now(),%s,%s)
+        VALUES (%s,'comment',%s,%s,%s,%s,%s,%s,%s,now(),%s,%s)
     """,
         (
             repository["id"],
@@ -813,7 +791,6 @@ def apply_github_comment(conn, repository, issue, comment, action, reference) ->
             linked_issue["id"],
             repository["project_id"],
             linked_issue["item_id"],
-            saved["id"],
             identity["id"],
             "deleted" if action == "deleted" else "active",
             comment.created_at,
@@ -847,8 +824,14 @@ def apply_github_webhook(pool: ConnectionPool, storage: S3Storage, job: ClaimedJ
             "id": repo_id, "fullName": repository["full_name"],
             "private": None, "hasIssues": None, "url": None,
         })
-        _upsert_item(conn, repo_id, {**issue.model_dump(mode="json"),
-                                    "number": issue.number}, "issues")
+        canonical_id = _upsert_item(conn, repo_id, {**issue.model_dump(mode="json"),
+                                                    "number": issue.number}, "issues")
+        if result.get("item_id"):
+            conn.execute(
+                """UPDATE work.work_items SET github_item_id=%s
+                   WHERE id=%s AND github_item_id IS NULL""",
+                (canonical_id, result["item_id"]),
+            )
         if comment is not None:
             _upsert_comment(conn, repo_id, {
                 **comment.model_dump(mode="json"),

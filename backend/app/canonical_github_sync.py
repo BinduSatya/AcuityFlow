@@ -1,6 +1,7 @@
 """One current GitHub object per provider identity, shared by authorized users."""
 
 import json
+import logging
 import re
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
@@ -26,6 +27,27 @@ PULL_URL = re.compile(r"^https://api\.github\.com/repos/[^/]+/[^/]+/pulls/([1-9]
 OVERLAP = timedelta(minutes=5)
 ACTOR_DEP = Depends(native_actor)
 POOL_DEP = Depends(native_pool)
+logger = logging.getLogger(__name__)
+
+
+def queue_login_sync(pool: ConnectionPool, user_id: UUID) -> None:
+    """A GitHub outage or queue failure must never turn a valid login into an error."""
+    try:
+        with pool.connection() as conn:
+            queue_sync(conn, user_id)
+    except Exception:
+        logger.exception("Could not queue GitHub sync after login for user %s", user_id)
+
+
+def queue_after_write(pool: ConnectionPool, user_id: UUID, repository_id: int,
+                      data_type: str, number: int | None = None) -> None:
+    """Reconcile a successful direct GitHub write without failing its response."""
+    try:
+        with pool.connection() as conn:
+            queue_sync(conn, user_id, repository_id=repository_id,
+                       data_type=data_type, number=number)
+    except Exception:
+        logger.exception("Could not queue GitHub reconciliation for repository %s", repository_id)
 
 
 def queue_sync(conn, user_id: UUID, *, repository_id: int | None = None,
@@ -74,9 +96,9 @@ def _upsert_repository(conn, repo: dict) -> None:
            VALUES (%s,%s,%s,coalesce(%s,false),coalesce(%s,true),%s,now())
            ON CONFLICT (github_id) DO UPDATE SET
              full_name=excluded.full_name,owner_login=excluded.owner_login,
-             private=CASE WHEN %s IS NULL THEN integration.github_repositories.private
+             private=CASE WHEN %s::boolean IS NULL THEN integration.github_repositories.private
                           ELSE excluded.private END,
-             has_issues=CASE WHEN %s IS NULL THEN integration.github_repositories.has_issues
+             has_issues=CASE WHEN %s::boolean IS NULL THEN integration.github_repositories.has_issues
                              ELSE excluded.has_issues END,
              html_url=coalesce(excluded.html_url,integration.github_repositories.html_url),
              synced_at=now()""",
@@ -151,6 +173,8 @@ def _upsert_item(conn, repository_id: int, item: dict, kind: str):
              state=CASE WHEN excluded.provider_updated_at >= integration.github_items.provider_updated_at
                         OR integration.github_items.provider_updated_at IS NULL
                         THEN excluded.state ELSE integration.github_items.state END,
+             author_github_id=coalesce(excluded.author_github_id,
+                                       integration.github_items.author_github_id),
              provider_updated_at=greatest(excluded.provider_updated_at,
                                          integration.github_items.provider_updated_at),
              data=integration.github_items.data || excluded.data,
@@ -161,10 +185,16 @@ def _upsert_item(conn, repository_id: int, item: dict, kind: str):
          (item.get("user") or {}).get("id"), updated,
          _parse_time(item.get("created_at")), Jsonb(item)),
     )
-    return conn.execute(
+    canonical_id = conn.execute(
         "SELECT id FROM integration.github_items WHERE repository_id=%s AND number=%s",
         (repository_id, number),
     ).fetchone()[0]
+    conn.execute(
+        """UPDATE integration.github_project_items SET item_id=%s
+           WHERE item_id IS NULL AND data->>'repositoryId'=%s AND data->>'number'=%s""",
+        (canonical_id, str(repository_id), str(number)),
+    )
+    return canonical_id
 
 
 def _upsert_comment(conn, repository_id: int, comment: dict, kind: str):
@@ -173,6 +203,13 @@ def _upsert_comment(conn, repository_id: int, comment: dict, kind: str):
     match = pattern.fullmatch(comment.get(url_key) or "")
     if not match or type(comment.get("id")) is not int:
         raise PermanentJobError("GITHUB_COMMENT_INVALID")
+    repository_name = conn.execute(
+        "SELECT full_name FROM integration.github_repositories WHERE github_id=%s",
+        (repository_id,),
+    ).fetchone()
+    expected = f"https://api.github.com/repos/{repository_name[0]}/" if repository_name else ""
+    if not expected or not comment[url_key].casefold().startswith(expected.casefold()):
+        raise PermanentJobError("GITHUB_COMMENT_SCOPE_CHANGED")
     number = int(match.group(1))
     parent = conn.execute(
         "SELECT id FROM integration.github_items WHERE repository_id=%s AND number=%s",
@@ -186,6 +223,13 @@ def _upsert_comment(conn, repository_id: int, comment: dict, kind: str):
             created_at,provider_updated_at,data)
            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
            ON CONFLICT (kind,github_id) DO UPDATE SET
+             item_id=excluded.item_id,
+             review_github_id=coalesce(excluded.review_github_id,
+                                       integration.github_comments.review_github_id),
+             author_github_id=coalesce(excluded.author_github_id,
+                                       integration.github_comments.author_github_id),
+             author_login=coalesce(excluded.author_login,
+                                   integration.github_comments.author_login),
              body=excluded.body,provider_updated_at=excluded.provider_updated_at,
              data=excluded.data,synced_at=now(),deleted_at=NULL
            WHERE integration.github_comments.provider_updated_at IS NULL OR
@@ -196,6 +240,26 @@ def _upsert_comment(conn, repository_id: int, comment: dict, kind: str):
          _parse_time(comment.get("updated_at")), Jsonb(comment)),
     )
     return True
+
+
+def _store_comment(conn, client, repository_id: int, full_name: str,
+                   comment: dict, kind: str) -> None:
+    if _upsert_comment(conn, repository_id, comment, kind):
+        return
+    url = comment["issue_url" if kind == "conversation" else "pull_request_url"]
+    pattern = ISSUE_URL if kind == "conversation" else PULL_URL
+    match = pattern.fullmatch(url)
+    if match is None:
+        raise PermanentJobError("GITHUB_COMMENT_INVALID")
+    parent_kind = "issues" if kind == "conversation" else "pulls"
+    raw, _ = _download(client, f"/repos/{full_name}/{parent_kind}/{match.group(1)}")
+    try:
+        parent = json.loads(raw)
+    except ValueError as exc:
+        raise PermanentJobError("GITHUB_ITEM_INVALID") from exc
+    _upsert_item(conn, repository_id, parent, parent_kind)
+    if not _upsert_comment(conn, repository_id, comment, kind):
+        raise PermanentJobError("GITHUB_COMMENT_PARENT_MISSING")
 
 
 def _client(token):
@@ -343,7 +407,8 @@ def _sync_projects(pool, user_id: UUID, token: str) -> None:
                                 # Project fields and draft content are stored here; linked
                                 # issues/PRs keep their canonical content in github_items.
                                 item_data = {"fieldValues": entry.get("fieldValues"),
-                                             "contentType": content.get("__typename")}
+                                             "contentType": content.get("__typename"),
+                                             "repositoryId": repo_id, "number": number}
                                 if content.get("__typename") == "DraftIssue":
                                     item_data["draftBody"] = content.get("body")
                                 conn.execute(
@@ -426,8 +491,7 @@ def _sync_repository(pool, user_id, repository_id, data_type, number, token):
                     _upsert_item(conn, repository_id, record, data_type)
                 else:
                     kind = "conversation" if data_type == "comments" else "review"
-                    if not _upsert_comment(conn, repository_id, record, kind):
-                        raise PermanentJobError("GITHUB_COMMENT_PARENT_MISSING")
+                    _store_comment(conn, client, repository_id, full_name, record, kind)
             return
         page = 1
         while page <= 10000:
@@ -448,13 +512,9 @@ def _sync_repository(pool, user_id, repository_id, data_type, number, token):
                     for record in records:
                         _upsert_item(conn, repository_id, record, data_type)
                 elif data_type in {"comments", "review_comments"}:
-                    missing = False
                     for record in records:
-                        if not _upsert_comment(conn, repository_id, record,
-                                               "conversation" if data_type == "comments" else "review"):
-                            missing = True
-                    if missing:
-                        raise RetryableJobError(30)
+                        _store_comment(conn, client, repository_id, full_name, record,
+                                       "conversation" if data_type == "comments" else "review")
             if data_type == "reviews":
                 for pull in records:
                     pull_number = pull.get("number")
@@ -486,7 +546,7 @@ def _sync_repository(pool, user_id, repository_id, data_type, number, token):
                         if not review_more:
                             break
                         review_page += 1
-            if not more or (data_type == "pulls" and cursor and not full_scan and records and
+            if not more or (data_type in {"pulls", "reviews"} and cursor and not full_scan and records and
                             all((_parse_time(record.get("updated_at")) or started) < cursor - OVERLAP
                                 for record in records)):
                 with pool.connection() as conn:

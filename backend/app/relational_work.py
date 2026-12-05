@@ -1129,13 +1129,23 @@ def get_work_item(item_id: UUID, request: Request):
             ),
             "comments": rows(
                 conn,
-                """SELECT c.*,coalesce(u.display_name,e.login) AS author_name
+                """SELECT c.id,c.item_id,c.author_id,c.body,c.posted_at,c.source,
+                       coalesce(u.display_name,e.login) AS author_name
                 FROM work.work_comments c LEFT JOIN people.users u ON u.id=c.author_id
                 LEFT JOIN integration.external_identities e ON e.id=c.external_author_id
                 LEFT JOIN integration.external_records r ON r.comment_id=c.id AND r.kind='comment'
                 WHERE c.item_id=%s AND r.state IS DISTINCT FROM 'deleted'
-                ORDER BY c.posted_at DESC,c.id""",
-                (item_id,),
+                  AND (c.source <> 'github' OR NOT EXISTS (
+                    SELECT FROM integration.github_comments gc
+                    WHERE gc.kind='conversation' AND gc.github_id::text=r.external_id))
+                UNION ALL
+                SELECT gc.id,%s::uuid,NULL::uuid,gc.body,
+                       coalesce(gc.created_at,gc.synced_at),'github',gc.author_login
+                FROM integration.github_comments gc
+                JOIN work.work_items i ON i.github_item_id=gc.item_id
+                WHERE i.id=%s AND gc.kind='conversation' AND gc.deleted_at IS NULL
+                ORDER BY posted_at DESC,id""",
+                (item_id, item_id, item_id),
             ),
         }
 

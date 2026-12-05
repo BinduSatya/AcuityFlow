@@ -11,7 +11,6 @@ import ExtensionOutlinedIcon from '@mui/icons-material/ExtensionOutlined';
 import AccountTreeOutlinedIcon from '@mui/icons-material/AccountTreeOutlined';
 import MenuIcon from '@mui/icons-material/Menu';
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
-import ChevronRightRoundedIcon from '@mui/icons-material/ChevronRightRounded';
 import { useQueryClient } from '@tanstack/react-query';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
@@ -116,8 +115,6 @@ function Workspace({ actor, logout }: { actor: Actor; logout: () => Promise<void
   const [selectedProject, setSelectedProject] = useState('');
   const [logoutError, setLogoutError] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
-  const [moduleAnchor, setModuleAnchor] = useState<HTMLElement | null>(null);
-  const [openModule, setOpenModule] = useState('');
   const [profileAnchor, setProfileAnchor] = useState<HTMLElement | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState('');
@@ -167,7 +164,6 @@ function Workspace({ actor, logout }: { actor: Actor; logout: () => Promise<void
 
   useEffect(() => {
     setMenuOpen(false);
-    setModuleAnchor(null);
     setProfileAnchor(null);
     setPaletteOpen(false);
   }, [location.pathname, location.search]);
@@ -211,16 +207,27 @@ function Workspace({ actor, logout }: { actor: Actor; logout: () => Promise<void
     <a className="skip-link" href="#workspace-content">Skip to content</a>
     <div className="workspace-main">
       <header className="workspace-topbar">
-        <div className="topbar-left">
-        <IconButton className="mobile-menu-button" aria-label="Open navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}><MenuIcon /></IconButton>
-        {view === 'repositories' ? <Typography variant="subtitle2">All permitted repositories</Typography> : project && (view !== 'integrations' || integrationProvider === 'github') ? <TextField select size="small" label="Project" value={project.id} onChange={event => { setSelectedProject(event.target.value); if (overviewProject || (workItemId && view !== 'integrations')) navigate(view === 'work-items' ? workItemsUrl(workItemsMode) : `/${currentView?.id}`); }} sx={{ minWidth: 200 }}>
-          {projects.data?.map(row => <MenuItem key={row.id} value={row.id}>{row.name}</MenuItem>)}
-        </TextField> : <Typography variant="subtitle2">Workspace</Typography>}
-        {currentView && <nav className="crumbs" aria-label="Breadcrumb"><span>{currentView.group}</span><ChevronRightRoundedIcon sx={{ fontSize: 16 }} /><strong>{currentView.label}</strong>{workItemId && <><ChevronRightRoundedIcon sx={{ fontSize: 16 }} /><span>Details</span></>}</nav>}
+        <div className="header-identity">
+          <IconButton className="mobile-menu-button" aria-label="Open navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}><MenuIcon /></IconButton>
+          <Link className="header-brand" to="/overview"><span className="brand-mark" aria-hidden="true">A</span>AcuityFlow</Link>
+          {view === 'repositories' ? <Typography variant="subtitle2">All permitted repositories</Typography> : project && (view !== 'integrations' || integrationProvider === 'github') ? <TextField className="project-selector" select size="small" label="Project" value={project.id} onChange={event => { setSelectedProject(event.target.value); if (overviewProject || (workItemId && view !== 'integrations')) navigate(view === 'work-items' ? workItemsUrl(workItemsMode) : `/${currentView?.id}`); }}>
+            {projects.data?.map(row => <MenuItem key={row.id} value={row.id}>{row.name}</MenuItem>)}
+          </TextField> : null}
+        </div>
+        <nav className="module-nav" aria-label="Modules">
+          {modules.map(group => {
+            const items = menu.filter(item => item.group === group);
+            const active = currentView?.group === group ? 'module-active' : undefined;
+            return <Button key={group} className={active} component={Link} to={`/${items[0].id}`} aria-current={currentView?.group === group ? 'page' : undefined}>{group}</Button>;
+          })}
+        </nav>
+        <div className="header-actions">
+          <Button className="command-launch" variant="outlined" size="small" aria-label="Search destinations and actions" startIcon={<SearchRoundedIcon />} onClick={() => setPaletteOpen(true)}><span>Search</span><kbd>Ctrl K</kbd></Button>
+          {can(actor, 'work.read') && <Tooltip title="Action Center"><IconButton aria-label="Action Center" component={Link} to="/actions"><NotificationsNoneOutlinedIcon /></IconButton></Tooltip>}
+          <Tooltip title={actor.name}><IconButton aria-label="Account menu" aria-haspopup="menu" aria-expanded={!!profileAnchor} onClick={event => setProfileAnchor(event.currentTarget)}><Avatar name={actor.name} small /></IconButton></Tooltip>
         </div>
       </header>
       {currentView && <nav className="contextual-nav" aria-label={`${currentView.group} destinations`}>
-        <span className="contextual-label">{currentView.group}</span>
         {menu.filter(item => item.group === currentView.group).map(item => <Link key={item.id} to={`/${item.id}`} className={item.id === currentView.id ? 'context-link active' : 'context-link'} aria-current={item.id === currentView.id ? 'page' : undefined}>{item.label}</Link>)}
       </nav>}
       <main className="workspace-content" id="workspace-content">
@@ -245,9 +252,6 @@ function Workspace({ actor, logout }: { actor: Actor; logout: () => Promise<void
         </Feedback>}</Suspense>
       </main>
     </div>
-    <Menu anchorEl={moduleAnchor} open={!!moduleAnchor} onClose={() => setModuleAnchor(null)}>
-      {menu.filter(item => item.group === openModule).map(item => <MenuItem key={item.id} component={Link} to={`/${item.id}`} selected={item.id === currentView?.id} onClick={() => setModuleAnchor(null)}>{item.label}</MenuItem>)}
-    </Menu>
     <Menu anchorEl={profileAnchor} open={!!profileAnchor} onClose={() => setProfileAnchor(null)}>
       <MenuItem disabled>{actor.name}</MenuItem>
       {can(actor, 'work.read') && <MenuItem component={Link} to="/integrations" onClick={() => setProfileAnchor(null)}>Connections</MenuItem>}
