@@ -1,242 +1,179 @@
-import { Alert, Button, Checkbox, FormControlLabel, MenuItem, Stack, TextField, Typography } from '@mui/material';
-import { useState } from 'react';
-import { api, downloadFile, write } from '../api/client';
-import { type Actor, type User, businessDate, can, display, Feedback, Panel, Status, useChange, useList, useRecord } from './native';
+import { Accordion, AccordionDetails, AccordionSummary, Alert, Button, Checkbox, FormControlLabel, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
+import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { can, display, Feedback, Panel, Status, type Actor, type User, useList, useRecord } from './native';
+import { CycleExport, Publication, PublishForm, ReviewGoals, ReviewWorkflow, stageLabels } from './ReviewOperations';
+import { SubmissionForm, SubmissionHistory } from './ReviewResponses';
+import { CycleForm, TemplateForm } from './ReviewSetup';
+import type { NativeReview, ReviewPublication, ReviewSubmission, ReviewSummary, ReviewTemplate } from './reviewTypes';
 
-type Question = { code: string; prompt: string; required: boolean; scored: boolean; weight: number };
-type Template = { id: string; name: string; revision: number; definition: { questions: Question[] } };
-type ReviewSummary = { id: string; cycle_id: string; name: string; employee_id: string; state: string; version: number; period_start: string; period_end: string; deadline: string };
-type Submission = {
-  id: string; kind: string; state: string; project_id: string | null; assignee_id: string | null; revision: number; submitted_at: string | null;
-  answers: Record<string, string> | { answers: Record<string, string>; rationale: string; formal_submission_id: string };
-  scores: Record<string, number> | { weighted_score: number | null; questions: Record<string, number> };
-};
-type Review = { id: string; employee_id: string; state: string; version: number; deadline: string; definition: Template['definition']; submissions: Submission[] };
-type StoredFile = { id: string; filename: string };
+function reviewName(summary: ReviewSummary, actor: Actor) {
+  return summary.employee_name || (summary.employee_id === actor.userId ? actor.name : 'Employee');
+}
 
-const blankQuestion: Question = { code: '', prompt: '', required: true, scored: false, weight: 1 };
+function deadlineText(value?: string) {
+  return value && new Date(value).toLocaleString();
+}
 
-function TemplateForm({ templates }: { templates: Template[] }) {
-  const [name, setName] = useState('');
-  const [previous, setPrevious] = useState('');
-  const [questions, setQuestions] = useState([blankQuestion]);
-  const change = useChange();
-  function revise(index: number, partial: Partial<Question>) {
-    setQuestions(rows => rows.map((row, current) => current === index ? { ...row, ...partial } : row));
-  }
+function reviewStage(stage: string) {
+  return stageLabels[stage] || display(stage);
+}
 
-  return <Panel title="Review template">
-    {change.error && <Alert severity="error">{change.error.message}</Alert>}
-    <Stack component="form" spacing={2} onSubmit={event => {
-      event.preventDefault();
-      change.mutate(async () => {
-        await write('/review-templates', 'POST', { name: name.trim(), previous_id: previous || null, questions });
-        setName(''); setPrevious(''); setQuestions([blankQuestion]);
-      });
-    }}>
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-        <TextField label="Template name" value={name} onChange={event => setName(event.target.value)} required />
-        <TextField select label="Revise template" value={previous} onChange={event => {
-          const id = event.target.value;
-          const template = templates.find(row => row.id === id);
-          setPrevious(id); setName(template?.name || ''); setQuestions(template?.definition.questions || [blankQuestion]);
-        }} sx={{ minWidth: 230 }}>
-          <MenuItem value="">New template</MenuItem>{templates.map(row => <MenuItem key={row.id} value={row.id}>{row.name} · r{row.revision}</MenuItem>)}
-        </TextField>
-      </Stack>
-      {questions.map((question, index) => <Stack key={index} spacing={1}>
-        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-          <TextField label="Question code" required value={question.code} onChange={event => revise(index, { code: event.target.value })} slotProps={{ htmlInput: { pattern: '[A-Za-z0-9_\\-]{1,32}' } }} />
-          <TextField label="Prompt" value={question.prompt} onChange={event => revise(index, { prompt: event.target.value })} required fullWidth />
-        </Stack>
-        <Stack direction="row" gap={1} flexWrap="wrap">
-          <FormControlLabel label="Required" control={<Checkbox checked={question.required} onChange={event => revise(index, { required: event.target.checked })} />} />
-          <FormControlLabel label="Scored" control={<Checkbox checked={question.scored} onChange={event => revise(index, { scored: event.target.checked })} />} />
-          {question.scored && <TextField type="number" size="small" required label="Weight" value={question.weight} onChange={event => revise(index, { weight: Number(event.target.value) })} slotProps={{ htmlInput: { min: 1, max: 100 } }} sx={{ width: 100 }} />}
-          {questions.length > 1 && <Button onClick={() => setQuestions(rows => rows.filter((_, current) => current !== index))}>Remove question</Button>}
-        </Stack>
-      </Stack>)}
-      <Stack direction="row" flexWrap="wrap" gap={1}>
-        <Button disabled={questions.length >= 50} onClick={() => setQuestions(rows => [...rows, blankQuestion])}>Add question</Button>
-        <Button type="submit" variant="contained" disabled={change.isPending || !name.trim()}>Publish template</Button>
-      </Stack>
+function LatestStages({ review }: { review: NativeReview }) {
+  return <Panel title={review.employee_name || review.name}>
+    <Typography variant="body2">{review.name} · {review.period_start} to {review.period_end}</Typography>
+    <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center">
+      <Status value={review.state} />
+      {review.stage && <Typography variant="subtitle2">{reviewStage(review.stage)}</Typography>}
+      {review.overdue && <Status value="overdue" />}
     </Stack>
+    <Stack direction="row" gap={2} flexWrap="wrap">
+      <Typography variant="body2">Self-review due {deadlineText(review.self_deadline || review.deadline)}</Typography>
+      <Typography variant="body2">Feedback due {deadlineText(review.feedback_deadline || review.deadline)}</Typography>
+      <Typography variant="body2">Formal review due {deadlineText(review.formal_deadline || review.deadline)}</Typography>
+    </Stack>
+    {review.self_status && <Typography variant="body2">Self-review · {display(review.self_status)}{review.self_waived_reason && ` · ${review.self_waived_reason}`}</Typography>}
+    {review.feedback_total > 0 && <Typography variant="body2">Manager feedback · {review.feedback_pending} outstanding of {review.feedback_total}</Typography>}
+    {review.missing_reviewer && !review.feedback_waived && <Alert severity="warning">This review has no assigned manager.</Alert>}
+    {review.feedback_waived && <Typography variant="body2">Missing manager feedback was waived.{review.feedback_waived_reason && ` ${review.feedback_waived_reason}`}</Typography>}
   </Panel>;
 }
 
-function CycleForm({ actor, templates, users }: { actor: Actor; templates: Template[]; users: User[] }) {
-  const [name, setName] = useState('');
-  const [kind, setKind] = useState('monthly');
-  const [template, setTemplate] = useState('');
-  const [start, setStart] = useState(businessDate());
-  const [end, setEnd] = useState(businessDate());
-  const [deadline, setDeadline] = useState('');
-  const [selected, setSelected] = useState<string[]>([]);
-  const change = useChange();
-  return <Panel title="Start a review cycle">
-    {change.error && <Alert severity="error">{change.error.message}</Alert>}
-    <Stack component="form" spacing={2} onSubmit={event => {
-      event.preventDefault();
-      change.mutate(async () => {
-        await write('/review-cycles', 'POST', { name: name.trim(), kind, template_id: template, period_start: start,
-          period_end: end, deadline: new Date(deadline).toISOString(), employee_ids: selected });
-        setName(''); setSelected([]);
-      });
-    }}>
-      <Stack direction={{ xs: 'column', lg: 'row' }} spacing={2}>
-        <TextField required label="Cycle name" value={name} onChange={event => setName(event.target.value)} />
-        <TextField select label="Cycle type" value={kind} onChange={event => setKind(event.target.value)} sx={{ minWidth: 135 }}>
-          <MenuItem value="monthly">Monthly</MenuItem><MenuItem value="semiannual">Semiannual</MenuItem>
-        </TextField>
-        <TextField select required label="Template" value={template} onChange={event => setTemplate(event.target.value)} sx={{ minWidth: 190 }}>
-          <MenuItem value="">Select a template</MenuItem>{templates.map(row => <MenuItem key={row.id} value={row.id}>{row.name} · r{row.revision}</MenuItem>)}
-        </TextField>
-      </Stack>
-      <Stack direction={{ xs: 'column', lg: 'row' }} spacing={2}>
-        <TextField type="date" label="Period start" value={start} onChange={event => setStart(event.target.value)} required slotProps={{ inputLabel: { shrink: true } }} />
-        <TextField type="date" label="Period end" value={end} onChange={event => setEnd(event.target.value)} required slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: start } }} />
-        <TextField type="datetime-local" label="Deadline" value={deadline} onChange={event => setDeadline(event.target.value)} required slotProps={{ inputLabel: { shrink: true } }} />
-      </Stack>
-      <Typography variant="subtitle2">Employees to review</Typography>
-      <Stack direction="row" flexWrap="wrap" gap={1}>{users.filter(user => user.status === 'active' && user.userId !== actor.userId).map(user => <FormControlLabel key={user.userId} label={user.name} control={<Checkbox checked={selected.includes(user.userId)} onChange={event => setSelected(previous => event.target.checked ? [...previous, user.userId] : previous.filter(id => id !== user.userId))} />} />)}</Stack>
-      <Button type="submit" variant="contained" disabled={change.isPending || !template || !selected.length || !name.trim() || end < start} sx={{ alignSelf: 'flex-start' }}>Start cycle</Button>
-    </Stack>
-  </Panel>;
+function openUntil(deadline: string) {
+  return Date.now() <= new Date(deadline).getTime();
 }
 
-function SubmissionForm({ questions, title, path, method, formal = false, previous }: {
-  questions: Question[]; title: string; path: string; method: string; formal?: boolean; previous?: Submission;
-}) {
-  const [answers, setAnswers] = useState<Record<string, string>>(previous ? previous.answers as Record<string, string> : {});
-  const [scores, setScores] = useState<Record<string, number>>(previous ? previous.scores as Record<string, number> : {});
-  const change = useChange();
-  return <Panel title={title}>
-    {change.error && <Alert severity="error">{change.error.message}</Alert>}
-    {change.isSuccess && <Alert severity="success">Response submitted.</Alert>}
-    <Stack component="form" spacing={2} onSubmit={event => { event.preventDefault(); change.mutate(() => write(path, method, { answers, scores: formal ? scores : {} })); }}>
-      {questions.map(question => <Stack key={question.code} direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-        <TextField label={question.prompt} fullWidth multiline required={question.required} value={answers[question.code] || ''} onChange={event => setAnswers(value => ({ ...value, [question.code]: event.target.value }))} />
-        {formal && question.scored && <TextField label="Score" type="number" value={scores[question.code] ?? ''} onChange={event => {
-          const { value } = event.target;
-          setScores(current => {
-            const next = { ...current };
-            if (value) next[question.code] = Number(value);
-            else delete next[question.code];
-            return next;
-          });
-        }} slotProps={{ htmlInput: { min: 0, max: 5 } }} required={question.required} sx={{ minWidth: 100 }} />}
-      </Stack>)}
-      <Button type="submit" variant="contained" disabled={change.isPending} sx={{ alignSelf: 'flex-start' }}>Submit response</Button>
-    </Stack>
-  </Panel>;
+function currentSubmission(review: NativeReview, kind: string, states: string[]) {
+  return review.submissions.filter(row => row.kind === kind && states.includes(row.state)).at(-1);
 }
 
-function Files({ review, submission, upload }: { review: Review; submission: Submission; upload: boolean }) {
-  const path = `/reviews/${review.id}/submissions/${submission.id}/attachments`;
-  const files = useRecord<StoredFile[]>(path);
-  const change = useChange();
-  return <Stack spacing={1}>
-    {change.error && <Alert severity="error">{change.error.message}</Alert>}
-    {files.error && <Alert severity="error">{files.error.message}</Alert>}
-    {files.data?.map(file => <Button key={file.id} onClick={() => change.mutate(() => downloadFile(file.id, file.filename))} sx={{ alignSelf: 'flex-start' }}>Download {file.filename}</Button>)}
-    {upload && <Button component="label" variant="outlined" sx={{ alignSelf: 'flex-start' }} disabled={change.isPending}>Upload PNG or JPEG<input type="file" hidden accept="image/png,image/jpeg" onChange={event => {
-      const file = event.target.files?.[0];
-      event.target.value = '';
-      if (file) change.mutate(() => api(path, { method: 'POST', headers: { 'Content-Type': file.type }, body: file }));
-    }} /></Button>}
-  </Stack>;
+function submissionTitle(row: ReviewSubmission) {
+  const kind = row.kind === 'self' ? 'Self-review' : row.kind === 'formal' ? 'Formal review' : 'Manager feedback';
+  const context = row.kind === 'feedback' ? [row.project_name, row.assignee_name].filter(Boolean) : [];
+  return [kind, ...context, `revision ${row.revision}`].join(' · ');
 }
 
-function Publication({ review, submission, employee }: { review: Review; submission: Submission; employee: boolean }) {
-  const [format, setFormat] = useState('pdf');
-  const change = useChange();
-  const acknowledgement = useChange();
-  const result = submission.answers as { answers: Record<string, string>; rationale: string };
-  const scores = submission.scores as { weighted_score: number | null; questions: Record<string, number> };
-  return <Panel title={`Publication · revision ${submission.revision}`}>
-    {change.error && <Alert severity="error">{change.error.message}</Alert>}
-    {acknowledgement.error && <Alert severity="error">{acknowledgement.error.message}</Alert>}
-    {acknowledgement.isSuccess && <Alert severity="success">Publication acknowledged.</Alert>}
-    {result.rationale && <Typography>{result.rationale}</Typography>}
-    {scores.weighted_score != null && <Typography>Weighted score · {scores.weighted_score.toLocaleString(undefined, { maximumFractionDigits: 2 })} / 5</Typography>}
-    {review.definition.questions.map(question => <div className="data-row" key={question.code}><div>
-      <Typography variant="subtitle2">{question.prompt}</Typography><Typography sx={{ whiteSpace: 'pre-wrap' }}>{result.answers?.[question.code]}</Typography>
-    </div>{scores.questions?.[question.code] != null && <Typography>{scores.questions[question.code]} / 5</Typography>}</div>)}
-    <Stack direction="row" flexWrap="wrap" gap={1}>
-      <TextField select size="small" label="File type" value={format} onChange={event => setFormat(event.target.value)} sx={{ minWidth: 115 }}>
-        <MenuItem value="pdf">PDF</MenuItem><MenuItem value="docx">DOCX</MenuItem><MenuItem value="xlsx">XLSX</MenuItem>
-      </TextField>
-      <Button disabled={change.isPending} onClick={() => change.mutate(async () => {
-        const file = await write<StoredFile>(`/reviews/${review.id}/publications/${submission.id}/exports`, 'POST', { format });
-        await downloadFile(file.id, file.filename);
-      })}>Download review</Button>
-      {employee && submission.revision === Math.max(...review.submissions.filter(row => row.kind === 'publication').map(row => row.revision)) &&
-        <Button disabled={acknowledgement.isPending || acknowledgement.isSuccess} onClick={() => acknowledgement.mutate(() => write(`/reviews/${review.id}/acknowledgments`, 'POST'))}>Acknowledge latest publication</Button>}
-    </Stack>
-  </Panel>;
-}
-
-function ReviewDetails({ review, actor }: { review: Review; actor: Actor }) {
+function ReviewDetails({ review, actor, publicationId }: { review: NativeReview; actor: Actor; publicationId?: string }) {
   const mine = actor.userId === review.employee_id;
-  const admin = actor.roles.includes('ADMIN') && !mine && can(actor, 'review.formal');
-  const open = review.state === 'draft' && new Date(review.deadline).getTime() > Date.now();
-  const questions = review.definition.questions;
+  const admin = actor.roles.includes('ADMIN') && !mine && can(actor, 'review.formal') && review.is_review_admin !== false;
+  const draft = review.state === 'draft';
+  const selfOpen = draft && openUntil(review.self_deadline || review.deadline);
+  const feedbackOpen = draft && openUntil(review.feedback_deadline || review.deadline);
+  const formalOpen = !draft || openUntil(review.formal_deadline || review.deadline);
   const path = `/reviews/${review.id}`;
-  const self = review.submissions.filter(row => row.kind === 'self').at(-1);
-  const formal = review.submissions.filter(row => row.kind === 'formal').at(-1);
-  const publication = review.submissions.filter(row => row.kind === 'publication').at(-1);
-  const [reason, setReason] = useState('');
-  const change = useChange();
+  const self = currentSubmission(review, 'self', ['draft', 'submitted']);
+  const formalInput = currentSubmission(review, 'formal', ['draft', 'submitted']);
+  const formal = currentSubmission(review, 'formal', ['submitted']);
+  const publications = review.submissions.filter(row => row.kind === 'publication');
+  const latest = publications.at(-1);
+  const showPublish = admin && can(actor, 'review.publish') &&
+    (!latest || (latest.answers as ReviewPublication).formal_submission_id !== formal?.id);
+  const linkedPublication = publicationId ? publications.find(row => row.id === publicationId) : undefined;
+
+  useEffect(() => {
+    if (linkedPublication) document.getElementById(`review-publication-${linkedPublication.id}`)?.scrollIntoView({ block: 'start' });
+  }, [linkedPublication?.id]);
 
   return <Stack spacing={2}>
-    {mine && can(actor, 'review.self') && open && <SubmissionForm questions={questions} title="Self review" path={`${path}/self`} method="POST" previous={self} />}
-    {admin && <SubmissionForm questions={questions} title="Formal review" path={`${path}/formal`} method="POST" previous={formal} formal />}
-    {review.submissions.filter(row => ['self', 'feedback', 'formal'].includes(row.kind)).map(row => <Stack spacing={2} key={row.id}>
-      {row.kind === 'feedback' && row.state === 'draft' && open && row.assignee_id === actor.userId && can(actor, 'review.feedback') && <SubmissionForm questions={questions} title="Manager feedback" path={`${path}/feedback/${row.id}`} method="PUT" />}
-      <Panel title={`${display(row.kind)} · revision ${row.revision}`}>
-        <div><Status value={row.state} /></div>
-        {questions.filter(question => typeof (row.answers as Record<string, string>)[question.code] === 'string').map(question =>
-          <div className="data-row" key={question.code}><div><Typography variant="subtitle2">{question.prompt}</Typography><Typography sx={{ whiteSpace: 'pre-wrap' }}>{(row.answers as Record<string, string>)[question.code]}</Typography></div></div>)}
-        <Files review={review} submission={row} upload={open && (row.kind === 'self' && mine || row.kind === 'formal' && admin || row.kind === 'feedback' && row.assignee_id === actor.userId && actor.roles.includes('MANAGER') && can(actor, 'review.feedback'))} />
-      </Panel>
-    </Stack>)}
-    {admin && can(actor, 'review.publish') && !!formal && (publication?.answers as { formal_submission_id?: string } | undefined)?.formal_submission_id !== formal.id && <Panel title={publication ? 'Publish a correction' : 'Publish review'}>
-      {change.error && <Alert severity="error">{change.error.message}</Alert>}
-      <Stack component="form" spacing={2} onSubmit={event => {
-        event.preventDefault();
-        change.mutate(async () => { await write(`${path}/publications`, 'POST', { version: review.version, rationale: reason.trim() }); setReason(''); });
-      }}>
-        <TextField label="Publication rationale" value={reason} onChange={event => setReason(event.target.value)} required />
-        <Button type="submit" variant="contained" sx={{ alignSelf: 'flex-start' }} disabled={!reason.trim() || change.isPending}>Publish revision</Button>
-      </Stack>
-    </Panel>}
-    {review.submissions.filter(row => row.kind === 'publication').map(row => <Publication key={row.id} review={review} submission={row} employee={mine} />)}
+    <LatestStages review={review} />
+    {publicationId && !linkedPublication && <Alert severity="warning">The linked publication is unavailable to this account.</Alert>}
+    {mine && can(actor, 'review.self') && selfOpen && !['submitted', 'waived'].includes(review.self_status) &&
+      <SubmissionForm review={review} title="Self-review" path={`${path}/self`} method="POST" kind="self" previous={self}
+        key={self?.id ?? 'self'} />}
+    {review.submissions.filter(row => row.kind === 'feedback' && row.state === 'draft' && feedbackOpen && openUntil(row.deadline || review.feedback_deadline || review.deadline) && row.assignee_id === actor.userId && can(actor, 'review.feedback')).map(row =>
+      <SubmissionForm key={row.id} review={review}
+        title={row.project_name ? `Manager feedback · ${row.project_name}` : 'Manager feedback'}
+        path={`${path}/feedback/${row.id}`} method="PUT" kind="feedback" previous={row} />)}
+    {admin && formalOpen && <SubmissionForm review={review} title="Formal review" path={`${path}/formal`} method="POST" kind="formal" previous={formalInput}
+      key={formalInput?.id ?? 'formal'} />}
+    {admin && draft && <ReviewWorkflow review={review} />}
+    {showPublish && <PublishForm review={review} formal={formal} hasPublication={!!latest} />}
+    {publications.map(row => <Publication key={row.id} review={review} submission={row} employee={mine} highlighted={row.id === linkedPublication?.id} />)}
+    <ReviewGoals reviewId={review.id} editable={mine || admin} />
+    {review.submissions.filter(row => ['self', 'feedback', 'formal'].includes(row.kind)).map(row => {
+      const upload = draft && (
+        (row.kind === 'self' && mine && selfOpen) || (row.kind === 'feedback' && row.assignee_id === actor.userId && feedbackOpen && can(actor, 'review.feedback')) ||
+        (row.kind === 'formal' && admin)
+      ) && !['waived', 'superseded'].includes(row.state);
+      return <SubmissionHistory key={row.id} review={review} submission={row} upload={upload} title={submissionTitle(row)} />;
+    })}
   </Stack>;
+}
+
+function Setup({ actor }: { actor: Actor }) {
+  const users = useList<User>('/users', can(actor, 'org.manage'));
+  const templates = useList<ReviewTemplate>('/review-templates');
+  return <Accordion>
+    <AccordionSummary expandIcon={<ExpandMoreIcon />} aria-controls="review-setup" id="review-setup-heading">
+      <Typography variant="subtitle2">Manage review templates and cycles</Typography>
+    </AccordionSummary>
+    <AccordionDetails id="review-setup">
+      <Feedback error={templates.error || users.error} loading={templates.isPending || (can(actor, 'org.manage') && users.isPending)}>
+        <Stack spacing={2}>
+          <TemplateForm templates={templates.data || []} users={users.data || []} />
+          {!!templates.data?.length && !!users.data?.length && <CycleForm actor={actor} templates={templates.data} users={users.data} />}
+        </Stack>
+      </Feedback>
+    </AccordionDetails>
+  </Accordion>;
 }
 
 export default function NativeReviews({ actor }: { actor: Actor }) {
   const admin = actor.roles.includes('ADMIN') && can(actor, 'review.formal');
-  const users = useList<User>('/users', admin && can(actor, 'org.manage'));
-  const templates = useList<Template>('/review-templates', admin);
   const reviews = useList<ReviewSummary>('/reviews');
-  const [selected, setSelected] = useState('');
-  const summary = reviews.data?.find(row => row.id === selected) || reviews.data?.[0];
-  const detail = useRecord<Review>(`/reviews/${summary?.id}`, !!summary);
+  const [search, setSearch] = useSearchParams();
+  const [cycle, setCycle] = useState('');
+  const [stage, setStage] = useState('');
+  const [overdue, setOverdue] = useState(false);
+  const requested = search.get('review') || '';
+  const publication = search.get('publication') || undefined;
+  const records = reviews.data || [];
+  const cycles = Array.from(new Map(records.map(row => [row.cycle_id, row.name])));
+  const filtered = records.filter(row => (!cycle || row.cycle_id === cycle) && (!stage || row.stage === stage) && (!overdue || row.overdue));
+  const summary = requested ? records.find(row => row.id === requested) : filtered[0];
+  const detail = useRecord<NativeReview>(`/reviews/${encodeURIComponent(summary?.id || requested)}`, !!summary || !!requested);
+  const selected = summary && filtered.some(row => row.id === summary.id) ? summary.id : '';
+  const overdueCount = filtered.filter(row => row.overdue).length;
+  const missingCount = filtered.filter(row => row.missing_reviewer).length;
+  const completedCount = filtered.filter(row => row.stage === 'completed').length;
+
   return <Stack spacing={2}>
-    {admin && <Feedback error={templates.error || users.error} loading={templates.isPending}>
-      <Stack spacing={2}>
-        <TemplateForm templates={templates.data || []} />
-        {!!templates.data?.length && !!users.data?.length && <CycleForm actor={actor} templates={templates.data} users={users.data} />}
-      </Stack>
+    <Panel title="Review progress">
+      <Feedback error={reviews.error} loading={reviews.isPending}>
+        <Stack direction="row" gap={2} flexWrap="wrap">
+          <TextField select label="Review cycle" size="small" value={cycle} onChange={event => { setCycle(event.target.value); setSearch({}); }} sx={{ minWidth: 170 }}>
+            <MenuItem value="">All cycles</MenuItem>{cycles.map(([id, name]) => <MenuItem key={id} value={id}>{name}</MenuItem>)}
+          </TextField>
+          <TextField select label="Review stage" size="small" value={stage} onChange={event => { setStage(event.target.value); setSearch({}); }} sx={{ minWidth: 175 }}>
+            <MenuItem value="">All stages</MenuItem>{Object.entries(stageLabels).map(([id, name]) => <MenuItem key={id} value={id}>{name}</MenuItem>)}
+          </TextField>
+          <FormControlLabel label="Overdue only" control={<Checkbox checked={overdue} onChange={event => { setOverdue(event.target.checked); setSearch({}); }} />} />
+        </Stack>
+        <Typography variant="body2">{filtered.length} reviews · {completedCount} complete · {overdueCount} overdue{missingCount > 0 && ` · ${missingCount} missing a reviewer`}</Typography>
+        <Stack spacing={1} sx={{ maxHeight: 320, overflow: 'auto' }}>
+          {filtered.map(row => <div className="data-row" key={row.id}>
+            <Stack spacing={0.5}>
+              <Typography variant="subtitle2">{reviewName(row, actor)}</Typography>
+              <Typography variant="body2" color="text.secondary">{row.name}{row.stage && ` · ${reviewStage(row.stage)}`}</Typography>
+            </Stack>
+            <Stack direction="row" gap={1} alignItems="center">
+              {row.overdue && <Status value="overdue" />}
+              {row.missing_reviewer && <Status value="missing_reviewer" />}
+              <Button aria-current={selected === row.id ? 'true' : undefined}
+                aria-label={`Open ${reviewName(row, actor)} review for ${row.name}`}
+                variant={selected === row.id ? 'contained' : 'text'} size="small"
+                onClick={() => setSearch({ review: row.id })}>{selected === row.id ? 'Selected' : 'Open'}</Button>
+            </Stack>
+          </div>)}
+        </Stack>
+        {!filtered.length && <Alert severity="info">{records.length ? 'No reviews match these filters.' : 'No reviews are available to your account.'}</Alert>}
+        {admin && cycle && <CycleExport cycle={cycle} reviews={filtered} />}
+      </Feedback>
+    </Panel>
+    {(summary || requested) && <Feedback error={detail.error} loading={detail.isPending}>
+      {detail.data && <ReviewDetails key={detail.data.id} review={detail.data} actor={actor} publicationId={publication} />}
     </Feedback>}
-    <Feedback error={reviews.error} loading={reviews.isPending}>
-      {summary ? <>
-        <TextField select label="Review" value={summary.id} onChange={event => setSelected(event.target.value)} sx={{ maxWidth: 460 }}>
-          {reviews.data?.map(row => <MenuItem key={row.id} value={row.id}>{row.name} · {users.data?.find(user => user.userId === row.employee_id)?.name || (actor.userId === row.employee_id ? actor.name : row.employee_id)}</MenuItem>)}
-        </TextField>
-        <Typography variant="body2">{summary.period_start} to {summary.period_end} · Due {new Date(summary.deadline).toLocaleString()}</Typography>
-        <Feedback error={detail.error} loading={detail.isPending}>{detail.data && <ReviewDetails key={detail.data.id} review={detail.data} actor={actor} />}</Feedback>
-      </> : <Alert severity="info">No reviews are available to your account.</Alert>}
-    </Feedback>
+    {admin && <Setup actor={actor} />}
   </Stack>;
 }

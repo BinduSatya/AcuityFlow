@@ -1,13 +1,17 @@
 import io
+import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from textwrap import wrap
 from uuid import uuid4
 
 from docx import Document
 from fastapi import HTTPException
 from openpyxl import Workbook
+from PIL import Image, ImageDraw, ImageFont, features
 from reportlab.lib.pagesizes import A4
+from reportlab.lib.utils import ImageReader
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 
 from .audit_service import append_audit
@@ -26,6 +30,124 @@ MIME = {
     "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 }
+
+_PDF_FONT_FILES = {
+    "NotoSans-Regular.ttf": (),
+    "NotoSansArabic-Regular.ttf": (
+        (0x0600, 0x06FF),
+        (0x0750, 0x077F),
+        (0x08A0, 0x08FF),
+        (0xFB50, 0xFDFF),
+        (0xFE70, 0xFEFF),
+    ),
+    "NotoSansBengali-Regular.ttf": ((0x0980, 0x09FF),),
+    "NotoSansDevanagari-Regular.ttf": ((0x0900, 0x097F), (0xA8E0, 0xA8FF)),
+    "NotoSansGujarati-Regular.ttf": ((0x0A80, 0x0AFF),),
+    "NotoSansGurmukhi-Regular.ttf": ((0x0A00, 0x0A7F),),
+    "NotoSansHebrew-Regular.ttf": ((0x0590, 0x05FF), (0xFB1D, 0xFB4F)),
+    "NotoSansKannada-Regular.ttf": ((0x0C80, 0x0CFF),),
+    "NotoSansMalayalam-Regular.ttf": ((0x0D00, 0x0D7F),),
+    "NotoSansOriya-Regular.ttf": ((0x0B00, 0x0B7F),),
+    "NotoSansTamil-Regular.ttf": ((0x0B80, 0x0BFF),),
+    "NotoSansTelugu-Regular.ttf": ((0x0C00, 0x0C7F),),
+}
+_PDF_FONT_LOCK = threading.RLock()
+_PIL_FONT_CACHE: dict[str, ImageFont.FreeTypeFont] = {}
+
+
+def _pdf_fonts(text: str) -> list[tuple[str, dict[int, str], str]]:
+    """Register only the bundled Unicode fonts needed by this PDF."""
+    fonts = []
+    codepoints = [ord(character) for character in text]
+    needed = [
+        filename
+        for filename, ranges in _PDF_FONT_FILES.items()
+        if not ranges or any(start <= point <= end for point in codepoints for start, end in ranges)
+    ]
+    for filename in needed:
+        path = Path(__file__).parent / "fonts" / filename
+        name = f"Acuity_{path.stem}"
+        if name not in pdfmetrics.getRegisteredFontNames():
+            pdfmetrics.registerFont(TTFont(name, str(path)))
+        fonts.append((name, pdfmetrics.getFont(name).face.charToGlyph, str(path)))
+    return fonts
+
+
+def _pdf_lines(text: str, fonts: list[tuple[str, dict[int, str], str]], font_size: int = 10):
+    """Wrap text by rendered width while preserving each character's Unicode font."""
+    max_width = A4[0] - 80
+    lines: list[list[tuple[str, str]]] = []
+    runs: list[tuple[str, str]] = []
+    line_width = 0.0
+
+    def append_char(font_name: str, character: str) -> None:
+        if runs and runs[-1][0] == font_name:
+            previous_font, previous_text = runs[-1]
+            runs[-1] = (previous_font, previous_text + character)
+        else:
+            runs.append((font_name, character))
+
+    for character in text:
+        if character == "\n":
+            lines.append(runs)
+            runs = []
+            line_width = 0.0
+            continue
+        codepoint = ord(character)
+        font_name = next((name for name, cmap, _ in fonts if codepoint in cmap), None)
+        if font_name is None:
+            raise HTTPException(
+                422,
+                f"PDF export cannot render unsupported character U+{codepoint:04X}; "
+                "use DOCX or XLSX for this text.",
+            )
+        character_width = pdfmetrics.stringWidth(character, font_name, font_size)
+        if line_width + character_width > max_width and runs:
+            lines.append(runs)
+            runs = []
+            line_width = 0.0
+        append_char(font_name, character)
+        line_width += character_width
+    if runs or not lines:
+        lines.append(runs)
+    return lines
+
+
+def _draw_shaped_line(
+    drawing,
+    line,
+    fonts,
+    *,
+    x_points: int,
+    baseline_points: int,
+    page_height_px: int,
+    scale: int = 3,
+):
+    """Draw a line with HarfBuzz/RAQM so Indic and Arabic shaping is applied."""
+    if not features.check_feature("raqm"):
+        raise HTTPException(503, "Shaped PDF text is unavailable in this runtime")
+    selected = {name: path for name, _, path in fonts}
+    runs = []
+    for name, text in line:
+        font = _PIL_FONT_CACHE.get(name)
+        if font is None:
+            font = ImageFont.truetype(
+                selected[name], 10 * scale, layout_engine=ImageFont.Layout.RAQM
+            )
+            _PIL_FONT_CACHE[name] = font
+        run_width = font.getlength(text)
+        run_ascent, _ = font.getmetrics()
+        runs.append((font, text, run_width, run_ascent))
+    x = x_points * scale
+    baseline = page_height_px - baseline_points * scale
+    for font, text, run_width, run_ascent in runs:
+        drawing.text(
+            (round(x), round(baseline - run_ascent)),
+            text,
+            font=font,
+            fill=(20, 28, 38, 255),
+        )
+        x += run_width
 
 
 def review_export_rows(tables: dict, actor: dict, result_id: str) -> list[tuple[str, str]]:
@@ -194,18 +316,58 @@ def safe_cell(value: str) -> str:
 def render(rows: list[tuple[str, str]], file_format: str) -> bytes:
     output = io.BytesIO()
     if file_format == "pdf":
-        page = canvas.Canvas(output, pagesize=A4)
-        y = 800
-        page.setFont("Helvetica", 10)
-        for label, value in rows:
-            for line in wrap(f"{label}: {value}", 95) or [""]:
-                if y < 50:
-                    page.showPage()
-                    page.setFont("Helvetica", 10)
-                    y = 800
-                page.drawString(40, y, line.encode("latin-1", "replace").decode("latin-1"))
-                y -= 15
-        page.save()
+        with _PDF_FONT_LOCK:
+            page = canvas.Canvas(output, pagesize=A4)
+            all_text = "\n".join(f"{label}: {value}" for label, value in rows)
+            fonts = _pdf_fonts(all_text)
+            scale = 3
+            page_image = Image.new(
+                "RGBA", (round(A4[0] * scale), round(A4[1] * scale)), (255, 255, 255, 0)
+            )
+            page_drawing = ImageDraw.Draw(page_image)
+            y = 800
+            for label, value in rows:
+                text = f"{label}: {value}"
+                for line in _pdf_lines(text, fonts):
+                    if y < 50:
+                        page.drawImage(
+                            ImageReader(page_image), 0, 0, width=A4[0], height=A4[1], mask="auto"
+                        )
+                        page_image.close()
+                        page.showPage()
+                        page_image = Image.new(
+                            "RGBA",
+                            (round(A4[0] * scale), round(A4[1] * scale)),
+                            (255, 255, 255, 0),
+                        )
+                        page_drawing = ImageDraw.Draw(page_image)
+                        y = 800
+                    if line:
+                        _draw_shaped_line(
+                            page_drawing,
+                            line,
+                            fonts,
+                            x_points=40,
+                            baseline_points=y,
+                            page_height_px=page_image.height,
+                            scale=scale,
+                        )
+                        searchable = page.beginText(40, y)
+                        searchable.setTextRenderMode(3)
+                        for font_name, run in line:
+                            searchable.setFont(font_name, 10)
+                            searchable.textOut(run)
+                        page.drawText(searchable)
+                    else:
+                        searchable = page.beginText(40, y)
+                        searchable.setTextRenderMode(3)
+                        searchable.setFont(fonts[0][0], 10)
+                        searchable.textOut(" ")
+                        page.drawText(searchable)
+                    y -= 15
+            page.drawImage(ImageReader(page_image), 0, 0, width=A4[0], height=A4[1], mask="auto")
+            page_image.close()
+            page.save()
     elif file_format == "docx":
         document = Document()
         document.add_heading("AcuityFlow review", 0)

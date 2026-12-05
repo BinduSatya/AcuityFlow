@@ -158,14 +158,18 @@ def verify_ticket_management(manager, employee, outsider, project_path, sprint_p
     assert ticket["baseline_estimate_minutes"] == 60
     assert ticket["acceptance_criteria"] == "Reject invalid edges"
     assert ticket["remaining_minutes"] == 30
-    report = call(employee, "GET", sprint_path + "/dashboard/tickets")
+    report = call(manager, "GET", sprint_path + "/dashboard/tickets")
     record = next(value for value in report if value["item_id"] == ticket["id"])
     assert (record["initial_minutes"], record["remaining_minutes"], record["priority"]) == (
         60,
         30,
         "high",
     )
-    assert call(employee, "GET", sprint_path + "/dashboard/burndown")[0]["remaining_minutes"] == 30
+    assert call(manager, "GET", sprint_path + "/dashboard/burndown")[0]["remaining_minutes"] == 30
+    assert all(
+        value["item_id"] != ticket["id"]
+        for value in call(employee, "GET", sprint_path + "/dashboard/tickets")
+    )
     call(outsider, "GET", path + "/history", 404)
     history = call(employee, "GET", path + "/history")
     assert {"created", "ended", "updated", "remaining_updated"} <= {
@@ -181,7 +185,7 @@ def verify_ticket_management(manager, employee, outsider, project_path, sprint_p
     assert call(employee, "GET", path)["archived_at"]
     assert any(
         value["item_id"] == ticket["id"]
-        for value in call(employee, "GET", sprint_path + "/dashboard/tickets")
+        for value in call(manager, "GET", sprint_path + "/dashboard/tickets")
     )
 
 
@@ -228,6 +232,13 @@ def verify_sprint_operations(manager, employee, project_path, source_path):
     assert planned["working_days"] == 1 and planned["summary"]["capacity_minutes"] > 0
     item = call(
         employee, "POST", project_path + "/work-items", 201, json={"title": "Operations ticket"}
+    )
+    call(
+        manager,
+        "POST",
+        f"/work-items/{item['id']}/assignments",
+        201,
+        json={"user_id": call(employee, "GET", "/me")["userId"]},
     )
     first = call(
         manager, "POST", path + "/items", 201, json={"item_id": item["id"], "initial_minutes": 60}
@@ -298,9 +309,8 @@ def verify_sprint_operations(manager, employee, project_path, source_path):
     assert (
         frozen["summary"]["logged_minutes"] == 25 and frozen["tickets"][0]["actual_minutes"] == 25
     )
-    assert (
-        frozen["summary"]["baseline_minutes"] == 60 and frozen["summary"]["estimate_minutes"] == 90
-    )
+    team_summary = call(manager, "GET", path + "/worksheet")["summary"]
+    assert team_summary["baseline_minutes"] == 60 and team_summary["estimate_minutes"] == 90
     carried = call(
         manager,
         "POST",
@@ -331,7 +341,8 @@ def verify_sprint_operations(manager, employee, project_path, source_path):
         },
     )
     assert revised["revision"] == old["revision"] + 1
-    assert call(employee, "GET", path + "/worksheet")["summary"]["logged_minutes"] == 26
+    assert call(manager, "GET", path + "/worksheet")["summary"]["logged_minutes"] == 26
+    assert call(employee, "GET", path + "/worksheet")["summary"]["logged_minutes"] == 25
     assert any(v["id"] == old["id"] for v in call(manager, "GET", path + "/snapshots"))
 
     retro_path = source_path + "/retrospective"
@@ -553,12 +564,25 @@ def test_native_work_review_and_private_files():
         )
         review_path = f"/reviews/{review_id}"
         call(outsider, "GET", review_path, 404)
+        references = call(employee, "GET", review_path + "/evidence")
+        source = next(reference for reference in references if reference["id"] == evidence[0]["id"])
+        suggested = call(
+            employee,
+            "POST",
+            review_path + "/draft-suggestion",
+            json={"question_code": "delivery", "evidence_ids": [source["id"]]},
+        )
+        assert suggested["evidence"] == [source] and "[Evidence 1]" in suggested["text"]
+        call(outsider, "GET", review_path + f"/evidence/{source['id']}", 404)
         self_submission = call(
             employee,
             "POST",
             review_path + "/self",
             201,
-            json={"answers": {"delivery": "Shipped the test item."}},
+            json={
+                "answers": {"delivery": "Shipped the test item."},
+                "evidence_ids": {"delivery": [evidence[0]["id"]]},
+            },
         )
         feedback = call(manager, "GET", review_path)["submissions"][0]
         call(
@@ -569,7 +593,7 @@ def test_native_work_review_and_private_files():
         )
         formal = {"answers": {"delivery": "Verified work."}, "scores": {"delivery": 4}}
         call(manager, "POST", review_path + "/formal", 403, json=formal)
-        call(admin, "POST", review_path + "/formal", 201, json=formal)
+        formal_submission = call(admin, "POST", review_path + "/formal", 201, json=formal)
 
         s3 = os.getenv("ACF_NATIVE_TEST_S3") == "true"
         if s3:
@@ -618,11 +642,21 @@ def test_native_work_review_and_private_files():
             "POST",
             review_path + "/publications",
             201,
-            json={"version": 1, "rationale": "Verification result"},
+            json={
+                "version": call(admin, "GET", review_path)["version"],
+                "formal_submission_id": formal_submission["id"],
+                "rationale": "Verification result",
+            },
         )
         assert publication["publication"]["scores"]["weighted_score"] == 4
         assert publication["publication"]["answers"]["evidence"][0]["id"] == evidence[0]["id"]
-        call(employee, "POST", review_path + "/acknowledgments", 201)
+        call(
+            employee,
+            "POST",
+            review_path + "/acknowledgments",
+            201,
+            json={"publication_id": publication["publication"]["id"]},
+        )
         if s3:
             export = call(
                 employee,
@@ -636,13 +670,17 @@ def test_native_work_review_and_private_files():
             ).content.startswith(b"%PDF")
 
         formal["scores"]["delivery"] = 5
-        call(admin, "POST", review_path + "/formal", 201, json=formal)
+        corrected_formal = call(admin, "POST", review_path + "/formal", 201, json=formal)
         call(
             admin,
             "POST",
             review_path + "/publications",
             201,
-            json={"version": publication["review"]["version"], "rationale": "Correction test"},
+            json={
+                "version": call(admin, "GET", review_path)["version"],
+                "formal_submission_id": corrected_formal["id"],
+                "rationale": "Correction test",
+            },
         )
         history = call(employee, "GET", review_path)["submissions"]
         assert [r["scores"]["weighted_score"] for r in history if r["kind"] == "publication"] == [

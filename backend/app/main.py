@@ -22,7 +22,7 @@ from fastapi import (
     Response,
 )
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from .ai_actions_service import (
@@ -658,6 +658,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         from .relational_identity_routes import native_identity_router
         from .relational_notifications import router as native_notifications_router
         from .relational_reporting import router as native_reporting_router
+        from .relational_review_support import router as review_support_router
         from .relational_reviews import router as native_review_router
         from .relational_work import router as native_work_router
 
@@ -665,6 +666,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.include_router(native_handover_router())
         app.include_router(native_work_router)
         app.include_router(native_review_router)
+        app.include_router(review_support_router)
         app.include_router(native_files_router)
         app.include_router(native_github_router(config))
         app.include_router(native_github_poll_router(config))

@@ -2,7 +2,7 @@
 
 The [product requirements](product-requirements.md) describe the hackathon scope and the full product baseline.
 
-The Vite frontend uses React Router hash routes. The signed-in default is Overview. A deep link such as `/#/tickets/t-142` preserves the ticket path across refresh and renders the sign-in form while signed out. API paths below are relative to `/api/v1`.
+The Vite frontend uses React Router hash routes. The signed-in default is Overview. A deep link such as `/#/tickets/t-142` preserves the ticket path across refresh and renders the sign-in form while signed out. The active workspace calls `/api/v2`. Legacy `/api/v1` flows remain documented in the backend API and are not the active frontend.
 
 | Page | Frontend route | Backend routes used |
 | --- | --- | --- |
@@ -14,7 +14,7 @@ The Vite frontend uses React Router hash routes. The signed-in default is Overvi
 | Sprint and capacity | `/#/sprints` | `GET/POST /sprints`, `GET /sprints/{id}`, tickets, capacity, burndown, snapshots, start and close routes |
 | Check-ins and reports | `/#/daily` | `GET /checkins`, `POST /checkins/{id}/submit`, `GET /reports`, `POST /jobs/run-now` |
 | Retrospectives | `/#/retros` | `GET/POST /retrospectives`, response and submit routes, `GET /retro-actions`, `PATCH /retro-actions/{id}` to complete an assigned action |
-| Reviews | `/#/reviews` | Review cycles, templates, assignments, forms, results, approvals, evidence and export routes |
+| Reviews | `/#/reviews?review=<id>&publication=<id>` | `/api/v2` review listing, typed templates, cycle setup, self and manager forms, Admin scoring, workflow recovery, scoped evidence and goal history, revision-bound publication and acknowledgment, private individual and filtered cycle exports |
 | Leave | `/#/leave` | `GET/POST /leaves`, decision, cancel and cancellation decision routes |
 | My work | `/#/history` | `GET /evidence` |
 | Assistant | `/#/assistant` | `POST /ai/messages`, action proposal, confirm and dismiss routes |

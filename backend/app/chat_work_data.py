@@ -91,7 +91,7 @@ def review_status(request: Request, email: str, lookup: ChatLookup) -> str:
         reviews = conn.execute(
             PROJECTS
             + """
-            SELECT employee.display_name, c.name, p.name, f.state, c.deadline
+            SELECT employee.display_name, c.name, p.name, f.state, coalesce(f.deadline, c.deadline)
             FROM visible_projects p
             JOIN review.review_submissions f ON f.project_id=p.id AND f.kind='feedback'
             JOIN review.reviews r ON r.id=f.review_id
@@ -106,7 +106,7 @@ def review_status(request: Request, email: str, lookup: ChatLookup) -> str:
               AND (%(status)s IN ('all','open') OR
                    (%(status)s='pending' AND f.state='draft' AND c.state='active') OR
                    (%(status)s IN ('closed','submitted') AND f.state='submitted'))
-            ORDER BY c.deadline DESC, f.id LIMIT %(limit)s
+            ORDER BY coalesce(f.deadline, c.deadline) DESC, f.id LIMIT %(limit)s
             """,
             {**_params(email, lookup), "own": lookup.own},
         ).fetchall()

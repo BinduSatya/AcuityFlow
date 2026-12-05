@@ -15,7 +15,9 @@ These accounts are loaded in both the local Docker Compose database and the Post
 | Avery Singh | `avery.native-demo@example.test` | Employee | Atlas Operations |
 | Casey Kim | `casey.native-demo@example.test` | Employee | Atlas Operations |
 
-Start as Alex to see both projects and the November review cycle. Switch to Priya or Daniel to see manager scope, ticket assignments, sprint history, and feedback assignments. Switch to Mira or Jordan to see employee scope, assigned tickets, check-ins, notifications, and submitted self-review examples.
+Start as Alex and open Mira Patel’s November review. Mira transferred from Atlas Operations to Nova Commerce during the review period, so Daniel and Priya each have a separate feedback assignment for her. Sign in as each manager and submit their project feedback. Sign in again as Alex to enter formal ratings and publish the result. Mira can open the publication, acknowledge the displayed revision and download it when private object storage is configured.
+
+A fresh seed sets the review deadline at least 14 days ahead. An already seeded database keeps its existing records and user edits.
 
 Each project has an active and a closed sprint, nine tickets with varied states, comments, work entries, evidence, leave and allocation examples, sprint snapshots, a retrospective, and a simulated GitHub repository. The repository connections have polling and writes disabled. Repository issue records are examples only; no network request is made by the seed.
 

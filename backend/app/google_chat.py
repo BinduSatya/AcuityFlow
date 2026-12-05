@@ -252,8 +252,9 @@ def _pending_reviews(request: Request, email: str, project: str | None) -> str:
         pending = conn.execute(
             """
             SELECT employee.display_name, p.name, c.name,
-                   to_char(c.deadline AT TIME ZONE p.timezone, 'YYYY-MM-DD HH24:MI'),
-                   p.timezone, c.deadline < transaction_timestamp() AS overdue
+                   to_char(coalesce(f.deadline, c.deadline) AT TIME ZONE p.timezone,
+                           'YYYY-MM-DD HH24:MI'),
+                   p.timezone, coalesce(f.deadline, c.deadline) < transaction_timestamp() AS overdue
             FROM people.users manager
             JOIN review.review_submissions f ON f.assignee_id = manager.id
                 AND f.kind = 'feedback' AND f.state = 'draft'
@@ -276,7 +277,7 @@ def _pending_reviews(request: Request, email: str, project: str | None) -> str:
                   WHERE m.project_id = p.id AND m.user_id = employee.id AND m.role = 'member'
                     AND tstzrange(m.valid_from, m.valid_to, '[)') @> transaction_timestamp()
               )
-            ORDER BY c.deadline, employee.display_name, p.name, f.id
+            ORDER BY coalesce(f.deadline, c.deadline), employee.display_name, p.name, f.id
             LIMIT %(limit)s
             """,
             {
@@ -515,9 +516,9 @@ DUE_NOTIFICATIONS = """
             )
         UNION ALL
         SELECT concat('review:', f.id, ':', f.assignee_id, ':',
-                      extract(epoch FROM c.deadline)),
-            f.assignee_id, employee.display_name, NULL, 'review', p.name,
-            to_char(c.deadline AT TIME ZONE p.timezone,
+                      extract(epoch FROM coalesce(f.deadline, c.deadline))),
+            f.assignee_id, employee.display_name, r.id, 'review', p.name,
+            to_char(coalesce(f.deadline, c.deadline) AT TIME ZONE p.timezone,
                     'YYYY-MM-DD HH24:MI') || ' (' || p.timezone || ')'
         FROM review.review_submissions f
         JOIN review.reviews r ON r.id = f.review_id AND r.state = 'draft'
@@ -525,8 +526,8 @@ DUE_NOTIFICATIONS = """
         JOIN people.users employee ON employee.id = r.employee_id
         JOIN people.projects p ON p.id = f.project_id
         WHERE f.kind = 'feedback' AND f.state = 'draft'
-            AND c.deadline > transaction_timestamp()
-            AND c.deadline <=
+            AND coalesce(f.deadline, c.deadline) > transaction_timestamp()
+            AND coalesce(f.deadline, c.deadline) <=
                 transaction_timestamp() + make_interval(hours => %(review_hours)s)
     )
     SELECT c.*, lower(u.email) AS email
@@ -562,9 +563,10 @@ def _message(event: dict, origin: str) -> str:
     title = _chat_text(event["title"])
     if event["kind"] == "review":
         project = _chat_text(event["context"])
+        route = f"reviews?review={event['item_id']}" if event.get("item_id") else "reviews"
         return (
             f"Your feedback for {title} in {project} is still pending. "
-            f"Deadline: {event['deadline']}.\n{_workspace_url(origin, 'reviews')}"
+            f"Deadline: {event['deadline']}.\n{_workspace_url(origin, route)}"
         )
     link = _workspace_url(origin, f"work-items/{event['item_id']}")
     if event["kind"] == "assignment":

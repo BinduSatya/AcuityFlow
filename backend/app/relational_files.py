@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, HTTPException, Query, Request
 from PIL import Image
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .attachments_service import MAX_BYTES, validate_image
 from .exports_service import MIME, render
@@ -22,6 +22,10 @@ router = APIRouter(prefix="/api/v2")
 
 class PublicationExport(BaseModel):
     format: Literal["pdf", "docx", "xlsx"] = "pdf"
+
+
+class CycleExport(PublicationExport):
+    review_ids: list[UUID] | None = Field(default=None, min_length=1, max_length=300)
 
 
 def _source(conn, review_id: UUID, submission_id: UUID, *, lock: bool = False):
@@ -58,21 +62,45 @@ def _assigned_to(review: dict, submission: dict, actor) -> bool:
 
 
 def _submission_access(conn, review: dict, submission: dict, actor, *, uploading: bool) -> None:
-    if submission["kind"] not in {"self", "feedback", "formal"}:
+    kind = submission["kind"]
+    if review["organisation_id"] != actor.organisation_id or kind not in {
+        "self",
+        "feedback",
+        "formal",
+    }:
         raise HTTPException(404, "Review submission not found")
     is_admin = "ADMIN" in actor.roles and review["admin_id"] == actor.user_id
     if not (not uploading and is_admin) and not _assigned_to(review, submission, actor):
         raise HTTPException(404, "Review submission not found")
-    if uploading and (
-        review["state"] != "draft"
-        or (submission["kind"] != "formal" and deadline_passed(conn, review))
-    ):
+    if not uploading:
+        return
+    if submission["state"] in {"waived", "superseded"}:
+        raise HTTPException(409, "Review submission is closed for attachments")
+    if kind == "formal" and review["publication_id"]:
+        formal = row(
+            conn,
+            """SELECT id FROM review.review_submissions
+               WHERE review_id=%s AND kind='formal' AND state IN ('submitted','draft')
+                 AND revision>(SELECT old.revision FROM review.review_submissions publication
+                   JOIN review.review_submissions old
+                     ON old.id=(publication.answers->>'formal_submission_id')::uuid
+                   WHERE publication.id=%s)
+               ORDER BY revision DESC LIMIT 1""",
+            (review["id"], review["publication_id"]),
+        )
+        if formal and formal["id"] == submission["id"]:
+            return
+    if review["state"] != "draft" or (kind != "formal" and deadline_passed(conn, review, kind)):
         raise HTTPException(409, "Review is closed for attachments")
 
 
 def _publication_access(conn, review: dict, publication: dict, actor) -> None:
     actor.require("report.read")
-    if publication["kind"] != "publication" or publication["state"] != "published":
+    if (
+        review["organisation_id"] != actor.organisation_id
+        or publication["kind"] != "publication"
+        or publication["state"] != "published"
+    ):
         raise HTTPException(404, "Published review not found")
     current = row(
         conn,
@@ -129,7 +157,7 @@ def _insert_file(
     actor,
     *,
     file_id: UUID,
-    scope: dict[str, str],
+    scope: dict,
     source_id: UUID,
     source_kind: str,
     filename: str,
@@ -244,19 +272,54 @@ def _publication_rows(review: dict, publication: dict) -> list[tuple[str, str]]:
     scores = publication["scores"]
     output = [
         ("Review", str(review["id"])),
+        ("Employee", review["employee_name"]),
+        ("Cycle", review["cycle_name"]),
+        ("Period", f"{review['period_start']} – {review['period_end']}"),
+        ("Template", f"{review['template_name']} r{review['template_revision']}"),
         ("Publication revision", str(publication["revision"])),
         ("Published at", publication["submitted_at"].isoformat()),
         ("Rationale", str(answers.get("rationale", ""))),
     ]
+    scoring = scores.get("scoring")
+    if scoring:
+        output.extend(
+            [
+                ("Scoring policy", scoring["mode"].replace("_", " ")),
+                ("Score range", f"{scoring['min']}–{scoring['max']}"),
+                ("Missing ratings", scoring["missing"]),
+            ]
+        )
     score = scores.get("weighted_score")
     if score is not None:
         output.append(("Weighted score", str(score)))
+    if scores.get("rating_band"):
+        output.append(("Rating band", scores["rating_band"]))
+    responses = answers.get("answers", {})
     for question in review["definition"]["questions"]:
         code = question["code"]
-        output.append((question["prompt"], str(answers.get("answers", {}).get(code, ""))))
+        answer = responses.get(code)
+        if code in responses and answer is None:
+            answer = "N/A"
+        output.append((question["prompt"], str(answer) if answer is not None else ""))
         question_score = scores.get("questions", {}).get(code)
-        if question_score is not None:
-            output.append(("Score", str(question_score)))
+        if question.get("scored"):
+            output.append(("Criterion weight", str(question.get("weight", 1))))
+            if question_score is not None:
+                output.append(("Criterion score", str(question_score)))
+    for evidence in answers.get("evidence", []):
+        output.append(("Evidence revision", f"{evidence['id']} r{evidence['revision']}"))
+        if evidence.get("summary"):
+            output.append(("Evidence summary", evidence["summary"]))
+        if evidence.get("source_id"):
+            output.append(("Evidence source", f"{evidence['source_kind']} {evidence['source_id']}"))
+    for goal in answers.get("goals", []):
+        output.append(("Goal", goal["objective"]))
+        output.append(("Goal version", str(goal["version"])))
+        output.append(("Goal target", goal["target"].get("description", "")))
+        output.append(("Goal due", goal["due_date"] or ""))
+        output.append(("Goal status", goal["state"]))
+        if goal["progress"] is not None:
+            output.append(("Goal progress", f"{goal['progress']}%"))
     return output
 
 
@@ -297,6 +360,82 @@ def export_publication(
     return _save_file(request, storage, reference, insert)
 
 
+def _cycle_publications(conn, actor, cycle_id, *, review_ids=None, publication_ids=None):
+    actor.require("report.read", role="ADMIN")
+    cycle = required(
+        row(
+            conn,
+            """SELECT c.id,c.name AS cycle_name,c.period_start,c.period_end,
+                      t.name AS template_name,t.revision AS template_revision,t.definition
+               FROM review.review_cycles c JOIN review.review_templates t ON t.id=c.template_id
+               WHERE c.id=%s AND c.organisation_id=%s AND c.created_by=%s""",
+            (cycle_id, actor.organisation_id, actor.user_id),
+        ),
+        "Review cycle",
+    )
+    publications = rows(
+        conn,
+        """SELECT r.id AS review_id,employee.display_name AS employee_name,
+                  publication.id,publication.revision,publication.submitted_at,
+                  publication.answers,publication.scores
+           FROM review.reviews r
+           JOIN people.users employee ON employee.id=r.employee_id
+           JOIN review.review_submissions current ON current.id=r.publication_id
+           JOIN review.review_submissions publication
+             ON publication.review_id=r.id AND publication.kind='publication'
+               AND publication.state='published' AND publication.revision<=current.revision
+           WHERE r.cycle_id=%s AND r.admin_id=%s
+             AND (%s::uuid[] IS NULL OR r.id=ANY(%s))
+             AND ((%s::uuid[] IS NULL AND publication.id=current.id) OR publication.id=ANY(%s))
+           ORDER BY employee.display_name,r.id""",
+        (cycle_id, actor.user_id, review_ids, review_ids, publication_ids, publication_ids),
+    )
+    if publication_ids is not None and {p["id"] for p in publications} != set(publication_ids):
+        raise HTTPException(404, "Review cycle export unavailable")
+    if not publications or (
+        review_ids is not None and {p["review_id"] for p in publications} != set(review_ids)
+    ):
+        raise HTTPException(409, "Select published reviews in this cycle")
+    return cycle, publications
+
+
+@router.post("/review-cycles/{cycle_id}/exports", status_code=201)
+def export_cycle(cycle_id: UUID, payload: CycleExport, request: Request):
+    def get_source(conn, actor):
+        return _cycle_publications(conn, actor, cycle_id, review_ids=payload.review_ids)
+
+    cycle, publications = secured(request, "report.read", get_source, role="ADMIN")
+    output = [("Review cycle", cycle["cycle_name"]), ("Results", str(len(publications)))]
+    publication_ids = [item["id"] for item in publications]
+    for item in publications:
+        review = {**cycle, "id": item["review_id"], "employee_name": item["employee_name"]}
+        output.extend(_publication_rows(review, item))
+    storage = require_s3(request.app.state.object_storage)
+    media_type = MIME[payload.format]
+    file_id = uuid4()
+    filename = f"acuityflow-cycle-review.{payload.format}"
+    reference = storage.put(
+        f"reports/{file_id}/cycle.{payload.format}", render(output, payload.format), media_type
+    )
+
+    def insert(conn, actor):
+        _cycle_publications(conn, actor, cycle_id, publication_ids=publication_ids)
+        return _insert_file(
+            conn,
+            actor,
+            file_id=file_id,
+            scope={"publication_ids": [str(item) for item in publication_ids]},
+            source_id=cycle_id,
+            source_kind="review_cycle",
+            filename=filename,
+            media_type=media_type,
+            scan_state="generated",
+            reference=reference,
+        )
+
+    return _save_file(request, storage, reference, insert, permission="report.read")
+
+
 @router.get("/review-files/{file_id}/download")
 def download_file(file_id: UUID, request: Request):
     def load(conn, actor):
@@ -304,11 +443,21 @@ def download_file(file_id: UUID, request: Request):
             row(
                 conn,
                 """SELECT * FROM ops.attachments WHERE id=%s AND
-                   source_kind IN ('review_submission','review_publication')""",
+                   source_kind IN ('review_submission','review_publication','review_cycle')""",
                 (file_id,),
             ),
             "Review file",
         )
+        if file["source_kind"] == "review_cycle":
+            if file["owner_id"] != actor.user_id or file["scan_state"] != "generated":
+                raise HTTPException(404, "Review file unavailable")
+            _cycle_publications(
+                conn,
+                actor,
+                file["source_id"],
+                publication_ids=[UUID(item) for item in file["access_scope"]["publication_ids"]],
+            )
+            return file
         review, submission = _source(
             conn, UUID(file["access_scope"]["review_id"]), file["source_id"]
         )
