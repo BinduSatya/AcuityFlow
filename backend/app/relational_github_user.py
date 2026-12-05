@@ -2,7 +2,7 @@
 
 import hmac
 from datetime import UTC, datetime, timedelta
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import urlencode
 from uuid import UUID
 
@@ -24,6 +24,8 @@ from .github_user_service import (
     has_installation,
     personal_work,
     repository_action,
+    repository_items,
+    repository_work,
 )
 from .relational_identity import NativeActor, login_user_id, require_actor
 from .relational_identity_routes import (
@@ -347,6 +349,16 @@ def native_github_user_router(settings: Settings) -> APIRouter:
     def repositories(actor: NativeActor = ACTOR_DEP, pool: ConnectionPool = POOL_DEP):
         return accessible_repositories(_token(pool, actor.user_id, settings))
 
+    @router.get("/github/repository-work")
+    def work_by_repository(
+        response: Response,
+        repository_id: Annotated[list[int], Query(min_length=1, max_length=4)],
+        actor: NativeActor = ACTOR_DEP,
+        pool: ConnectionPool = POOL_DEP,
+    ):
+        response.headers["Cache-Control"] = "no-store"
+        return repository_work(_token(pool, actor.user_id, settings), repository_id)
+
     @router.get("/github/my-work/{kind}")
     def my_work(
         kind: Literal["issues", "pulls"],
@@ -373,12 +385,7 @@ def native_github_user_router(settings: Settings) -> APIRouter:
         token, repo = repo_token(actor, pool, repository_id)
         if kind not in {"issues", "pulls"}:
             raise HTTPException(422, "Unsupported GitHub resource")
-        return github_request(
-            token,
-            "GET",
-            f"/repos/{repo['fullName']}/{kind}",
-            params={"state": "all", "per_page": 100, "page": page},
-        )
+        return repository_items(token, repo, kind, page=page)
 
     @router.post("/github/repositories/{repository_id}/issues", status_code=201)
     def create_issue(

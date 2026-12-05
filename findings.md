@@ -110,3 +110,8 @@ The initial repository-doc-only backlog has been superseded by the source-driven
 
 - Native OAuth and App setup redirects both land on the GitHub account page.
 - Personal GitHub access uses each user's App token. Project issue polling uses separate credentials and requires an explicit project mapping.
+
+## GitHub work across authorized repositories
+
+- Global Search only returned authored or assigned items and applied a shared result cap. The repository browser fetched one repository and resource type at a time.
+- GitHub App user tokens can list issues and PRs directly in authorized repositories, including work authored by teammates.

@@ -6,7 +6,7 @@ are committed together; a marker makes repeated runs leave user edits intact.
 
 import argparse
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from getpass import getpass
 from uuid import UUID, uuid5
 
@@ -117,6 +117,8 @@ def seed(conn, password: str) -> dict[str, int]:
     departments = {}
     projects = {}
     sprints = {}
+    mira_transfer = START + timedelta(days=11)
+    review_deadline = max(START + timedelta(days=39), datetime.now(UTC) + timedelta(days=14))
     for key, name, role, group in PEOPLE:
         users[key] = insert(
             conn,
@@ -157,6 +159,7 @@ def seed(conn, password: str) -> dict[str, int]:
         for person, _label, _role, member_group in PEOPLE:
             if member_group != group:
                 continue
+            joined = mira_transfer if person == "mira" else START
             insert(
                 conn,
                 "people.memberships",
@@ -165,7 +168,7 @@ def seed(conn, password: str) -> dict[str, int]:
                 unit_id=departments[group],
                 unit_kind="department",
                 role="member",
-                valid_from=START,
+                valid_from=joined,
                 actor_id=users["admin"],
             )
             insert(
@@ -175,7 +178,7 @@ def seed(conn, password: str) -> dict[str, int]:
                 user_id=users[person],
                 project_id=projects[group],
                 role="manager" if person == manager else "member",
-                valid_from=START,
+                valid_from=joined,
                 actor_id=users["admin"],
             )
         sprints[group] = insert(
@@ -429,6 +432,30 @@ def seed(conn, password: str) -> dict[str, int]:
             notes="Demo sprint capacity allocation.",
         )
 
+    insert(
+        conn,
+        "people.memberships",
+        "department:mira:atlas",
+        user_id=users["mira"],
+        unit_id=departments["atlas"],
+        unit_kind="department",
+        role="member",
+        valid_from=START,
+        valid_to=mira_transfer,
+        actor_id=users["admin"],
+    )
+    insert(
+        conn,
+        "people.memberships",
+        "project:mira:atlas",
+        user_id=users["mira"],
+        project_id=projects["atlas"],
+        role="member",
+        valid_from=START,
+        valid_to=mira_transfer,
+        actor_id=users["admin"],
+    )
+
     template = insert(
         conn,
         "review.review_templates",
@@ -454,6 +481,55 @@ def seed(conn, password: str) -> dict[str, int]:
                     "scored": True,
                     "weight": 1,
                 },
+                {
+                    "code": "complexity",
+                    "prompt": "What made the work complex?",
+                    "required": False,
+                    "kind": "choice",
+                    "options": ["Routine", "Moderate", "High"],
+                    "allow_na": True,
+                    "section": "Delivery",
+                },
+                {
+                    "code": "peer_reviews",
+                    "prompt": "How many peer reviews did you complete?",
+                    "required": False,
+                    "kind": "number",
+                    "minimum": 0,
+                    "allow_na": True,
+                    "section": "Collaboration",
+                },
+                {
+                    "code": "quality",
+                    "prompt": "What did you do to improve quality?",
+                    "required": False,
+                    "section": "Delivery",
+                },
+                {
+                    "code": "learning",
+                    "prompt": "What did you learn or suggest?",
+                    "required": False,
+                    "section": "Growth",
+                },
+                {
+                    "code": "support",
+                    "prompt": "Which demos or support work did you contribute to?",
+                    "required": False,
+                    "allow_na": True,
+                    "section": "Collaboration",
+                },
+                {
+                    "code": "reflection",
+                    "prompt": "What would you do differently next month?",
+                    "required": False,
+                    "section": "Growth",
+                },
+                {
+                    "code": "goals",
+                    "prompt": "What is your goal for the next review period?",
+                    "required": False,
+                    "section": "Growth",
+                },
             ]
         },
     )
@@ -465,7 +541,7 @@ def seed(conn, password: str) -> dict[str, int]:
         name="November 2026 demo review",
         period_start="2026-11-01",
         period_end="2026-11-30",
-        deadline=START + timedelta(days=39),
+        deadline=review_deadline,
         template_id=template,
         state="active",
         created_by=users["admin"],
@@ -473,7 +549,6 @@ def seed(conn, password: str) -> dict[str, int]:
     for person, _name, role, group in PEOPLE:
         if role != "EMPLOYEE":
             continue
-        manager = PROJECTS[group][2]
         review = insert(
             conn,
             "review.reviews",
@@ -483,20 +558,33 @@ def seed(conn, password: str) -> dict[str, int]:
             admin_id=users["admin"],
             state="draft",
         )
-        insert(
-            conn,
-            "review.review_submissions",
-            f"feedback:{person}",
-            review_id=review,
-            kind="feedback",
-            project_id=projects[group],
-            assignee_id=users[manager],
-            period_start="2026-11-01",
-            period_end="2026-11-30",
-            deadline=START + timedelta(days=39),
-            state="draft",
-            revision=1,
-        )
+        feedback_scopes = [(group, "2026-11-01", "2026-11-30")]
+        if person == "mira":
+            feedback_scopes = [
+                ("nova", mira_transfer.date().isoformat(), "2026-11-30"),
+                ("atlas", "2026-11-01", (mira_transfer.date() - timedelta(days=1)).isoformat()),
+            ]
+        for project_group, period_start, period_end in feedback_scopes:
+            manager = PROJECTS[project_group][2]
+            key = (
+                f"feedback:{person}"
+                if project_group == group
+                else f"feedback:{person}:{project_group}"
+            )
+            insert(
+                conn,
+                "review.review_submissions",
+                key,
+                review_id=review,
+                kind="feedback",
+                project_id=projects[project_group],
+                assignee_id=users[manager],
+                period_start=period_start,
+                period_end=period_end,
+                deadline=review_deadline,
+                state="draft",
+                revision=1,
+            )
         if person in ("mira", "jordan"):
             insert(
                 conn,
@@ -520,12 +608,13 @@ def seed(conn, password: str) -> dict[str, int]:
             conn,
             "review.goals",
             person,
+            review_id=review,
             employee_id=users[person],
             objective="Finish one priority ticket and share a clear handoff",
-            target={"tickets": 1},
+            target={"description": "One completed priority ticket with handoff notes"},
             due_date="2026-12-11",
-            state="in_progress",
-            progress=0.5,
+            state="active",
+            progress=50,
         )
 
     insert(

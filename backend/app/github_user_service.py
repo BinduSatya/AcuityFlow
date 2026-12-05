@@ -1,6 +1,7 @@
 """Delegated GitHub App access for the signed-in AcuityFlow user."""
 
 import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -179,23 +180,22 @@ def has_installation(token: str) -> bool:
 
 
 def accessible_repositories(token: str) -> list[dict]:
-    result = []
+    result = {}
     for installation in _pages(token, "/user/installations"):
         installation_id = installation.get("id")
         if not isinstance(installation_id, int):
             continue
         for repo in _pages(token, f"/user/installations/{installation_id}/repositories"):
             if isinstance(repo.get("id"), int) and isinstance(repo.get("full_name"), str):
-                result.append(
-                    {
-                        "id": repo["id"],
-                        "fullName": repo["full_name"],
-                        "url": repo.get("html_url"),
-                        "private": repo.get("private", False),
-                        "installationId": installation_id,
-                    }
-                )
-    return result
+                result[repo["id"]] = {
+                    "id": repo["id"],
+                    "fullName": repo["full_name"],
+                    "url": repo.get("html_url"),
+                    "private": repo.get("private", False),
+                    "hasIssues": repo.get("has_issues", True),
+                    "installationId": installation_id,
+                }
+    return list(result.values())
 
 
 def authorized_repo(token: str, repository_id: int) -> dict:
@@ -205,6 +205,57 @@ def authorized_repo(token: str, repository_id: int) -> dict:
             403, "This repository is not available to your GitHub App authorization"
         )
     return repo
+
+
+def repository_items(token: str, repo: dict, kind: str, *, page: int = 1, page_size: int = 100):
+    if kind == "issues" and not repo.get("hasIssues", True):
+        return []
+    return github_request(
+        token,
+        "GET",
+        f"/repos/{repo['fullName']}/{kind}",
+        params={"state": "all", "per_page": page_size, "page": page},
+    )
+
+
+def repository_work(token: str, repository_ids: list[int]) -> list[dict]:
+    repos = {repo["id"]: repo for repo in accessible_repositories(token)}
+    selected = [repos[repo_id] for repo_id in dict.fromkeys(repository_ids) if repo_id in repos]
+
+    def preview(repo: dict, kind: str) -> dict:
+        try:
+            items = repository_items(token, repo, kind, page_size=30)
+            if not isinstance(items, list):
+                raise HTTPException(502, "Invalid GitHub repository response")
+            if kind == "issues":
+                items = [item for item in items if "pull_request" not in item]
+            return {
+                "items": [
+                    {"number": item["number"], "title": item["title"], "url": item["html_url"]}
+                    for item in items[:5]
+                ],
+                "error": None,
+            }
+        except HTTPException as exc:
+            return {"items": [], "error": str(exc.detail)}
+        except (KeyError, TypeError):
+            return {"items": [], "error": "Invalid GitHub repository response"}
+
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        previews = {
+            (repo["id"], kind): executor.submit(preview, repo, kind)
+            for repo in selected
+            for kind in ("issues", "pulls")
+        }
+        return [
+            {
+                "id": repo["id"],
+                "name": repo["fullName"],
+                "issues": previews[repo["id"], "issues"].result(),
+                "pulls": previews[repo["id"], "pulls"].result(),
+            }
+            for repo in selected
+        ]
 
 
 def personal_work(token: str, kind: str, page: int) -> dict:

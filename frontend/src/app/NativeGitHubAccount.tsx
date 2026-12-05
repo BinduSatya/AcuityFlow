@@ -1,14 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { api, write } from '../api/client';
 import { Panel } from './native';
+import GitHubRepositoryWork, { repositoryWorkPath, type WorkKind } from './GitHubRepositoryWork';
 
 type Status = { linked: boolean; authorized: boolean; login: string | null; installUrl: string | null };
 type Repo = { id: number; fullName: string; url: string };
 type Item = { number: number; title: string; state: string; html_url: string; pull_request?: unknown; assignees?: { login: string }[] };
 type Comment = { id: number; body: string; user?: { login: string } };
-type WorkKind = 'issues' | 'pulls';
 type PersonalItem = { id: number; number: number; title: string; url: string; state: string; repository: string };
 type PersonalPage = { items: PersonalItem[]; hasMore: boolean; incomplete: boolean };
 const personalWorkPath = '/github/my-work';
@@ -51,13 +51,11 @@ function PersonalWork({ kind, login }: { kind: WorkKind; login: string | null })
 
 export default function NativeGitHubAccount() {
   const queries = useQueryClient();
+  const browser = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState<Status>();
   const [repos, setRepos] = useState<Repo[]>([]);
   const [repoId, setRepoId] = useState<number | ''>('');
   const [kind, setKind] = useState<WorkKind>('issues');
-  const [items, setItems] = useState<Item[]>([]);
-  const [page, setPage] = useState(1);
-  const [hasMore, setHasMore] = useState(false);
   const [selected, setSelected] = useState<Item>();
   const [comments, setComments] = useState<Comment[]>([]);
   const [title, setTitle] = useState('');
@@ -71,6 +69,16 @@ export default function NativeGitHubAccount() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const path = repoId ? `/github/repositories/${repoId}` : '';
+  const repositoryItems = useInfiniteQuery({
+    queryKey: [path, status?.login, kind],
+    queryFn: ({ pageParam, signal }) => api<Item[]>(`${path}/${kind}?page=${pageParam}`, { signal }),
+    enabled: !!path && !!status?.authorized,
+    initialPageParam: 1,
+    getNextPageParam: (last, _pages, page) => last.length === 100 ? page + 1 : undefined,
+    gcTime: 0,
+  });
+  const items = repositoryItems.data?.pages.flat()
+    .filter(item => kind === 'pulls' || !item.pull_request) ?? [];
   const names = (value: string) => value.split(',').map(name => name.trim()).filter(Boolean);
 
   async function refreshAccount() {
@@ -85,25 +93,9 @@ export default function NativeGitHubAccount() {
     }
   }
 
-  async function refreshItems() {
-    if (!path) return;
-    const found = await api<Item[]>(`${path}/${kind}?page=1`);
-    setItems(kind === 'issues' ? found.filter(item => !item.pull_request) : found);
-    setPage(1); setHasMore(found.length === 100);
-  }
-
-  async function loadMore() {
-    if (!path || !hasMore) return;
-    const next = page + 1;
-    const found = await api<Item[]>(`${path}/${kind}?page=${next}`);
-    setItems(current => [...current, ...(kind === 'issues' ? found.filter(item => !item.pull_request) : found)]);
-    setPage(next); setHasMore(found.length === 100);
-  }
-
   useEffect(() => { void refreshAccount().catch(failure => setError(message(failure))); }, []);
   useEffect(() => {
-    setSelected(undefined); setComments([]); setItems([]);
-    void refreshItems().catch(failure => setError(message(failure)));
+    setSelected(undefined); setComments([]);
   }, [repoId, kind]);
 
   async function run(action: () => Promise<unknown>, success: string, refreshRepository = true) {
@@ -113,7 +105,8 @@ export default function NativeGitHubAccount() {
       setNotice(success);
       if (refreshRepository) {
         void queries.invalidateQueries({ queryKey: [personalWorkPath] });
-        await refreshItems();
+        void queries.invalidateQueries({ queryKey: [repositoryWorkPath] });
+        await repositoryItems.refetch();
       }
     }
     catch (failure) { setError(message(failure)); }
@@ -138,10 +131,13 @@ export default function NativeGitHubAccount() {
     {notice && <Alert severity="success">{notice}</Alert>}
     <Panel title="Your GitHub account">
       {status?.authorized ? <Stack spacing={1}>
-        <Typography>Connected as {status.login}. You can use repositories available to this GitHub App installation.</Typography>
+        <Typography>Connected as {status.login}. Repositories appear when both you and the GitHub App have access.</Typography>
         <Stack direction="row" gap={1} flexWrap="wrap">
           <Button onClick={() => void refreshAccount()
-            .then(() => queries.invalidateQueries({ queryKey: [personalWorkPath] }))
+            .then(() => Promise.all([
+              queries.invalidateQueries({ queryKey: [personalWorkPath] }),
+              queries.invalidateQueries({ queryKey: [repositoryWorkPath] }),
+            ]))
             .catch(failure => setError(message(failure)))}>Refresh repositories</Button>
           {installButton('Manage repository access')}
           <Button disabled={busy} onClick={() => void run(async () => {
@@ -161,10 +157,15 @@ export default function NativeGitHubAccount() {
         No accessible repositories yet. Install the AcuityFlow GitHub App and choose which repositories it can use. For an organization, an owner may need to approve it.
       </Alert>}
       {!!repos.length && <>
+        <GitHubRepositoryWork login={status.login} repositoryIds={repos.map(repo => repo.id)} onBrowse={(id, kind) => {
+          setRepoId(id);
+          setKind(kind);
+          browser.current?.scrollIntoView({ block: 'start' });
+        }} />
         <PersonalWork kind="issues" login={status.login} />
         <PersonalWork kind="pulls" login={status.login} />
       </>}
-      {!!repos.length && <Panel title="GitHub repositories">
+      {!!repos.length && <div ref={browser}><Panel title="GitHub repositories">
         <Stack direction={{ xs: 'column', sm: 'row' }} gap={1}>
           <TextField select label="Repository" size="small" value={repoId} onChange={event => setRepoId(Number(event.target.value))} sx={{ minWidth: 250 }}>
             {repos.map(repo => <MenuItem key={repo.id} value={repo.id}>{repo.fullName}</MenuItem>)}
@@ -172,9 +173,9 @@ export default function NativeGitHubAccount() {
           <TextField select label="View" size="small" value={kind} onChange={event => setKind(event.target.value as WorkKind)} sx={{ minWidth: 160 }}>
             <MenuItem value="issues">Issues</MenuItem><MenuItem value="pulls">Pull requests</MenuItem>
           </TextField>
-          <Button onClick={() => void refreshItems().catch(failure => setError(message(failure)))}>Refresh</Button>
+          <Button disabled={repositoryItems.isFetching} onClick={() => void repositoryItems.refetch()}>Refresh</Button>
         </Stack>
-      </Panel>}
+      </Panel></div>}
       {repoId && <Panel title={`Create ${kind === 'issues' ? 'issue' : 'pull request'}`}>
         <Stack spacing={1}>
           <TextField label="Title" value={title} onChange={event => setTitle(event.target.value)} />
@@ -194,13 +195,16 @@ export default function NativeGitHubAccount() {
         </Stack>
       </Panel>}
       {repoId && <Panel title={kind === 'issues' ? 'Issues' : 'Pull requests'}>
-        <Stack spacing={1}>{items.map(item => <Stack key={item.number} direction="row" gap={1} alignItems="center" flexWrap="wrap">
+        <Stack spacing={1}>
+          {repositoryItems.isPending && <Typography role="status">Loading repository work…</Typography>}
+          {repositoryItems.isError && <Alert severity="error">{message(repositoryItems.error)}</Alert>}
+          {items.map(item => <Stack key={item.number} direction="row" gap={1} alignItems="center" flexWrap="wrap">
           <Button onClick={() => void show(item)}>#{item.number} {item.title}</Button>
           <Typography variant="body2">{item.state}</Typography>
           <Button href={item.html_url} target="_blank" rel="noopener noreferrer">GitHub</Button>
           <Button disabled={busy} onClick={() => void run(() => write(`${path}/${kind}/${item.number}`, 'PATCH', { state: item.state === 'open' ? 'closed' : 'open' }), 'Updated on GitHub')}>{item.state === 'open' ? 'Close' : 'Reopen'}</Button>
-        </Stack>)}{!items.length && !hasMore && <Typography>No items found.</Typography>}
-          {hasMore && <Button disabled={busy} onClick={() => void loadMore().catch(failure => setError(message(failure)))}>Load more</Button>}
+        </Stack>)}{repositoryItems.isSuccess && !items.length && !repositoryItems.hasNextPage && <Typography>No items found.</Typography>}
+          {repositoryItems.hasNextPage && <Button disabled={busy || repositoryItems.isFetching} onClick={() => void repositoryItems.fetchNextPage()}>Load more</Button>}
         </Stack>
       </Panel>}
       {selected && repoId && <Panel title={`#${selected.number} ${selected.title}`}>
