@@ -28,6 +28,14 @@ jobs:
       - name: Check out the pushed commit
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
+      - name: Validate Compose configuration
+        env:
+          ACUITY_POSTGRES_PASSWORD: validation-only
+          ACUITY_MIGRATE_PASSWORD: validation-only
+          ACUITY_API_PASSWORD: validation-only
+          ACUITY_WORKER_PASSWORD: validation-only
+        run: docker compose -f compose.yaml config --quiet
+
       - name: Configure AWS credentials through GitHub OIDC
         uses: aws-actions/configure-aws-credentials@v4
         with:
