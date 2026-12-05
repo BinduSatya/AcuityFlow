@@ -7,8 +7,7 @@ import re
 import subprocess
 import sys
 import time
-import boto3
-from config import get_settings
+from config import ENV_FILE, aws_session, get_settings
 
 ROOT = Path(__file__).resolve().parents[1]
 PREFIX = "knowledge/v1/organisations/org-demo/delivery/postgres/"
@@ -36,7 +35,11 @@ def snapshot():
     }
     parts = [f"'{key}', (SELECT coalesce(json_agg(t),'[]'::json) FROM ({sql}) t)" for key,sql in queries.items()]
     sql = "BEGIN READ ONLY; SELECT json_build_object(" + ",".join(parts) + "); ROLLBACK;"
-    result = subprocess.run(["docker","compose","exec","-T","postgres","psql","-U","postgres","-d","acuityflow","-qAt","-v","ON_ERROR_STOP=1"],input=sql,text=True,capture_output=True,cwd=ROOT,check=True)
+    result = subprocess.run(
+        ["docker", "compose", "--env-file", str(ENV_FILE), "exec", "-T", "postgres",
+         "psql", "-U", "postgres", "-d", "acuityflow", "-qAt", "-v", "ON_ERROR_STOP=1"],
+        input=sql, text=True, capture_output=True, cwd=ROOT, check=True,
+    )
     data = json.loads(result.stdout)
     for name in ("ticket_events","pull_requests","ticket_pr_links","project_policy_versions"):
         data[name] = []
@@ -52,9 +55,6 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--publish", action="store_true")
     args_cli = parser.parse_args()
-    settings = get_settings()
-    session = boto3.Session(profile_name=settings.aws_profile,region_name=settings.aws_region)
-    print("AWS account:",session.client("sts").get_caller_identity()["Account"],"region:",settings.aws_region,flush=True)
     data = snapshot()
     item_project = {row["ticket_id"]: row["project_id"] for row in data["project_tickets"]}
     key_project = {row["external_key"]:item_project[row["id"]] for row in data["tickets"]}
@@ -80,6 +80,9 @@ def main():
     if not args_cli.publish:
         print(json.dumps({"stage_only":True,"documents":len(documents),"tickets":len(data["tickets"]),"dataset_id":version}),flush=True)
         return
+    settings = get_settings()
+    session = aws_session()
+    print("AWS account:",session.client("sts").get_caller_identity()["Account"],"region:",settings.aws_region,flush=True)
     s3 = session.client("s3")
     agent = session.client("bedrock-agent")
     sources = agent.list_data_sources(knowledgeBaseId=settings.bedrock_knowledge_base_id)["dataSourceSummaries"]
@@ -106,7 +109,7 @@ def main():
     jobs = agent.list_ingestion_jobs(knowledgeBaseId=settings.bedrock_knowledge_base_id,dataSourceId=source_id,maxResults=1)["ingestionJobSummaries"]
     (directory / "ingestion.json").write_text(json.dumps({"source_id":source_id,"job_id":jobs[0]["ingestionJobId"],"dataset_id":version}))
     print(json.dumps({"documents":len(documents),"tickets":len(data["tickets"]),"dataset_id":version}),flush=True)
-    subprocess.run([sys.executable,str(ROOT/"scripts/index_postgres_passages.py")],cwd=ROOT,check=True)
+    subprocess.run([sys.executable, "-m", "scripts.index_postgres_passages"], cwd=ROOT, check=True)
 
 
 if __name__ == "__main__":

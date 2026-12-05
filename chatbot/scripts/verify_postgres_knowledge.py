@@ -1,13 +1,12 @@
 """Verify ingestion and retrieval, then activate the matching local snapshot."""
 import json
 from pathlib import Path
-import boto3
-from config import get_settings
+from config import aws_session, get_settings
 
 root = Path(__file__).resolve().parents[1] / "instance/postgres_knowledge"
 state = json.loads((root / "ingestion.json").read_text())
 settings = get_settings()
-session = boto3.Session(profile_name=settings.aws_profile,region_name=settings.aws_region)
+session = aws_session()
 agent = session.client("bedrock-agent")
 job = agent.get_ingestion_job(knowledgeBaseId=settings.bedrock_knowledge_base_id,dataSourceId=state["source_id"],ingestionJobId=state["job_id"])["ingestionJob"]
 print(json.dumps({"status":job["status"],"statistics":job.get("statistics"),"failure_summary":str(job.get("failureReasons",[]))[:300]}),flush=True)

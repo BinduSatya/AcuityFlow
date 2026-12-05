@@ -8,7 +8,7 @@ import psycopg
 from psycopg import sql
 
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]
 IMPORTER = ROOT / "data_seed_bundle" / "code" / "import_postgres.py"
 APPROVED = (
     "people.org_units", "people.users", "people.projects", "people.memberships",

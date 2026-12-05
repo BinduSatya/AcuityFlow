@@ -20,11 +20,11 @@ services:
     working_dir: /workspace
     volumes:
       - ./data_seed_bundle:/workspace/data_seed_bundle:ro
-      - ./scripts/bootstrap_local_postgres.py:/workspace/bootstrap_local_postgres.py:ro
+      - ./scripts/bootstrap_local_postgres.py:/workspace/scripts/bootstrap_local_postgres.py:ro
     environment:
       PHASE2_SEED_DSN: postgresql://postgres:${LOCAL_POSTGRES_PASSWORD:?Set LOCAL_POSTGRES_PASSWORD in .env}@postgres:5432/acuityflow
       ANALYTICS_DB_PASSWORD: ${ANALYTICS_DB_PASSWORD:?Set ANALYTICS_DB_PASSWORD in .env}
-    command: ["sh", "-ec", "pip install --no-cache-dir 'psycopg[binary]>=3.2,<4' && python bootstrap_local_postgres.py"]
+    command: ["sh", "-ec", "pip install --no-cache-dir 'psycopg[binary]>=3.2,<4' && python scripts/bootstrap_local_postgres.py"]
     depends_on:
       postgres:
         condition: service_healthy

@@ -2,6 +2,8 @@
 
 A FastAPI app with a unified Agent 1 chat and independent Agent 2, 3, and 4 tabs. Agent 1 invokes Agent 2 for PostgreSQL-snapshot document evidence, Agent 3 for authorized live SQL analytics, and Agent 4 for conversation and capabilities. Agent 5 normalizes specialist results and applies the configured evidence authority before the final Agent 1 response is saved.
 
+On `main`, the workbench runs as a standalone demo alongside AcuityFlow's native `/api/v2` backend and React frontend. See the [PostgreSQL, S3, and Bedrock integration notes](docs/S3_KNOWLEDGE_INGESTION_SPEC.md#integration-with-main) before using real application data.
+
 ## Structure
 
 ```text
@@ -28,11 +30,11 @@ pip install -r requirements.txt
 uvicorn main:app --reload
 ```
 
-Open http://127.0.0.1:8000 (or http://127.0.0.1:8010 for the running Ubuntu instance). The first page is the no-password demo profile selector; choosing a profile opens `/workbench` with the Agent 1, 2, 3, and 4 tabs.
+Start Uvicorn from `chatbot/`. Add `--host 127.0.0.1 --port 8010` when the main API already uses port 8000. The first page is the no-password demo profile selector. Choosing a profile opens `/workbench` with the Agent 1, 2, 3, and 4 tabs.
 
 ## AWS configuration
 
-The app defaults to AWS profile `hackathon`, region `ap-southeast-2`, and Bedrock model `amazon.nova-pro-v1:0`. The named profile is preferred when it is configured; otherwise, `ACCESS_KEY` and `SECRET_KEY` in the ignored `.env` are used as a fallback. Keep `.env` private and never commit it. A standard profile can be created with `aws configure --profile hackathon`.
+The app loads `chatbot/.env` when present and otherwise loads the repository's `.env.chatbot`. Both paths are ignored by Git. The app defaults to AWS profile `hackathon`, region `ap-southeast-2`, and Bedrock model `amazon.nova-pro-v1:0`. The named profile is preferred when configured. The configured `ACCESS_KEY` and `SECRET_KEY` provide a fallback. From `chatbot/`, use `docker compose --env-file ../.env.chatbot` for demo database commands when using the repository-level file.
 
 For Agent 2's AWS Knowledge Base mode, set `BEDROCK_KNOWLEDGE_BASE_ID` and `ACUITYFLOW_S3_BUCKET` in `.env`. The retrieval code fixes every request to the selected authorized project before invoking Bedrock. `get_document` reads only a stable document key under that project's delivery prefix. The active local snapshot is derived from PostgreSQL and supports exact document lookup. Agent responses use the configured Bedrock generation model.
 
@@ -90,4 +92,4 @@ Agent 1 and standalone Agent 4 each have separate per-user conversation lists an
 
 4C stores a versioned `conversation_state` with validated project, employee, sprint, and ticket IDs, a deterministic intent label, the last executed agent, pending clarification, and source IDs. IDs are resolved against the active PostgreSQL snapshot and rechecked against current database permissions before retrieval or analytics execution. Follow-ups retain context, while a new topic clears stale entities. In Agent 1, source IDs come from actual Agent 2 retrieval results. AgentCore Memory short-term ingestion, retrieval, and storage are metered by data volume, so usage can incur AWS charges.
 
-Run local state tests with `python -m unittest discover -s tests -v`.
+Run tests with `python -m unittest discover -s tests -v` from `chatbot/`. The full suite expects a seeded demo PostgreSQL instance, the restricted query role, and a local demo snapshot. The `.env.chatbot` supplies configuration and credentials. The matching runtime snapshot and manifest are separate artifacts under `instance/postgres_knowledge/`.

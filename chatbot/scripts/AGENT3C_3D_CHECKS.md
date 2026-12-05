@@ -7,10 +7,10 @@ These blocks follow sections 7 and 8 of the supplied brief. They are not connect
 ```sh
 cd /mnt/c/Users/sairahul.gogikar/Videos/Agents
 /home/sairahul/.venvs/acuityflow/bin/pip install -r requirements.txt
-/home/sairahul/.venvs/acuityflow/bin/python scripts/setup_agent3d.py
+/home/sairahul/.venvs/acuityflow/bin/python -m scripts.setup_agent3d
 ```
 
-The setup applies `docker/postgres/03-query-security.sql` to the local Compose database and creates a separate query password in ignored `.env`. Running it again rotates that password; restart the backend afterwards. The existing 3A metadata role remains metadata-only.
+The setup applies `docker/postgres/03-query-security.sql` to the local Compose database and creates a separate query password in the selected private env file (`chatbot/.env` or `.env.chatbot` at the repository root). Running it again rotates that password. Restart the workbench afterwards. The existing 3A metadata role retains metadata-only access.
 
 ## Test
 

@@ -2,14 +2,13 @@
 from collections import Counter
 import json
 
-import boto3
 
-from config import get_settings
+from config import aws_session, get_settings
 from services.knowledge_context import dataset, project_documents
 
 
 settings = get_settings()
-session = boto3.Session(profile_name=settings.aws_profile, region_name=settings.aws_region)
+session = aws_session()
 prefix = "knowledge/v1/organisations/org-demo/delivery/"
 s3 = session.client("s3")
 counts = Counter()

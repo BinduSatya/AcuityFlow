@@ -2,6 +2,21 @@
 
 This document defines the delivery contract for ticket knowledge generated from the current database DDL in `Latest DDL.docx` (Alembic revision `0019_sprint_member_plans`). It also explains what must be activated for the AcuityFlow chatbot to use a new delivery.
 
+## Integration with `main`
+
+The feature adds the standalone workbench. The native app continues to authenticate through `backend/app/relational_identity_routes.py` and apply organisation and project access through `project_scope` in `backend/app/relational_work.py`. Its existing `backend/app/object_storage.py` S3 adapter stores application objects. It does not publish ticket documents or start Bedrock ingestion.
+
+| Component | Implemented in the workbench | Required for the native app |
+| --- | --- | --- |
+| Identity and UI | Demo persona selector and standalone chat, with local SQLite conversation ownership and AgentCore message history | Use native `/api/v2` session and CSRF checks, the authenticated `people.users.id`, and current organisation/project permissions. Add the native chat route and frontend entry point. Persist conversation ownership for all server instances. |
+| PostgreSQL export | The local `tools/sync_database_knowledge.py` drafts documents from configured PostgreSQL. The cloud publisher reads the separate demo Compose PostgreSQL with demo IDs and writes full documents and passages. | Build a tenant-scoped exporter on the Alembic-managed database using a dedicated read-only role and a consistent snapshot. Implement an explicit field allowlist, content review/redaction, archive/deletion rules, and current assignment windows. Resolve GitHub issue keys through `integration.external_records` and fall back to the canonical ticket UUID. |
+| S3 publication | The demo writes document and passage sidecars and a manifest. The indexer repoints the data source and starts ingestion. | Use a managed publication job with immutable tenant-scoped object keys, retries, and a shared active manifest in PostgreSQL or private S3. Keep the previous verified version available until a new ingestion completes with zero failed documents and passes a scoped retrieval smoke test. Handle obsolete revisions without exposing stale documents. |
+| Retrieval and answers | Agent 2 calls Bedrock `Retrieve` and checks project, dataset, organisation, document ID, and hash metadata against the demo snapshot/manifest. Exact lookup reads the manifest's S3 object and verifies its SHA-256. Bedrock generates a response from the accepted evidence. Agent 3 queries PostgreSQL for structured facts. | Use the active tenant manifest and native access policy. Recheck current ticket assignment where required and exclude archived, deleted, moved, and unauthorized records before sending snippets to the model. Use live PostgreSQL for counts, statuses, and other changing facts. |
+
+For the native publisher, start with non-archived `work.work_items` where `kind = 'ticket'`, joined to `people.projects` by project UUID and scoped by `people.projects.organisation_id`. Include only reviewed operational text with approved links and comments. Store UTF-8 documents and `.metadata.json` sidecars in a private S3 prefix by organisation and dataset. Bedrock ingests the bounded passage objects into S3 Vectors. Keep the full objects for hash-checked exact fetch and source evidence. [AWS S3 connector](https://docs.aws.amazon.com/bedrock/latest/userguide/s3-data-source-connector.html) · [AWS ingestion and sync](https://docs.aws.amazon.com/bedrock/latest/userguide/kb-data-source-sync-ingest.html)
+
+The app needs both a searchable Bedrock dataset and its matching active snapshot and manifest. The demo scripts keep those artifacts under `chatbot/instance/postgres_knowledge/`. Restart the demo workbench after activation because it caches the parsed snapshot. The current demo publisher changes the existing data source in place and writes the new manifest before verification. Use it only for a disposable demo data source. From `chatbot/`, `python -m scripts.publish_postgres_knowledge` stages a local review snapshot from the demo Compose database. The `--publish` option performs the AWS writes and data-source update.
+
 ## 1. Recommended scope from the DDL
 
 Build ticket documents primarily from these tables:

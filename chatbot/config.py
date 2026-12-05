@@ -3,12 +3,15 @@ import os
 from pathlib import Path
 from urllib.parse import quote
 
-from dotenv import dotenv_values, load_dotenv
+import boto3
+from botocore.exceptions import ProfileNotFound
+from dotenv import dotenv_values
 
 
 ROOT = Path(__file__).resolve().parent
 ENV_FILE = ROOT / ".env"
-load_dotenv(ENV_FILE)
+if not ENV_FILE.is_file():
+    ENV_FILE = ROOT.parent / ".env.chatbot"
 _file_settings = dotenv_values(ENV_FILE)
 
 
@@ -56,3 +59,24 @@ class Settings:
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+def aws_session() -> boto3.Session:
+    settings = get_settings()
+    try:
+        session = boto3.Session(profile_name=settings.aws_profile, region_name=settings.aws_region)
+    except ProfileNotFound:
+        session = None
+    if session is not None and session.get_credentials() is not None:
+        return session
+
+    access_key = _setting("ACCESS_KEY", "")
+    secret_key = _setting("SECRET_KEY", "")
+    if access_key and secret_key:
+        return boto3.Session(
+            aws_access_key_id=access_key,
+            aws_secret_access_key=secret_key,
+            aws_session_token=_setting("AWS_SESSION_TOKEN", "") or None,
+            region_name=settings.aws_region,
+        )
+    return boto3.Session(region_name=settings.aws_region)

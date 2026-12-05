@@ -2,12 +2,11 @@
 from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
-import boto3
-from config import get_settings
+from config import aws_session, get_settings
 
 root = Path(__file__).resolve().parents[1]/"instance/postgres_knowledge"
 settings=get_settings()
-session=boto3.Session(profile_name=settings.aws_profile,region_name=settings.aws_region)
+session = aws_session()
 s3=session.client("s3")
 agent=session.client("bedrock-agent")
 state=json.loads((root/"ingestion.json").read_text())
