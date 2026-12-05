@@ -2,7 +2,7 @@ name: Deploy backend to EC2
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'feat/**']
   workflow_dispatch:
 
 permissions:
