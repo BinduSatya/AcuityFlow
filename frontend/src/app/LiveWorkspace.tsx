@@ -102,7 +102,7 @@ const navigation = [
   { id: 'overview', group: 'Workspace', label: 'Overview', icon: DashboardOutlinedIcon, permission: 'work.read', description: 'A snapshot of your project: what is moving, what is stuck, and where the sprint stands.' },
   { id: 'my-work', group: 'Workspace', label: 'My Work', icon: EventAvailableOutlinedIcon, permission: 'work.read', description: 'Your assigned items and your own time, check-ins and leave in one place.' },
   { id: 'actions', group: 'Workspace', label: 'Action Center', icon: NotificationsNoneOutlinedIcon, permission: 'work.read', description: 'Notifications and approvals that are waiting on you.' },
-  { id: 'chat', group: 'Workspace', label: 'Chat', icon: ChatBubbleOutlineRoundedIcon, permission: 'work.read', description: 'Ask about tickets and sprints in the selected project.' },
+  { id: 'chat', group: 'Workspace', label: 'Chat', icon: ChatBubbleOutlineRoundedIcon, permission: 'work.read', description: 'Ask about your projects, tickets, sprints and performance reviews.' },
   { id: 'work-items', group: 'Delivery', label: 'Work Items', icon: ViewKanbanOutlinedIcon, permission: 'work.read', description: 'Every ticket and action in the project. Drag cards between columns or switch to the list.' },
   { id: 'sprints', group: 'Delivery', label: 'Sprints', icon: TimelineOutlinedIcon, permission: 'work.read', description: 'Pick a sprint to see its progress, burndown, scope and retrospective.' },
   { id: 'repositories', group: 'Delivery', label: 'Repositories', icon: AccountTreeOutlinedIcon, permission: 'work.read', description: 'GitHub repositories connected to the projects you can access.' },
@@ -137,7 +137,8 @@ function Workspace({ actor, logout }: { actor: Actor; logout: () => Promise<void
   const currentView = view ? menu.find(item => item.id === view) : menu[0];
   const projects = useList<Project>('/projects', can(actor, 'work.read'));
   const linkedItem = useRecord<WorkItem>(`/work-items/${workItemId}`, !!workItemId && currentView?.id === 'work-items');
-  const project = projects.data?.find(row => row.id === (linkedItem.data?.project_id || selectedProject)) || projects.data?.[0];
+  const overviewProject = view === 'overview' ? new URLSearchParams(location.search).get('project') : null;
+  const project = projects.data?.find(row => row.id === (linkedItem.data?.project_id || overviewProject || selectedProject)) || projects.data?.[0];
   const members = useList<Membership>(`/projects/${project?.id}/memberships`, !!project);
   const manages = !!project && can(actor, 'project.manage') && (actor.roles.includes('ADMIN') ||
     (actor.roles.includes('MANAGER') && members.data?.some(member => member.user_id === actor.userId && member.role === 'manager') === true));
@@ -157,11 +158,13 @@ function Workspace({ actor, logout }: { actor: Actor; logout: () => Promise<void
 
   let page;
   switch (currentView?.id) {
-    case 'chat':
-      if (project) page = <NativeChat key={project.id} project={project} turns={chatThreads[project.id] || []}
-        onAnswer={turn => setChatThreads(threads => ({ ...threads, [project.id]: [...(threads[project.id] || []), turn] }))}
-        onClear={() => setChatThreads(threads => ({ ...threads, [project.id]: [] }))} />;
+    case 'chat': {
+      const thread = project?.id || 'workspace';
+      page = <NativeChat key={thread} project={project} canReadReviews={can(actor, 'review.read')} turns={chatThreads[thread] || []}
+        onAnswer={turn => setChatThreads(threads => ({ ...threads, [thread]: [...(threads[thread] || []), turn] }))}
+        onClear={() => setChatThreads(threads => ({ ...threads, [thread]: [] }))} />;
       break;
+    }
     case 'reviews': page = <NativeReviews actor={actor} />; break;
     case 'history': page = <NativeEvidence project={project} />; break;
     case 'actions': page = <ActionCenter actor={actor} project={project} manages={manages} />; break;
@@ -192,7 +195,7 @@ function Workspace({ actor, logout }: { actor: Actor; logout: () => Promise<void
       <header className="workspace-topbar">
         <div className="topbar-left">
         <IconButton className="mobile-menu-button" aria-label="Open navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}><MenuIcon /></IconButton>
-        {view === 'repositories' ? <Typography variant="subtitle2">All permitted repositories</Typography> : project && (view !== 'integrations' || integrationProvider === 'github') ? <TextField select size="small" label="Project" value={project.id} onChange={event => { setSelectedProject(event.target.value); if (workItemId && view !== 'integrations') navigate(view === 'work-items' ? workItemsUrl(workItemsMode) : `/${currentView?.id}`); }} sx={{ minWidth: 200 }}>
+        {view === 'repositories' ? <Typography variant="subtitle2">All permitted repositories</Typography> : project && (view !== 'integrations' || integrationProvider === 'github') ? <TextField select size="small" label="Project" value={project.id} onChange={event => { setSelectedProject(event.target.value); if (overviewProject || (workItemId && view !== 'integrations')) navigate(view === 'work-items' ? workItemsUrl(workItemsMode) : `/${currentView?.id}`); }} sx={{ minWidth: 200 }}>
           {projects.data?.map(row => <MenuItem key={row.id} value={row.id}>{row.name}</MenuItem>)}
         </TextField> : <Typography variant="subtitle2">Workspace</Typography>}
         {currentView && <nav className="crumbs" aria-label="Breadcrumb"><span>{currentView.group}</span><ChevronRightRoundedIcon sx={{ fontSize: 16 }} /><strong>{currentView.label}</strong>{workItemId && <><ChevronRightRoundedIcon sx={{ fontSize: 16 }} /><span>Details</span></>}</nav>}
