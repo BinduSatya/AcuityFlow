@@ -1,4 +1,4 @@
-import { Alert, Box, Button, IconButton, MenuItem, Stack, TextField, Tooltip, Typography } from '@mui/material';
+import { Alert, Box, Button, IconButton, MenuItem, Stack, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from '@mui/material';
 import DashboardOutlinedIcon from '@mui/icons-material/DashboardOutlined';
 import ViewKanbanOutlinedIcon from '@mui/icons-material/ViewKanbanOutlined';
 import TimelineOutlinedIcon from '@mui/icons-material/TimelineOutlined';
@@ -16,7 +16,7 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ApiError, write } from '../api/client';
 import { type Actor, type Membership, type Project, type WorkItem, can, Feedback, useList, useRecord } from './native';
-import { Overview, WorkItems } from './NativeWork';
+import { Overview, WorkItems, type WorkItemsMode, workItemsUrl } from './NativeWork';
 import { NativeEntries, NativeEvidence } from './NativeEntries';
 import { ActionCenter, MyWork } from './NativeDaily';
 
@@ -95,7 +95,6 @@ const navigation = [
   { id: 'actions', label: 'Action Center', icon: NotificationsNoneOutlinedIcon, permission: 'work.read' },
   { id: 'repositories', label: 'Repositories', icon: AccountTreeOutlinedIcon, permission: 'work.read' },
   { id: 'sprints', label: 'Sprints', icon: TimelineOutlinedIcon, permission: 'work.read' },
-  { id: 'board', label: 'Ticket Board', icon: ViewKanbanOutlinedIcon, permission: 'work.read' },
   { id: 'work-items', label: 'Work Items', icon: ViewKanbanOutlinedIcon, permission: 'work.read' },
   { id: 'work-entries', label: 'Work Entries', icon: EventAvailableOutlinedIcon, permission: 'work.read' },
   { id: 'reviews', label: 'Reviews', icon: RateReviewOutlinedIcon, permission: 'review.read' },
@@ -112,12 +111,13 @@ function Workspace({ actor, logout }: { actor: Actor; logout: () => Promise<void
   const location = useLocation();
   const navigate = useNavigate();
   const [requestedView, workItemId] = location.pathname.split('/').slice(1);
-  const aliases: Record<string, string> = { admin: 'directory', leave: 'work-entries', daily: 'my-work', retros: 'sprints', projects: 'overview', work: 'work-entries', tickets: 'work-items', notifications: 'actions' };
+  const aliases: Record<string, string> = { admin: 'directory', leave: 'work-entries', daily: 'my-work', retros: 'sprints', projects: 'overview', work: 'work-entries', board: 'work-items', tickets: 'work-items', notifications: 'actions' };
   const view = aliases[requestedView] || requestedView;
+  const workItemsMode = requestedView === 'tickets' || new URLSearchParams(location.search).get('view') === 'list' ? 'list' : 'board';
   const menu = navigation.filter(item => can(actor, item.permission));
   const currentView = view ? menu.find(item => item.id === view) : menu[0];
   const projects = useList<Project>('/projects', can(actor, 'work.read'));
-  const linkedItem = useRecord<WorkItem>(`/work-items/${workItemId}`, !!workItemId && ['work-items', 'board'].includes(view) && can(actor, 'work.read'));
+  const linkedItem = useRecord<WorkItem>(`/work-items/${workItemId}`, !!workItemId && currentView?.id === 'work-items');
   const project = projects.data?.find(row => row.id === (linkedItem.data?.project_id || selectedProject)) || projects.data?.[0];
   const members = useList<Membership>(`/projects/${project?.id}/memberships`, !!project);
   const manages = !!project && can(actor, 'project.manage') && (actor.roles.includes('ADMIN') ||
@@ -147,9 +147,8 @@ function Workspace({ actor, logout }: { actor: Actor; logout: () => Promise<void
     case 'github': page = <NativeGitHub actor={actor} project={project} />; break;
     case 'work-entries': page = <NativeEntries actor={actor} project={project} members={members.data || []} manages={manages} />; break;
     case 'overview': if (project) page = <Overview key={project.id} project={project} actor={actor} />; break;
-    case 'board':
     case 'work-items':
-      if (project) page = <WorkItems key={project.id} actor={actor} project={project} manages={manages} members={members.data || []} mode={view} itemId={workItemId} />;
+      if (project) page = <WorkItems key={project.id} actor={actor} project={project} manages={manages} members={members.data || []} mode={workItemsMode} itemId={workItemId} />;
       break;
     case 'sprints': if (project) page = <NativeSprints key={project.id} actor={actor} project={project} manages={manages} />; break;
   }
@@ -163,7 +162,7 @@ function Workspace({ actor, logout }: { actor: Actor; logout: () => Promise<void
     <main className="workspace-main">
       <header className="workspace-topbar">
         <IconButton className="mobile-menu-button" aria-label="Open navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}><MenuIcon /></IconButton>
-        {view === 'repositories' ? <Typography variant="subtitle2">All permitted repositories</Typography> : project ? <TextField select size="small" label="Project" value={project.id} onChange={event => { setSelectedProject(event.target.value); if (workItemId) navigate(`/${currentView?.id}`); }} sx={{ minWidth: 200 }}>
+        {view === 'repositories' ? <Typography variant="subtitle2">All permitted repositories</Typography> : project ? <TextField select size="small" label="Project" value={project.id} onChange={event => { setSelectedProject(event.target.value); if (workItemId) navigate(view === 'work-items' ? workItemsUrl(workItemsMode) : `/${currentView?.id}`); }} sx={{ minWidth: 200 }}>
           {projects.data?.map(row => <MenuItem key={row.id} value={row.id}>{row.name}</MenuItem>)}
         </TextField> : <Typography variant="subtitle2">Workspace</Typography>}
         <Stack direction="row" alignItems="center" spacing={1}>
@@ -172,7 +171,15 @@ function Workspace({ actor, logout }: { actor: Actor; logout: () => Promise<void
         </Stack>
       </header>
       <div className="workspace-content">
-        <div className="page-heading"><Typography component="h1" variant="h4">{currentView?.label || 'Workspace'}</Typography></div>
+        <div className="page-heading">
+          <Typography component="h1" variant="h4">{currentView?.label || 'Workspace'}</Typography>
+          {currentView?.id === 'work-items' && project && !workItemId && <ToggleButtonGroup
+            aria-label="Work items view" size="small" exclusive value={workItemsMode}
+            onChange={(_, mode: WorkItemsMode | null) => { if (mode) navigate(workItemsUrl(mode)); }}>
+            <ToggleButton value="board">Kanban</ToggleButton>
+            <ToggleButton value="list">List</ToggleButton>
+          </ToggleButtonGroup>}
+        </div>
         {logoutError && <Alert severity="error">{logoutError}</Alert>}
         {projects.error && <Alert severity="error">{projects.error.message}</Alert>}
         {members.error && <Alert severity="error">{members.error.message}</Alert>}

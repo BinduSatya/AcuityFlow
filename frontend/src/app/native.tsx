@@ -54,9 +54,9 @@ export function Feedback({ error, loading, children }: { error?: Error | null; l
   return <>{children}</>;
 }
 
-export function Panel({ title, children }: { title: string; children: ReactNode }) {
+export function Panel({ title, children }: { title?: string; children: ReactNode }) {
   return <Card><CardContent><Stack spacing={2}>
-    <Typography variant="h6" component="h2">{title}</Typography>{children}
+    {title && <Typography variant="h6" component="h2">{title}</Typography>}{children}
   </Stack></CardContent></Card>;
 }
 

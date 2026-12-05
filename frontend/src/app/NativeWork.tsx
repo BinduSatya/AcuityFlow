@@ -15,6 +15,13 @@ type HistoryEntry = { id: string; event_type: string; actor_name: string | null;
 
 const states: WorkStatus[] = ['open', 'in_progress', 'blocked', 'done', 'cancelled'];
 
+export type WorkItemsMode = 'board' | 'list';
+
+export function workItemsUrl(mode: WorkItemsMode, itemId?: string) {
+  const path = itemId ? `/work-items/${itemId}` : '/work-items';
+  return mode === 'list' ? `${path}?view=list` : path;
+}
+
 export function Overview({ project, actor }: { project: Project; actor: Actor }) {
   const work = useList<WorkItem>(`/projects/${project.id}/work-items`);
   const sprints = useList<Sprint>(`/projects/${project.id}/sprints`);
@@ -118,7 +125,9 @@ function ItemForm({ item, projectId, onCreated, ticketOnly }: { item?: WorkItem;
   </Stack>;
 }
 
-function ItemDetails({ item, actor, manages, members, items }: { item: WorkDetail; actor: Actor; manages: boolean; members: Membership[]; items: WorkItem[] }) {
+function ItemDetails({ item, actor, manages, members, items, mode }: {
+  item: WorkDetail; actor: Actor; manages: boolean; members: Membership[]; items: WorkItem[]; mode: WorkItemsMode;
+}) {
   const [comment, setComment] = useState('');
   const [person, setPerson] = useState('');
   const [related, setRelated] = useState('');
@@ -158,7 +167,7 @@ function ItemDetails({ item, actor, manages, members, items }: { item: WorkDetai
         {assignment.active && manages && editable && <Button disabled={change.isPending} onClick={() => change.mutate(() => write(`${prefix}/assignments/${assignment.id}`, 'DELETE'))}>End assignment</Button>}
       </div>)}
       {item.links.map(link => <div className="data-row" key={link.id}>
-        <Typography>{item.blocked_by_ids.includes(link.related_id) && link.kind === 'depends_on' ? 'Blocked by' : display(link.kind)} ? <Link to={`/work-items/${link.related_id}`}>{link.related_title}</Link></Typography>
+        <Typography>{item.blocked_by_ids.includes(link.related_id) && link.kind === 'depends_on' ? 'Blocked by' : display(link.kind)} ? <Link to={workItemsUrl(mode, link.related_id)}>{link.related_title}</Link></Typography>
         {manages && editable && <Button disabled={change.isPending} onClick={() => change.mutate(() => write(`${prefix}/links/${link.id}`, 'DELETE'))}>Remove link</Button>}
       </div>)}
       {manages && editable && <Stack spacing={2}>
@@ -338,7 +347,7 @@ function TicketBoard({ items, actor, manages, itemMeta, refresh }: {
 
   return <Stack spacing={1}>
     <Typography variant="body2" color="text.secondary" className="board-feedback" role="status">
-      {message || (items.some(canMove) ? 'Drag a ticket by its grip or use its Move menu.' : '')}
+      {message || (items.some(canMove) ? 'Drag a ticket to another status column.' : '')}
     </Typography>
     {change.error && <Alert severity="error">{change.error.message}</Alert>}
     <div ref={board} className="board-grid" role="region" aria-label="Ticket status columns" tabIndex={0}>
@@ -374,7 +383,7 @@ function TicketBoard({ items, actor, manages, itemMeta, refresh }: {
               }}
               onDragEnd={() => setDraggedId(null)}>
               <div className="board-ticket-heading">
-                <Link className="board-ticket-title" to={`/board/${item.id}`} draggable={false}>{item.title}</Link>
+                <Link className="board-ticket-title" to={workItemsUrl('board', item.id)} draggable={false}>{item.title}</Link>
                 {movable && <span className="board-ticket-grip" aria-hidden="true"
                   onPointerDown={startTouchDrag}
                   onPointerMove={event => trackTouchDrag(event, item)}
@@ -385,10 +394,6 @@ function TicketBoard({ items, actor, manages, itemMeta, refresh }: {
                 </span>}
               </div>
               <div className="board-ticket-meta">{itemMeta(item)}</div>
-              {movable && <TextField select size="small" fullWidth label={`Move ${item.title}`} value="" disabled={change.isPending}
-                onChange={event => move(item, event.target.value as WorkStatus)}>
-                {item.allowed_statuses.map(value => <MenuItem key={value} value={value}>{display(value)}</MenuItem>)}
-              </TextField>}
             </article>;
           })}
         </section>;
@@ -398,7 +403,7 @@ function TicketBoard({ items, actor, manages, itemMeta, refresh }: {
 }
 
 export function WorkItems({ actor, project, manages, members, mode, itemId }: {
-  actor: Actor; project: Project; manages: boolean; members: Membership[]; mode: string; itemId?: string;
+  actor: Actor; project: Project; manages: boolean; members: Membership[]; mode: WorkItemsMode; itemId?: string;
 }) {
   const [archived, setArchived] = useState(false);
   const records = useList<WorkItem>(`/projects/${project.id}/work-items?archived=${archived}`);
@@ -406,7 +411,7 @@ export function WorkItems({ actor, project, manages, members, mode, itemId }: {
   const selected = useRecord<WorkDetail>(`/work-items/${itemId}`, !!itemId);
   const navigate = useNavigate();
   const [search, setSearch] = useState('');
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState<WorkItemsMode | null>(null);
   const [assignee, setAssignee] = useState('');
   const [priority, setPriority] = useState('');
   const [severity, setSeverity] = useState('');
@@ -428,16 +433,16 @@ export function WorkItems({ actor, project, manages, members, mode, itemId }: {
     item.blocked_by_ids.length > 0 && `Blocked by ${item.blocked_by_ids.length}`,
   ].filter(Boolean).join(' · ');
   if (itemId) return <Stack spacing={2}>
-    <Button component={Link} to={`/${mode}`} sx={{ alignSelf: 'flex-start' }}>Back to {mode}</Button>
+    <Button component={Link} to={workItemsUrl(mode)} sx={{ alignSelf: 'flex-start' }}>Back to {mode === 'board' ? 'Kanban' : 'list'}</Button>
     <Feedback error={selected.error} loading={selected.isPending}>
-      {selected.data && <ItemDetails key={selected.data.id} item={selected.data} actor={actor} manages={manages} members={members} items={items} />}
+      {selected.data && <ItemDetails key={selected.data.id} item={selected.data} actor={actor} manages={manages} members={members} items={items} mode={mode} />}
     </Feedback>
   </Stack>;
 
   return <Stack spacing={2}>
     <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
       <TextField size="small" label="Search work items" value={search} onChange={event => setSearch(event.target.value)} />
-      {can(actor, 'work.write') && <Button variant="contained" onClick={() => { setArchived(false); setCreating(open => !open); }}>{creating ? 'Cancel' : mode === 'board' ? 'New ticket' : 'New work item'}</Button>}
+      {can(actor, 'work.write') && <Button variant="contained" onClick={() => { setArchived(false); setCreating(open => open ? null : mode); }}>{creating ? 'Cancel' : mode === 'board' ? 'New ticket' : 'New work item'}</Button>}
     </Stack>
     <Stack direction="row" gap={1} flexWrap="wrap">
       <TextField select size="small" label="Assignee" value={assignee} onChange={event => setAssignee(event.target.value)} sx={{ minWidth: 145 }}>
@@ -458,11 +463,11 @@ export function WorkItems({ actor, project, manages, members, mode, itemId }: {
       </TextField>
       <Button onClick={() => setArchived(value => !value)}>{archived ? 'Show active' : 'Show archived'}</Button>
     </Stack>
-    {creating && <Panel title={mode === 'board' ? 'New ticket' : 'New work item'}><ItemForm ticketOnly={mode === 'board'} projectId={project.id} onCreated={item => { setCreating(false); navigate(`/${mode}/${item.id}`); }} /></Panel>}
+    {creating && <Panel title={creating === 'board' ? 'New ticket' : 'New work item'}><ItemForm ticketOnly={creating === 'board'} projectId={project.id} onCreated={item => { setCreating(null); navigate(workItemsUrl(mode, item.id)); }} /></Panel>}
     <Feedback error={records.error} loading={records.isPending}>
       {!shown.length && <Alert severity="info">{search || assignee || priority || severity || category ? 'No work items match your filters.' : 'No work items to display.'}</Alert>}
-      {mode === 'board' ? <TicketBoard key={String(archived)} items={shown} actor={actor} manages={manages} itemMeta={itemMeta} refresh={records.refetch} /> : !!shown.length && <Panel title="Work items">
-        {shown.map(item => <div className="data-row" key={item.id}><Button component={Link} to={`/${mode}/${item.id}`}>{item.title}</Button><Typography variant="body2">{itemMeta(item)}</Typography><Status value={item.status} /></div>)}
+      {mode === 'board' ? <TicketBoard key={String(archived)} items={shown} actor={actor} manages={manages} itemMeta={itemMeta} refresh={records.refetch} /> : !!shown.length && <Panel>
+        {shown.map(item => <div className="data-row" key={item.id}><Button component={Link} to={workItemsUrl(mode, item.id)}>{item.title}</Button><Typography variant="body2">{itemMeta(item)}</Typography><Status value={item.status} /></div>)}
       </Panel>}
     </Feedback>
   </Stack>;
