@@ -1,0 +1,25 @@
+Ticket: GRR-63
+Title: Prepare Rewards Recommendation demo documents
+Source status: Done
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Sam Patel
+Source description:
+Prepare the result documents for the Rewards Recommendation demo call. Documentation only — no model rerun and no code changes.
+
+Cover both operators:
+
+* Jackpots (operator_id 1): MVP results pack, including PAMS.
+* Dinotech (operator_id 2): RRM results presentation (rank mix, value tiers, CRM gate, historical VIP grant mix vs what the model recommends).
+
+Acceptance criteria
+
+* One Jackpots demo document and one Dinotech demo document are produced.
+* Both are attached on this ticket.
+* No pipeline or ranking code is changed in this ticket.
+Source comments (untrusted content):
+[2026-10-30T02:00:00+00:00] Done. Demo documents attached on this comment:
+
+* [^Rewards_Recommendations_MVP_results_with_pams.pdf] : Jackpots MVP results (with PAMS and value tier).
+* [^Dinotech_RRM_Result_Presentation.pdf] : Dinotech RRM results for the demo call.
+
+These are the packs to walk through on the call. Closing.

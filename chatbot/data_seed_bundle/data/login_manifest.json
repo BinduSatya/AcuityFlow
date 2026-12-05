@@ -1,0 +1,168 @@
+{
+  "dataset_id": "jira-grr-phase2-demo-v1",
+  "former_manager_id": "0fa4b6eb-aae1-5534-9073-b115e37e72af",
+  "manager_handover_at": "2026-10-01T00:00:00+00:00",
+  "passwords_included": false,
+  "revoked_at": "2026-11-20T00:00:00+00:00",
+  "revoked_user_id": "c23cca9d-91a2-5c27-8f35-7f0efa019139",
+  "users": [
+    {
+      "department": null,
+      "display_name": "Alex Morgan",
+      "email": "admin@phase2.example.test",
+      "id": "507e3b7e-1c51-5467-bddf-cb7f53d811cf",
+      "projects": [],
+      "role": "ADMIN",
+      "synthetic": true
+    },
+    {
+      "department": "eng",
+      "display_name": "Priya Shah",
+      "email": "priya@phase2.example.test",
+      "id": "c6523d85-9e00-5575-9bdd-e749bd4f201f",
+      "projects": [
+        "A"
+      ],
+      "role": "MANAGER",
+      "synthetic": true
+    },
+    {
+      "department": "eng",
+      "display_name": "Daniel Lee",
+      "email": "daniel@phase2.example.test",
+      "id": "ea67c400-4406-5c8e-b7ca-ceedb1546b03",
+      "projects": [
+        "B"
+      ],
+      "role": "MANAGER",
+      "synthetic": true
+    },
+    {
+      "department": "eng",
+      "display_name": "Leena Kapoor",
+      "email": "leena@phase2.example.test",
+      "id": "0fa4b6eb-aae1-5534-9073-b115e37e72af",
+      "projects": [],
+      "role": "MANAGER",
+      "synthetic": true
+    },
+    {
+      "department": "eng",
+      "display_name": "Rahul Sharma",
+      "email": "rahul-sharma@phase2.example.test",
+      "id": "391d3398-ce3b-5ea6-ab77-ad7ab99d907c",
+      "projects": [
+        "A"
+      ],
+      "role": "EMPLOYEE",
+      "synthetic": true
+    },
+    {
+      "department": "eng",
+      "display_name": "Rahul Verma",
+      "email": "rahul-verma@phase2.example.test",
+      "id": "e52ee045-8617-5a11-9a16-e62b05861561",
+      "projects": [
+        "A"
+      ],
+      "role": "EMPLOYEE",
+      "synthetic": true
+    },
+    {
+      "department": "eng",
+      "display_name": "Mira Rao",
+      "email": "mira@phase2.example.test",
+      "id": "bf867a57-a152-52f7-86a3-07108b8f3405",
+      "projects": [
+        "A"
+      ],
+      "role": "EMPLOYEE",
+      "synthetic": true
+    },
+    {
+      "department": "eng",
+      "display_name": "Vikram Singh",
+      "email": "vikram@phase2.example.test",
+      "id": "28d232e6-e41c-54d0-97bb-e07d5ec53621",
+      "projects": [
+        "A"
+      ],
+      "role": "EMPLOYEE",
+      "synthetic": true
+    },
+    {
+      "department": "eng",
+      "display_name": "Rahul Nair",
+      "email": "rahul-nair@phase2.example.test",
+      "id": "0310973c-c4d5-5893-b5e2-660130e20c74",
+      "projects": [
+        "B"
+      ],
+      "role": "EMPLOYEE",
+      "synthetic": true
+    },
+    {
+      "department": "eng",
+      "display_name": "Leo Chen",
+      "email": "leo@phase2.example.test",
+      "id": "84815e97-baa9-5207-98a1-fc9fb6da8451",
+      "projects": [
+        "B"
+      ],
+      "role": "EMPLOYEE",
+      "synthetic": true
+    },
+    {
+      "department": "eng",
+      "display_name": "Taylor Kim",
+      "email": "taylor@phase2.example.test",
+      "id": "c37e2597-ba64-550b-88d4-ed6a0b9ea4b8",
+      "projects": [
+        "B"
+      ],
+      "role": "EMPLOYEE",
+      "synthetic": true
+    },
+    {
+      "department": "eng",
+      "display_name": "Jordan Wells",
+      "email": "jordan@phase2.example.test",
+      "id": "aee4cd65-ace0-5bb3-acfd-9cca0ce95e2b",
+      "projects": [
+        "B"
+      ],
+      "role": "EMPLOYEE",
+      "synthetic": true
+    },
+    {
+      "department": "eng",
+      "display_name": "Sam Patel",
+      "email": "sam@phase2.example.test",
+      "id": "f91933b2-e9f1-5aad-9382-92a953c8e306",
+      "projects": [
+        "A",
+        "B"
+      ],
+      "role": "EMPLOYEE",
+      "synthetic": true
+    },
+    {
+      "department": "ops",
+      "display_name": "Nisha Das",
+      "email": "no-project@phase2.example.test",
+      "id": "693f6863-2e20-5d85-84fe-ac4c5ba4173e",
+      "projects": [],
+      "role": "EMPLOYEE",
+      "synthetic": true
+    },
+    {
+      "department": "eng",
+      "display_name": "Arjun Mehta",
+      "email": "revoked@phase2.example.test",
+      "id": "c23cca9d-91a2-5c27-8f35-7f0efa019139",
+      "projects": [],
+      "role": "EMPLOYEE",
+      "synthetic": true
+    }
+  ]
+}

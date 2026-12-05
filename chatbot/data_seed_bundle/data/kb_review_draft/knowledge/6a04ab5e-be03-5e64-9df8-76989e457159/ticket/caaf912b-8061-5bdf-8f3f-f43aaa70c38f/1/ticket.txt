@@ -1,0 +1,39 @@
+Ticket: GRR-56
+Title: Operator-aware train/score and class/monetary policy from profile
+Source status: Done
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Vikram Singh
+Source description:
+*Context*
+Training and scoring still assume Jackpots classes and hard-coded feature table names. Classes with no label variance, such as Dinotech XP, must be skipped without failing the entire run.
+
+*Scope*
+Drive the feature-table FQN, {{train_classes}}, and {{monetary_types}} from the operator profile in the type-success / recommendations path. Skip classes with 0%/100% success or insufficient token-state variance, while allowing the remaining classes to continue.
+
+*Acceptance Criteria*
+
+* Training uses only the profile-defined {{train_classes}} (e.g. Dinotech can train on {{tokens + Bonus}}).
+* Classes with no usable label variance are skipped and logged, rather than failing the run when other classes remain.
+* {{monetary_types}} continues to control RG exclusion of monetary candidates.
+* {{--operator-id 1}} training/scoring completes successfully against the Jackpots feature tables.
+Source comments (untrusted content):
+[2026-10-14T02:09:00+00:00] Training and scoring now use each operator’s configuration from {{operator_profiles}} instead of hard-coded Jackpots values. The profile defines the *Fully Qualified Name (FQN)* of the feature table, {{train_classes}}, and {{monetary_types}}. Training is restricted to the configured reward classes, while {{monetary_types}} controls the exclusion of monetary rewards (such as Bonus) under RG rules.
+
+*Proof attached*
+
+# *Recommendation run log — Dinotech (*{{operator_id=2}}*)*
+
+Confirms that the recommendation pipeline loads configuration from {{operator_profiles}}, uses Dinotech’s feature table FQN, trains only the configured classes ({{tokens}}, {{token_booster}}, {{level_booster}}, and {{Bonus}}), and applies the RG monetary exclusion to Bonus. This verifies that the training and recommendation flow is operator-aware end-to-end.
+
+# {{operator_profiles}} *query — Jackpots and Dinotech*
+
+Confirms that each operator has its own project, feature dataset, feature table, {{train_classes}}, and {{monetary_types}} configuration.
+
+* *Jackpots:* Trains {{tokens}}, {{token_booster}}, {{Bonus}}, and {{xp}} using {{rewards_recommendation_JP}}.
+* *Dinotech:* Trains {{tokens}}, {{token_booster}}, {{level_booster}}, and {{Bonus}} using {{rewards_recommendation_elmst}}, excluding {{xp}}.
+
+
+
+!image-20261014-080629.png|width=421,alt="image-20261014-080629.png"!
+
+!image-20261014-080640.png|width=421,alt="image-20261014-080640.png"!

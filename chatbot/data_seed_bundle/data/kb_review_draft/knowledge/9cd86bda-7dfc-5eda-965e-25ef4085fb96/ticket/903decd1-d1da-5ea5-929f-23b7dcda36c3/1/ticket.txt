@@ -1,0 +1,40 @@
+Ticket: GRR-22
+Title: Review Jackpots tables and relationships against the solution design
+Source status: Done
+Demo project: GRR-DEMO-B
+Synthetic current assignee: Unassigned
+Source description:
+Review available Jackpots tables and their relationships to understand the underlying data model, identify relevant signals for the recommendation model, and validate data availability against the solution design.
+
+Scope:
+
+* Catalogue available tables, keys, and grain (player, session, reward, transaction, etc.).
+* Map table relationships (join keys, cardinality, freshness).
+* Identify candidate signals/features for the model.
+* Compare available fields against the solution design requirements and flag gaps.
+* Document assumptions and open questions
+
+*Acceptance criteria*
+
+* Key tables and relationships are documented (entities, keys, grain).
+* Candidate signals for the propensity model are listed with source tables.
+* Data availability is validated against the solution design and gaps are explicitly called out.
+* Open questions / assumptions are captured for follow-up
+Source comments (untrusted content):
+[2026-09-11T07:41:00+00:00] h2. Jackpots Data Model Review
+
+||*Item*||*Details*||
+|Reviewed source tables|Reviewed Jackpots-related source tables and assessed their relevance to the recommendation model and current solution design.|
+|Catalogued main source tables|Catalogued main source tables: intended purpose, join keys, data grain, and MVP priority. Covered player-level, transactional, engagement, reward, and reward-history data.|
+|Mapped relationships|Mapped proposed relationships between source and derived feature/label tables. The main integration point is {{playerId}}, with player-level features consolidated into a single {{player_features}} table and reward-level details in {{reward_events_labeled}}.|
+|Candidate signals|Identified candidate signals for the propensity models, including:
+* Player profile and eligibility information
+* Responsible gaming and recommendation-gate indicators
+* Lifetime and recent monetary activity
+* Betting, deposit, withdrawal, and sport vs. casino activity
+* XP, rank, token balance, shop activity, and mission engagement
+* Reward type, amount, source, activation, status, and outcome|
+|Derived tables reviewed|Reviewed proposed derived tables — {{player_profile_features}}, {{player_value_features}}, {{player_activity_rollups}}, {{player_engagement_features}}, {{player_features}}, and {{reward_events_labeled}} — to validate support for model training and scoring.|
+|Field comparison vs. design|Compared available fields and proposed feature groups against design requirements. Tables that were redundant, too granular for the MVP, or not required were marked lower priority or excluded from the initial scope.|
+|Assumptions & open questions|Documented assumptions, potential data gaps, and open questions for clarification, including source freshness, latest-record selection, JSON-based join fields, and availability of more granular reward/bonus information.|
+|Attached workbook|The attached Excel workbook contains the source-table audit, candidate feature list, reward-label structure, and proposed derived-table design. [^Table Audit.xlsx]|

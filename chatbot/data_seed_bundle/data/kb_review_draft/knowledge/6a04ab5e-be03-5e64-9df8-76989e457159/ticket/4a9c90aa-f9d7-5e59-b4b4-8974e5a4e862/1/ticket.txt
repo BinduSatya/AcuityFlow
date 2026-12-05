@@ -1,0 +1,32 @@
+Ticket: GRR-62
+Title: Dinotech RRM results & model overview
+Source status: Done
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Sam Patel
+Source description:
+h2. Context
+
+Prepare and deliver a comprehensive overview of the *Dinotech Reward Recommendations Model* for Andres. Explain the end-to-end approach, including label definitions, model training, scoring, ranking, and serve-time gates. Document the Dinotech training data and configured {{train_classes}}, along with the results from the scored model run.
+
+h2. Acceptance Criteria
+
+* *Model approach:* Explain label definitions, training methodology, scoring, ranking, and eligibility gates.
+* *Dinotech training data:* Document the source data, relevant features, reward types, and configured {{train_classes}}.
+* *Scored-run results:* Present overall, CRM-eligible, and value-tier rank distributions using charts and tables, with key observations.
+* *Ranking and serve policy:* Explain the relevant {{operator_profiles}} configuration, including value-tier thresholds, ranking scores, Bonus eligibility gates, and token blend weightage.
+Source comments (untrusted content):
+[2026-10-28T05:43:00+00:00] [^Dinotech_RRM_Result_Analysis.pdf]
+
+h2. Dinotech reward recommendation overview and results
+
+Completed the Dinotech reward recommendation overview and results document.
+
+The note explains our Dinotech approach — training classes (Tokens, Token Booster, Level Booster, Bonus), the token four-state label (~52.7% used within 14 days), scoring/ranking including CRM and operator_profiles value-tier policy — and the scored run outcomes.
+
+{adf:display=block}
+{"type":"table","attrs":{"isNumberColumnEnabled":false,"layout":"default","displayMode":"default","localId":"[IDENTIFIER REDACTED]"},"content":[{"type":"tableRow","attrs":{"localId":"a6c0510c0578"},"content":[{"type":"tableHeader","attrs":{"localId":"2731bbfd7277","valign":"top"},"content":[{"type":"paragraph","content":[{"type":"text","text":"Metric","marks":[{"type":"strong"}]}],"attrs":{"localId":"04600a35a562"}}]},{"type":"tableHeader","attrs":{"localId":"f44f5d210419","valign":"top"},"content":[{"type":"paragraph","content":[{"type":"text","text":"Value","marks":[{"type":"strong"}]}],"attrs":{"localId":"d1626608c19c"}}]},{"type":"tableHeader","attrs":{"localId":"8450054f6feb","valign":"top"},"content":[{"type":"paragraph","content":[{"type":"text","text":"Details","marks":[{"type":"strong"}]}],"attrs":{"localId":"a96613ce73c2"}}]}]},{"type":"tableRow","attrs":{"localId":"8f7399a81c07"},"content":[{"type":"tableCell","attrs":{"localId":"e54af47dec7a","valign":"top"},"content":[{"type":"paragraph","content":[{"type":"text","text":"Players scored"}],"attrs":{"localId":"a08f1378eecb"}}]},{"type":"tableCell","attrs":{"localId":"3f87d85d868e","valign":"top"},"content":[{"type":"paragraph","content":[{"type":"text","text":"83,544"}],"attrs":{"localId":"21a55ceba4bb"}}]},{"type":"tableCell","attrs":{"localId":"c403d259d58f","valign":"top"},"content":[{"type":"paragraph","attrs":{"localId":"e3674a23d1ed"}}]}]},{"type":"tableRow","attrs":{"localId":"33370e63e720"},"content":[{"type":"tableCell","attrs":{"localId":"263bd4d6235f","valign":"top"},"content":[{"type":"paragraph","content":[{"type":"text","text":"Overall Rank #1"}],"attrs":{"localId":"bcb915c138a8"}}]},{"type":"tableCell","attrs":{"localId":"34fefcdd9a93","valign":"top"},"content":[{"type":"paragraph","content":[{"type":"text","text":"Tokens 51.9% (43,357)"}],"attrs":{"localId":"4c43f43365b2"}}]},{"type":"tableCell","attrs":{"localId":"0162d44c714a","valign":"top"},"content":[{"type":"paragraph","content":[{"type":"text","text":"Bonus 43.1% (36,013); boosters mainly occupy ranks 3–4"}],"attrs":{"localId":"56cb71de2c36"}}]}]},{"type":"tableRow","attrs":{"localId":"b989769e11ec"},"content":[{"type":"tableCell","attrs":{"localId":"0e65212a2fc8","valign":"top"},"content":[{"type":"paragraph","content":[{"type":"text","text":"CRM eligibility"}],"attrs":{"localId":"d4c5e6e95f8f"}}]},{"type":"tableCell","attrs":{"localId":"863371cf1601","valign":"top"},"content":[{"type":"paragraph","content":[{"type":"text","text":"71.6% eligible (59,813)"}],"attrs":{"localId":"27e03418a3cc"}}]},{"type":"tableCell","attrs":{"localId":"5ba680c9908c","valign":"top"},"content":[{"type":"paragraph","content":[{"type":"text","text":"28.4% CRM blocked (23,731)"}],"attrs":{"localId":"d66f36c502b2"}}]}]},{"type":"tableRow","attrs":{"localId":"d1f57a6d234e"},"content":[{"type":"tableCell","attrs":{"localId":"f226f02e7d6f","valign":"top"},"content":[{"type":"paragraph","content":[{"type":"text","text":"When Bonus allowed"}],"attrs":{"localId":"e8162a423dd5"}}]},{"type":"tableCell","attrs":{"localId":"70ab089e7574","valign":"top"},"content":[{"type":"paragraph","content":[{"type":"text","text":"Bonus Rank #1 for 60.2% of eligible players"}],"attrs":{"localId":"a77393c886d0"}}]},{"type":"tableCell","attrs":{"localId":"3ee9b973af28","valign":"top"},"content":[{"type":"paragraph","attrs":{"localId":"0b4c6e16b123"}}]}]},{"type":"tableRow","attrs":{"localId":"1532e8d7bc33"},"content":[{"type":"tableCell","attrs":{"localId":"d422cbe99acd","valign":"top"},"content":[{"type":"paragraph","content":[{"type":"text","text":"When Bonus blocked"}],"attrs":{"localId":"7bc249789b87"}}]},{"type":"tableCell","attrs":{"localId":"1b57de44c355","valign":"top"},"content":[{"type":"paragraph","content":[{"type":"text","text":"Tokens Rank #1 at 85.4%"}],"attrs":{"localId":"148bc801c861"}}]},{"type":"tableCell","attrs":{"localId":"f89ebb48157c","valign":"top"},"content":[{"type":"paragraph","attrs":{"localId":"44b55a7228d2"}}]}]},{"type":"tableRow","attrs":{"localId":"d5869e55c972"},"content":[{"type":"tableCell","attrs":{"localId":"8bd1e862cf52","valign":"top"},"content":[{"type":"paragraph","content":[{"type":"text","text":"Value tier distribution"}],"attrs":{"localId":"398931cbdc9d"}}]},{"type":"tableCell","attrs":{"localId":"497031f08a83","valign":"top"},"content":[{"type":"paragraph","content":[{"type":"text","text":"Mostly Standard (92.5%)"}],"attrs":{"localId":"453d1eb8e8c7"}}]},{"type":"tableCell","attrs":{"localId":"ac8c32b8bbc7","valign":"top"},"content":[{"type":"paragraph","content":[{"type":"text","text":"Platinum and Gold remain Tokens-led at Rank #1 (78.5% and 63.6%)"}],"attrs":{"localId":"c0b30121487c"}}]}]}]}
+{adf}
+
+{panel:bgColor=#deebff}
+The PDF is attached.
+{panel}

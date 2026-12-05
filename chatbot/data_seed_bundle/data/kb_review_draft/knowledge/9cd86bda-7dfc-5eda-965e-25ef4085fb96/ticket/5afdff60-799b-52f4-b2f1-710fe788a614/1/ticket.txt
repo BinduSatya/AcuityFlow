@@ -1,0 +1,26 @@
+Ticket: GRR-34
+Title: Internal team review of the draft feature list
+Source status: Done
+Demo project: GRR-DEMO-B
+Synthetic current assignee: Jordan Wells
+Source description:
+*Description*
+
+Run an internal team review of the draft feature list to identify additions or removals before the list is refined and later finalized.
+
+*Scope:*
+
+* Circulate the draft feature list to the internal team.
+* Capture requested additions, removals, and grouping/window changes.
+* Record initial feedback on bonus statuses for later incorporation (final Bonus/Cash lifecycle confirmation remains open).
+* Feed agreed changes into the refined feature list and feature engineering.
+
+*Acceptance criteria*
+
+* Internal review of the draft feature list has taken place.
+* Additions and removals are captured.
+* Feedback is available for the next feature-list refinement.
+Source comments (untrusted content):
+[2026-09-11T08:51:00+00:00] Internal team review of the draft feature list held to identify additions or removals. Feedback will be incorporated into a refined/expanded list in the following week.
+After their feedback we have implemented some changes, e.g. it was suggested to make age groups instead of using raw ages.
+Here is the sheet with [features|[URL REDACTED]].

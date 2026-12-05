@@ -1,0 +1,30 @@
+Ticket: GRR-74
+Title: Document Jackpots and Dinotech value-tier mixes for all method × metric combinations
+Source status: Done
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Mira Rao
+Source description:
+Value tier is now configurable per operator:
+
+* method: percentile or range
+* metric: ggr_90d or turnover_90d (turnover_90d reads user_dna.real_money_turnover_90d)
+
+Record the player-level Platinum / Gold / Silver / Standard counts and shares for every combination, for Jackpots and Dinotech, in a sheet. Attach the sheet on this ticket.
+
+
+_Cutoffs used in these runs:_
+
+* percentile: platinum 0.99, gold 0.95, silver 0.80
+* range: platinum 10000, gold 5000, silver 1000
+
+*Acceptance criteria*
+
+* Sheet covers both operators and all four combinations.
+* Each row has operator, method, metric, cutoffs, player counts, and shares.
+* Sheet is attached here.
+Source comments (untrusted content):
+[2026-11-10T07:18:00+00:00] Documented value tier distribution for all 4 possibilities for both Jackpots and Dinotech, here are the results documented.
+
+[^value_tiers_distributions.csv]
+
+

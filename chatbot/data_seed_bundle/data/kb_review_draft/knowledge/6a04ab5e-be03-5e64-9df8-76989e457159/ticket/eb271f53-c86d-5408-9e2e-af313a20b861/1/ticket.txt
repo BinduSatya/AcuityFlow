@@ -1,0 +1,52 @@
+Ticket: GRR-69
+Title: Serve unlabeled players the catalog order
+Source status: Done
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Vikram Singh
+Source description:
+h3. Context
+
+Only players with labelled grants can be scored by the model. Players without labelled grants, including brand-new players, previously had no clear serving path once the operator gate passed. These players need the cyclic catalogue so every player receives a ranked reward list.
+
+h3. Acceptance Criteria
+
+* The full player universe is loaded from the operator's player table.
+* When the operator gate has passed:
+** Labelled players follow the model path.
+** All other players follow the catalogue path.
+* Catalogue follows {{reward_policy}} ranks, advances when a reward streak reaches or exceeds its cap, and wraps around. {{CRM_BLOCKED}} players have monetary reward types removed.
+* Serve rows identify {{candidateSet}} as either {{labeled_players}} or {{catalog}}.
+* When the operator gate has not passed, all players are served from the catalogue and model training is skipped.
+Source comments (untrusted content):
+[2026-11-10T11:48:00+00:00] QUERY 1:
+
+{noformat}SELECT
+  playerId,
+  recommendedReward,
+  rgGate,
+  candidateSet,
+  notes
+FROM `jackpots-387223.rewards_recommendation_JP.player_reward_recommendations`
+WHERE candidateSet = 'catalog'
+  AND rank = 1
+ORDER BY builtAt DESC
+LIMIT 1000;{noformat}
+
+
+
+Served the full player universe with a clear path for players the model cannot score.
+
+*Approach*
+
+* Load every player from the operator player table (with CRM RG gate).
+* Check the operator gate ({{outcome_target}}). When it has passed: labelled players take the model path; everyone else (including brand-new / unlabelled players) takes the cyclic catalogue. When it has not passed: skip training and serve everyone from the catalogue.
+* Catalogue follows {{reward_policy}} ranks, starts from the player’s latest given reward, advances when the streak reaches that class’s cap, and wraps. {{CRM_BLOCKED}} players have monetary types removed.
+* Serve rows are tagged {{candidateSet = labeled_players}} or {{candidateSet = catalog}}.
+
+*Evidence attached* (Jackpots serve table {{jackpots-387223.rewards_recommendation_JP.player_reward_recommendations}})
+
+# Rank-1 sample with both paths: {{candidateSet=catalog}} / {{scoreType=catalog}}, and {{candidateSet=labeled_players}} / {{scoreType=lift}} — labelled players stay on the model; unlabelled players still get a recommendation via the catalogue.
+
+!image-20261110-174936.png|width=447,alt="image-20261110-174936.png"!
+
+!Screenshot 2026-11-12 125914-20261112-072914.png|width=291,alt="Screenshot 2026-11-12 125914-20261112-072914.png"!

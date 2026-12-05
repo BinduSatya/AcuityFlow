@@ -1,0 +1,46 @@
+Ticket: GRR-60
+Title: Tipico operator profile and dual-client bootstrap
+Source status: Done
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Mira Rao
+Source description:
+h3. Context
+
+Tipico is the next operator after Dinotech. EDA and label work define what can be trained on, but the pipeline still needs Tipico registered in control before it can run.
+
+h3. Acceptance criteria
+
+* Tipico has a stable {{operator_id}} in {{control.operator_profiles}} (for example, {{3}}).
+* The Tipico profile has the required fields populated from EDA outcomes:
+** {{project_id}}
+** source / feature / dna datasets
+** features / serve tables
+** location
+** {{config_file_location}} ({{Tipico SA}})
+** {{train_classes}}
+** {{monetary_types}}
+** {{pam_enabled}}
+** {{pam_table}}
+* {{--operator-id 3}} loads the Tipico profile.
+* {{--operator-id 3}} uses the correct:
+** project
+** {{feature_dataset}}
+** {{train_classes}}
+** {{monetary_types}}
+** PAM flags
+* The pipeline creates CONTROL and OPERATOR clients against the correct projects.
+* Missing Tipico profile or empty {{config_file_location}} exits with a clear error.
+* The pipeline fails fast if the profile or credentials are missing or invalid.
+Source comments (untrusted content):
+[2026-11-03T05:19:00+00:00] [~accountid:61604f8c2f6aed0068d410cc]  [~accountid:[IDENTIFIER REDACTED]]  As discussed earlier, it was mentioned that Tipico needs to comply with data regulations specific to its region and that a separate compute environment suitable for Tipico would be provisioned.
+
+As Tipico will be our next focus for rewards recommendation model training, could you please help us with provisioning the required compute environment so we can proceed with the model training?
+[2026-11-04T15:34:00+00:00] Hi[~accountid:[IDENTIFIER REDACTED]], Leo created a task for DevOps to work on this topic.
+[2026-11-11T06:51:00+00:00] Registered Tipico in control and wired dual-client bootstrap so Tipico runs load the right profile and projects.
+
+* Tipico is {{operator_id=3}} in {{jackpots-387223.rewards_recommendation_JP.operator_profiles}}.
+* {{--operator-id 3}} loads that row and uses Tipico project, feature dataset, train classes, monetary types, and PAM flags.
+* Recommend/feature jobs create CONTROL (Jackpots control) + OPERATOR (Tipico) clients from the profile SA path.
+* Missing Tipico profile or empty/invalid {{config_file_location}} fails fast with a clear error
+
+!image-20261111-125250.png|width=462,alt="image-20261111-125250.png"!

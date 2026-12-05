@@ -1,0 +1,43 @@
+Ticket: GRR-46
+Title: Make Recommendation Pipeline Operator-Configurable
+Source status: Done
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Mira Rao
+Source description:
+h3. Context
+
+The recommendation pipeline currently contains Jackpots-specific paths and configuration across feature generation, SQL, and Python code.
+
+With {{operator_profiles}} available as the control plane, the pipeline should become operator-configurable. The same codebase should be able to select an operator, load its profile, resolve all operator-specific inputs and policies, execute the feature → train → score workflow, and persist outputs using {{operator_id}} and {{run_id}}.
+
+*Acceptance Criteria*
+
+* Pipeline accepts/selects an {{operator_id}} and loads the corresponding record from {{operator_profiles}}.
+* Feature-generation and ML steps resolve operator-specific configuration from the profile, including:
+** {{source_dataset}}
+** {{feature_dataset}}
+** {{dna_dataset}}
+** Features table
+** Serve table
+** Other configured source/output tables
+* No Jackpots-specific GCP project, dataset, or table paths remain hardcoded in the shared pipeline where they should be profile-driven.
+* Raw operator {{reward_types}} are mapped in Python to the corresponding model classes.
+* {{train_classes}} determines the classes used for model training.
+* {{monetary_types}} controls monetary-reward-specific behavior where applicable.
+* PAM-related behavior is controlled by the operator’s PAM configuration.
+* A unique {{run_id}} is generated for each pipeline execution.
+* On successful completion:
+** A {{model_runs}} record is appended.
+** A corresponding {{model_run_metrics}} record is appended.
+** Recommendation results are appended to {{rewards_recommendations_results}}.
+** The operator’s existing serve table is truncated and repopulated with the latest recommendations.
+Source comments (untrusted content):
+[2026-10-14T02:18:00+00:00] !image-20261014-081808.png|width=437,alt="image-20261014-081808.png"!
+
+!image-20261014-081840.png|width=437,alt="image-20261014-081840.png"!
+
+The shared pipeline now accepts {{--operator-id}} and loads that operator's configuration from {{operator_profiles}} for feature generation, training, scoring, and persistence. Operator-specific paths (project, source, feature and DNA datasets, feature and serve tables) and policies ({{train_classes}}, {{monetary_types}}, and PAM settings) come from the profile, removing hard-coded Jackpots dependencies.
+
+Each run generates a unique {{run_id}}. On success, the pipeline appends records to {{model_runs}}, {{model_run_metrics}}, and {{rewards_recommendations_results}}, and refreshes the operator’s serve table with the latest recommendations.
+
+*Verification:* Completed the Dinotech run ({{operator_id=2}}, {{run_id=20261014_071942}}), confirming the correct operator profile, reward classes, and feature table fully qualified name (FQN) were loaded.

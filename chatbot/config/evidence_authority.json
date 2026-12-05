@@ -1,0 +1,16 @@
+{
+  "ticket_count": {"primary_source": "postgresql", "fallback": null},
+  "current_ticket_status": {"primary_source": "postgresql", "fallback": null},
+  "current_employee_assignments": {"primary_source": "postgresql", "fallback": null},
+  "sprint_membership": {"primary_source": "postgresql", "fallback": null},
+  "effort_allocation": {"primary_source": "postgresql", "fallback": null, "requires_defined_metric": true},
+  "historical_status": {"primary_source": "postgresql_history", "fallback": null, "available": false},
+  "ticket_description": {"primary_source": "knowledge_base", "fallback": "canonical_ticket_record"},
+  "ticket_comments": {"primary_source": "knowledge_base", "fallback": "canonical_ticket_record"},
+  "blocker_explanation": {"primary_source": "documented_evidence", "fallback": null, "allow_inference": false},
+  "employee_identity": {"primary_source": "demo_session", "fallback": null},
+  "previous_conversation": {"primary_source": "agentcore_memory", "fallback": null},
+  "application_capabilities": {"primary_source": "capability_registry", "fallback": null},
+  "metric_definitions": {"primary_source": "semantic_catalog", "fallback": null},
+  "access_permissions": {"primary_source": "authorization_service", "fallback": null}
+}

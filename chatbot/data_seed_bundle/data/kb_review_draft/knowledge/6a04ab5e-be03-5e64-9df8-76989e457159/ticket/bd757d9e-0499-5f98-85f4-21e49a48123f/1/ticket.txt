@@ -1,0 +1,27 @@
+Ticket: GRR-76
+Title: Tipico operator readiness - labelled outcomes to pass the gate
+Source status: Done
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Mira Rao
+Source description:
+*Context*
+Only operators that pass the readiness gate can train and score labelled players. Tipico is still below that bar: each train class ({{bonus}}, {{mini_game}}) must reach its {{outcome_target}} (currently 2000) with both result classes present. Until then Tipico stays on the catalogue-only path, {{recommended_catalogue_order}} stays null, and labelled players are never model-scored. Tipico needs enough labelled outcomes—or realistic Tipico-specific targets—so the gate can pass and the dual serve path can start.
+
+*Acceptance Criteria*
+
+* Current labelled counts for Tipico {{bonus}} and {{mini_game}} are confirmed (success / fail, and totals vs {{outcome_target}}).
+* Tipico either accumulates enough labelled grants to meet the existing targets, or {{outcome_target}} is set to Tipico-specific values that match realistic volume.
+* After the gate passes, a Tipico recommend run trains successfully.
+* After the gate passes, {{operator_profiles.recommended_catalogue_order}} for Tipico is populated.
+* After the gate passes, Tipico serve output includes both {{candidateSet=labeled_players}} and {{candidateSet=catalog}}.
+Source comments (untrusted content):
+[2026-11-19T00:37:00+00:00] Tipico operator readiness gate is confirmed and this ticket can be closed.
+
+Labelled outcomes vs {{outcome_target}} 2000 (both result classes present):
+
+* bonus: 1,108,133 labelled (success 13,556 / fail 1,094,577)
+* mini_game: 517,508 labelled (success 404,948 / fail 112,560)
+
+Both classes clear the gate by a wide margin, so Tipico no longer needs Tipico-specific lower targets. Operator profile reflects a passed gate: {{train_classes=bonus,mini_game}}, {{outcome_target}} kept at 2000, and {{recommended_catalogue_order}} populated ({{mini_game}}→1, {{bonus}}→2).
+
+As per Andres guidance,  we are not going ahead with Tipico model training for now.

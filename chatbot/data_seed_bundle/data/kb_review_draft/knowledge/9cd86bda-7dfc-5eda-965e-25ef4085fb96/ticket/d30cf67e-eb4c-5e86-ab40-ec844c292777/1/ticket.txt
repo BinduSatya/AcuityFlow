@@ -1,0 +1,53 @@
+Ticket: GRR-96
+Title: [BE] Blend the Expert Prior into NBA scores
+Source status: To Do
+Demo project: GRR-DEMO-B
+Synthetic current assignee: Unassigned
+Source description:
+h3. Context & Summary
+
+A new brand must score every Play before it has local evidence. The Expert Prior is a deterministic, versioned function, and it blends with the learned score by how many final labels the brand has. Estimated pull requests: 1.
+
+h3. Parent Epic
+
+GRR-91 — Deliver the Next Best Action scoring model [v1]
+
+h3. In-Scope
+
+* For each Play except {{REST-00}}, implement the Product-authored rules as a deterministic function: base lift, prior response rate, and ordered {{IF DNA or Action Ledger condition THEN lift adjustment}} rules.
+* Clamp the player’s prior lift to [−0.10, +0.10]. Rules on Pillar 6 and on the Black-Hat Core Drive score can only lower the lift of a monetisation-bearing Play.
+* Blend with {{w = n / (n + k)}}, {{k}} default 200, calibrated in the build. Outcome Score = {{w × learned + (1 − w) × (Rest Score + prior lift)}}, clamped to [0, 1]. Response Score = {{w × learned + (1 − w) × prior response rate}}.
+* Keep the Rest Score equal to the learned Rest value, including when {{w}} is 0.
+* Write {{prior_weight}} as {{1 − w}}. A rule-set change applies on the next build and is recorded in {{library_version}}.
+* A brand with zero labelled deliveries scores at {{w = 0}}.
+
+h3. Out-of-Scope
+
+* Training the learned scores.
+* Authoring or editing the rule text. Product owns the rules.
+* Putting operator data inside the rule set.
+* Evidence Grade labels. The ranking story writes those.
+
+h3. Acceptance Criteria
+
+{noformat}Given a Play with n final-labelled deliveries at the brand and k = 200
+When blending runs
+Then w = n / (n + 200)
+And the Outcome Score equals w times the learned score plus (1 − w) times (Rest Score + prior lift), clamped to 0–1
+And prior_weight equals 1 − w
+
+Given a brand with zero labelled deliveries of a Play
+When blending runs
+Then w = 0
+And the Outcome Score equals the Rest Score plus the Expert Prior lift
+
+Given a Pillar 6 rule or a Black-Hat Core Drive rule matches a monetisation-bearing Play
+When the prior lift is computed
+Then the adjustment is zero or negative
+And the result stays inside −0.10 to +0.10
+
+Given REST-00
+When blending runs
+Then the Rest Score is the learned value
+And no Expert Prior blend is applied to REST-00{noformat}
+Source comments (untrusted content):

@@ -1,0 +1,37 @@
+Ticket: GRR-86
+Title: Improve consecutive-grant streak and reward-class matching for caps and catalogue serving
+Source status: Done
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Mira Rao
+Source description:
+*Context*
+The recommend pipeline uses {{mvpRewardClass}} for operator readiness, alternative-grant counts, and consecutive streaks that drive caps and catalogue serving. To keep those controls accurate as operators mix casing and grant types outside {{train_classes}}, this improvement strengthens class matching and streak construction so they reflect the player’s real given-reward history.
+
+What improves
+
+*Consistent reward-class matching*
+Reward classes are matched case-insensitively and canonicalized to one lowercase name end-to-end (e.g. {{bonus}} / {{Bonus}} / {{BONUS}} → {{bonus}}), so readiness, alternative counts, training, and serving all use the same class identity.
+
+*Full-history consecutive streaks*
+{{load_grant_streaks}} builds streaks from the player’s actual given-reward sequence—not only {{train_classes}}. Non-trained grants (e.g. {{mini_game}}) still break a streak, so caps and catalogue rotation follow real consecutive behaviour. Given statuses remain {{granted}} / {{completed}} / {{in_progress}}; null/blank classes are dropped; history is ordered by {{rewardCreatedAt DESC}}, then {{rewardId DESC}} for stable ties.
+
+*Policy caps unchanged in intent*
+Consecutive caps still apply only when the latest type has a configured {{reward_policy}} cap. Non-trained types break streaks but do not need their own model-cap policy. Catalogue and model paths both use the improved streak logic.
+
+Acceptance criteria
+
+* Readiness, alternative-count, and related SQL match reward classes case-insensitively via {{LOWER(mvpRewardClass)}} (or equivalent)
+* Pandas canonicalizes reward classes consistently across train/serve paths
+* {{load_grant_streaks}} includes all given reward classes (not only {{train_classes}})
+* Only {{granted}} / {{completed}} / {{in_progress}} grants are used; null/blank classes are excluded
+* History order is {{rewardCreatedAt DESC}}, {{rewardId DESC}} on ties
+* Spot-check: {{tokens → mini_game → tokens}} → {{latest_type=tokens}}, {{streak_n=1}} when {{mini_game}} is not trained
+* Caps apply only to types with configured policy caps; non-trained grants correctly break trained-type streaks
+Source comments (untrusted content):
+[2026-11-26T01:05:00+00:00] Completed improvements to reward-class matching and consecutive-grant streak logic used for caps and catalogue serving.
+
+*What changed*
+
+* Reward classes are now matched case-insensitively and normalized to lowercase end-to-end ({{Bonus}} / {{BONUS}} → {{bonus}}), so readiness, alternative counts, training, and serving all use the same class name.
+* {{load_grant_streaks}} now builds streaks from the player’s full given-reward history, not only {{train_classes}}. Non-trained grants (e.g. {{mini_game}}) still break a streak, so caps and catalogue rotation follow real consecutive behaviour.
+* Only {{granted}} / {{completed}} / {{in_progress}} grants are used; null/blank classes are dropped. History is ordered by {{rewardCreatedAt DESC}}, then {{rewardId DESC}} for stable ties.

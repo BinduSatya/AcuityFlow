@@ -1,0 +1,35 @@
+Ticket: GRR-53
+Title: Try customizations on the Dinotech model
+Source status: Done
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Mira Rao
+Source description:
+*Context*
+
+Depends on the base-model analysis. The repo already supports {{scoreP}} and Bonus shrink. Improve on the {{scoreRaw}} base by trying those, the Jackpots treatments, and any new ideas from the analysis, and record what each one did.
+
+Scope
+
+On {{--operator-id 2}} only, compare each customization to the {{scoreRaw}} base (holdout metrics and rank mix):
+
+* {{scoreP}} (isotonic P)
+* Bonus shrink
+* Lift ranking
+* Tier policy (Platinum/Gold by {{scoreRaw}}, others by lift)
+* Token 4-state nudge
+* Bonus high-value gate
+* Any new ideas from the analysis
+
+Document what was tried, the result, and what to keep. Do not change {{--operator-id 1}} scoring.
+
+Acceptance criteria
+
+* Each customization is run on Dinotech and compared to the {{scoreRaw}} base.
+* Results are documented, including which ones to keep and which to drop.
+* {{--operator-id 1}} still uses the existing Jackpots ranking.
+Source comments (untrusted content):
+[2026-10-13T07:48:00+00:00] We tried different customizations of the model, and documented the results in details in the document below. The document also contains the Jackpots run result that we did after making all the changes for dinotech.
+
+[^Dinotech_Model_Customizations.pdf]
+
+

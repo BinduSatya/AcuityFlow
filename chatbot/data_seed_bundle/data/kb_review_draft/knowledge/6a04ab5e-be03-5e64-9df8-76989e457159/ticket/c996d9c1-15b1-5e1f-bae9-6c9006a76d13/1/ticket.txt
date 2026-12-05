@@ -1,0 +1,16 @@
+Ticket: GRR-77
+Title: Document Tipico reward recommendation model results
+Source status: Withdraw
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Vikram Singh
+Source description:
+*Context*
+Tipico ({{operator_id=3}}) needs a short results document covering readiness, serve path (catalogue vs model), and Tipico-specific config ({{bonus}} / {{mini_game}}, no PAM). This mirrors the existing Dinotech result docs so Tipico runs are reviewable from one place.
+
+Acceptance Criteria
+
+* Tipico run used for the doc is recorded (run id / date, gate status).
+* Doc includes config: {{train_classes}}, {{reward_policy}}, {{outcome_target}}, gate status, and {{recommended_catalogue_order}} (null or populated).
+* Doc includes serve coverage and {{candidateSet}} mix.
+* Doc includes rank-1 / reward mix, plus brief catalogue-cycle and RG checks.
+Source comments (untrusted content):

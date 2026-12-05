@@ -1,0 +1,65 @@
+{
+  "application_name": "AcuityFlow",
+  "capabilities": [
+    {
+      "id": "ticket_explanation",
+      "description": "Explain ticket details and requirements from authorized project evidence",
+      "agent": "knowledge_agent",
+      "enabled": true
+    },
+    {
+      "id": "blocker_analysis",
+      "description": "Explain documented ticket blockers and dependencies",
+      "agent": "knowledge_agent",
+      "enabled": true
+    },
+    {
+      "id": "sprint_summary",
+      "description": "Summarize sprint activities using recorded project evidence",
+      "agent": "knowledge_agent",
+      "enabled": true
+    },
+    {
+      "id": "employee_contributions",
+      "description": "Summarize recorded employee contributions within authorized project scope",
+      "agent": "knowledge_agent",
+      "enabled": true
+    },
+    {
+      "id": "general_conversation",
+      "description": "Respond to greetings and general conversational messages",
+      "agent": "conversation_agent",
+      "enabled": true
+    },
+    {
+      "id": "domain_concept_explanation",
+      "description": "Explain general project and software delivery concepts without asserting AcuityFlow project facts",
+      "agent": "conversation_agent",
+      "enabled": true
+    },
+    {
+      "id": "response_transformation",
+      "description": "Summarize, shorten, or reformat supplied conversation content without adding facts",
+      "agent": "conversation_agent",
+      "enabled": true
+    },
+    {
+      "id": "sprint_analytics",
+      "description": "Query current delivery counts, statuses and workload from authorized PostgreSQL projects; historical completion, carryover and unknown effort require unavailable data",
+      "agent": "analytics_agent",
+      "enabled": true
+    },
+    {
+      "id": "structured_people_questions",
+      "description": "Check authorized structured people facts; direct reporting lines and direct-report counts are unavailable because the seed has no manager-to-employee relationship",
+      "agent": "analytics_agent",
+      "enabled": true
+    },
+    {
+      "id": "create_ticket",
+      "description": "Create new Jira or project tickets",
+      "agent": null,
+      "enabled": false
+    }
+  ]
+}

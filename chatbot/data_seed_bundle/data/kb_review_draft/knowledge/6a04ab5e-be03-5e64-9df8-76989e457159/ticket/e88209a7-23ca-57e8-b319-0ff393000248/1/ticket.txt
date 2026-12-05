@@ -1,0 +1,17 @@
+Ticket: GRR-79
+Title: Populate Tipico feature tables and confirm the build works
+Source status: Done
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Rahul Verma
+Source description:
+Build Tipico reward-model features (operator_id 3) and confirm the pipeline runs cleanly.
+
+Check that rmf_* intermediates and reward_model_features are created, jobs finish without error, and row/player counts look sane (spine grain, value_tier filled, no empty required tables).
+
+*Acceptance criteria*
+
+* Feature build for operator_id 3 completes.
+Source comments (untrusted content):
+[2026-11-18T00:37:00+00:00] The intermediate features tables as well as the final feature table is populated for Tipico. Attaching the screenshot from final feature table.
+
+!image-20261118-063627.png|width=973,alt="image-20261118-063627.png"!

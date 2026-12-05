@@ -1,0 +1,42 @@
+Ticket: GRR-28
+Title: Finalize table-join strategy for a consolidated model-ready Jackpots dataset
+Source status: Done
+Demo project: GRR-DEMO-B
+Synthetic current assignee: Leo Chen
+Source description:
+Finalize the approach for joining relevant Jackpots tables to construct a consolidated, model-ready dataset for feature engineering and model training.
+
+Scope:
+
+* Confirm join keys, cardinality, and grain of the output table (player-level vs player-reward-level).
+* Define join types and handling of unmatched records.
+* Align the as-of / point-in-time join so features do not use future information.
+* Specify how reward outcomes attach to the feature snapshot for training.
+
+*Acceptance criteria*
+
+* Join spec exists (tables, keys, grain, join type).
+* Output grain of the model-ready dataset is explicitly stated.
+* Point-in-time / leakage-safe join rules are defined.
+Source comments (untrusted content):
+[2026-09-15T03:24:00+00:00] h2. Summary
+
+Completed the initial join-strategy specification for the consolidated Jackpots model-ready dataset.
+
+h3. Core approach
+
+Organized around a reward-level spine using rewardId and playerId as primary keys. Player snapshots and daily, game, prior-reward, and engagement rollups are defined as separate modeling components.
+
+h3. Specification details
+
+Documents source RMF tables, column purposes, derivation logic, and the consolidated reward_model_features output. Specifies preserving reward-level grain, handling unmatched records, and applying point-in-time/as-of logic when attaching player features and historical activity to reward events.
+
+h3. Data quality & validation
+
+Flagged leakage-sensitive fields and timestamp-derived features for as-of treatment. Final implementation requires validating join cardinality, unmatched records, and sample-row results.
+
+{panel:bgColor=#deebff}
+The join strategy documents the basis for the physical modeling tables and downstream feature engineering.
+
+[^feature_engg_V01.1.xlsx]
+{panel}

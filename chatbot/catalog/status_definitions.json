@@ -1,0 +1,7 @@
+{
+  "work.work_items.status": {
+    "source_mapping": {"Done":"done","In Progress":"in_progress","To Do":"todo","Withdraw":"withdrawn"},
+    "definitions": {"done":"Source Jira status Done; current-state mapping only.","in_progress":"Source Jira status In Progress.","todo":"Source Jira status To Do.","withdrawn":"Source Jira status Withdraw."},
+    "historical_limit":"These values do not establish status at sprint close."
+  }
+}

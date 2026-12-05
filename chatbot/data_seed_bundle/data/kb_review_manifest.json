@@ -1,0 +1,719 @@
+{
+  "dataset_id": "jira-grr-phase2-demo-v1",
+  "documents": [
+    {
+      "item_id": "6b25f2c9-1878-50eb-b546-8a7282409dea",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/6b25f2c9-1878-50eb-b546-8a7282409dea/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "7bde5c05de327ee59cf66fe4d134cc9a830d73dcca5e5b3c04ad75a40f21535b",
+      "ticket_key": "GRR-12"
+    },
+    {
+      "item_id": "cd9a981b-64d5-5d6d-a96f-ea634216d167",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/cd9a981b-64d5-5d6d-a96f-ea634216d167/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "0f2d4ff40a929c905601aa03b8c5649fc9b196297c5bc9ff1603230f93776410",
+      "ticket_key": "GRR-13"
+    },
+    {
+      "item_id": "6965ee94-67c8-5d8e-a614-e1ea86bc7087",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/6965ee94-67c8-5d8e-a614-e1ea86bc7087/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "a748248da0f05ab4caf13d153eb3b088c095de048c413f100bf35b1664e11925",
+      "ticket_key": "GRR-14"
+    },
+    {
+      "item_id": "6336c5b2-6c35-59a9-aa37-c77bd0f95b98",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/6336c5b2-6c35-59a9-aa37-c77bd0f95b98/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "89623c8cba6d0b6298254b867643ba82c7ed1841bef851d566e7926c4c1148d8",
+      "ticket_key": "GRR-15"
+    },
+    {
+      "item_id": "860c7a62-2f98-5a4d-871d-f5ff4491ed06",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/860c7a62-2f98-5a4d-871d-f5ff4491ed06/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "addbcaa8694da1fff34849f08c9ad3011d597b2387b3cf7a3e02b617ff981cc3",
+      "ticket_key": "GRR-16"
+    },
+    {
+      "item_id": "13d07d1e-7fd9-5788-babb-2cf99e5ff814",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/13d07d1e-7fd9-5788-babb-2cf99e5ff814/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "fabd63f1ad98dfabf9a0e610b9679a58125d2abfb89909f17047910a1f73c1a9",
+      "ticket_key": "GRR-17"
+    },
+    {
+      "item_id": "f8f3c535-21b7-500d-bf65-8b2ad30a4d3f",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/f8f3c535-21b7-500d-bf65-8b2ad30a4d3f/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "4e95675a46c104f873dbabc8d1bfde06db2c5245f634be49a067b213b4943953",
+      "ticket_key": "GRR-18"
+    },
+    {
+      "item_id": "88dad661-c25d-5b22-8a65-d2980270027e",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/88dad661-c25d-5b22-8a65-d2980270027e/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "bc3725df7405ac3f568f4766e2abb82d93cba6581ebd2d1fa610e9de3a37583a",
+      "ticket_key": "GRR-19"
+    },
+    {
+      "item_id": "77fcbc27-976b-574c-ad45-d8db508cc953",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/77fcbc27-976b-574c-ad45-d8db508cc953/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "c088d75988d0f235cd1dfd2d6941c68e9afc19d328c3a8eb5ab291837d735d30",
+      "ticket_key": "GRR-20"
+    },
+    {
+      "item_id": "51cbfee1-db42-5099-a330-9bc9695eded9",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/51cbfee1-db42-5099-a330-9bc9695eded9/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "f0643411ee674311a16116f6f4cb0d65e0afe14ea8504a8d9186c3e5216617a0",
+      "ticket_key": "GRR-21"
+    },
+    {
+      "item_id": "903decd1-d1da-5ea5-929f-23b7dcda36c3",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/903decd1-d1da-5ea5-929f-23b7dcda36c3/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "3f86e755748bd39d0cb06fdb8872c7d556a321298ecb6f69f6d892a0d21db04d",
+      "ticket_key": "GRR-22"
+    },
+    {
+      "item_id": "51bb101c-8c97-5d83-97c7-84271a18a13a",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/51bb101c-8c97-5d83-97c7-84271a18a13a/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "021ae4026018c1bca15f6ed90db766d2647a54a3f5150ca4700d1ef4d437f42e",
+      "ticket_key": "GRR-23"
+    },
+    {
+      "item_id": "fc9614f4-c38c-5182-b3ac-17977d37db12",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/fc9614f4-c38c-5182-b3ac-17977d37db12/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "6a2922660f3ae2cfe3bc7bfd49945861bee7bec10624dae22b87dd6a4f394f1f",
+      "ticket_key": "GRR-24"
+    },
+    {
+      "item_id": "2b53c787-e80b-56af-9593-c4ea5c99669c",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/2b53c787-e80b-56af-9593-c4ea5c99669c/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "0832e57adcc69fc627ef9cc7eb630b4948af74333ad0da8311c73602ad36bd8c",
+      "ticket_key": "GRR-25"
+    },
+    {
+      "item_id": "1be5c249-f116-5461-a7d8-b69396717b85",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/1be5c249-f116-5461-a7d8-b69396717b85/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "6a106ad52126bef1e53771172c47fbf5f5a3529df375a6ad8e243e01630736fe",
+      "ticket_key": "GRR-26"
+    },
+    {
+      "item_id": "e2b0ae5e-9730-544a-9c40-6e3627a41e18",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/e2b0ae5e-9730-544a-9c40-6e3627a41e18/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "712d8a9a8fe92f1e3f7ed8394f262581b8fd9b317a770939b8d8b2f062e6d9ff",
+      "ticket_key": "GRR-27"
+    },
+    {
+      "item_id": "17e9956a-0948-5834-b080-7d2434856329",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/17e9956a-0948-5834-b080-7d2434856329/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "1fe0d69d45b76a0ab6814a021a7625013de9f54c647d590860d6cfb4e9cca25b",
+      "ticket_key": "GRR-28"
+    },
+    {
+      "item_id": "a685e8c4-f61a-59ff-9a5b-34a8c8c3d6ff",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/a685e8c4-f61a-59ff-9a5b-34a8c8c3d6ff/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "cdc10c56bd6a804d20bbb1735de05aefa6759ddc89a5313464ddf700ba3f336f",
+      "ticket_key": "GRR-29"
+    },
+    {
+      "item_id": "3d0c420a-064d-5689-909c-720ad4e603d8",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/3d0c420a-064d-5689-909c-720ad4e603d8/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "f0427c4d8ebd9e0c781cdf8a804a264c4d4b7baed08a0dc532ac0ab0bb5a9586",
+      "ticket_key": "GRR-30"
+    },
+    {
+      "item_id": "9fde5b98-e7fa-5cfa-9bdd-b937952b8d34",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/9fde5b98-e7fa-5cfa-9bdd-b937952b8d34/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "3e593fa22bc6d3933cb8ed797bf4d0c8eeb466acde752f5410fa804ee2de6f87",
+      "ticket_key": "GRR-31"
+    },
+    {
+      "item_id": "ad04bc1f-294f-525f-83a5-deaed9fd9bfe",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/ad04bc1f-294f-525f-83a5-deaed9fd9bfe/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "18c63619654ee75be08a072616f1948b2b016c2bddebd91b722d9f1fa98344b0",
+      "ticket_key": "GRR-32"
+    },
+    {
+      "item_id": "54d0c892-5434-5dcf-bf42-03e01bd30512",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/54d0c892-5434-5dcf-bf42-03e01bd30512/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "b4851ee48c83b755c1054ba6723fcfefbdfbe3e592eeecf68d0f37ee667a82a5",
+      "ticket_key": "GRR-33"
+    },
+    {
+      "item_id": "5afdff60-799b-52f4-b2f1-710fe788a614",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/5afdff60-799b-52f4-b2f1-710fe788a614/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "c47124b26cf92de7b2ea5d4f725cb3c54363054f7580952a2448f94be1f08da4",
+      "ticket_key": "GRR-34"
+    },
+    {
+      "item_id": "0e82c356-3b8e-5c53-96c6-4ceea6db6958",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/0e82c356-3b8e-5c53-96c6-4ceea6db6958/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "3481b75ab59e6d21240a0a4fd7d82b8353cd6ce6ed98291e1105c18c49276641",
+      "ticket_key": "GRR-35"
+    },
+    {
+      "item_id": "248ca42b-2d6c-5c1a-9da5-88579582eb00",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/248ca42b-2d6c-5c1a-9da5-88579582eb00/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "76038bc0a39ca28ef984a2f1f056f7874315023a7830b33e82fa208001ec668e",
+      "ticket_key": "GRR-36"
+    },
+    {
+      "item_id": "32144ad4-4dce-54d9-974f-4805254b8c7a",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/32144ad4-4dce-54d9-974f-4805254b8c7a/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "d2fff151cff7cda554e6c09afc8260e0188010ba514816f6dfd7025de87299a4",
+      "ticket_key": "GRR-37"
+    },
+    {
+      "item_id": "205fc649-873b-5ddf-a5c7-ef69aeaa998e",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/205fc649-873b-5ddf-a5c7-ef69aeaa998e/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "43877b553bff87303f3969c7335207351dc2c02138858df0769fc3d0199d0eac",
+      "ticket_key": "GRR-38"
+    },
+    {
+      "item_id": "132b9fe4-1049-5b8b-900c-a8c46a387a84",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/132b9fe4-1049-5b8b-900c-a8c46a387a84/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "3c0488b52b042e702928e04850ad17216a26af8d9108185ab9d5392480ca7f27",
+      "ticket_key": "GRR-39"
+    },
+    {
+      "item_id": "92d5ff04-d134-51a2-94a8-1ca5e0604782",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/92d5ff04-d134-51a2-94a8-1ca5e0604782/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "0864705fb6c53065e71eafc4065bd49ec3e4d9d76f1c8fc66e841a731cfc2fdf",
+      "ticket_key": "GRR-40"
+    },
+    {
+      "item_id": "d19f1978-64e0-5ea0-b6c2-487bc2331135",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/d19f1978-64e0-5ea0-b6c2-487bc2331135/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "750b61c7d2daafcb616239b5cb66efc80179c66d2124291a3e64622ed77cc517",
+      "ticket_key": "GRR-41"
+    },
+    {
+      "item_id": "273bc24e-1c64-50c4-a7d4-abfbd432a00c",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/273bc24e-1c64-50c4-a7d4-abfbd432a00c/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "e72f1905d53f6876ca55a2157c6a0190ed7ddbd6c5009346bfc2ff9c667e6086",
+      "ticket_key": "GRR-42"
+    },
+    {
+      "item_id": "981038d6-19a2-59e4-a7b1-3442210fc45c",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/981038d6-19a2-59e4-a7b1-3442210fc45c/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "e48ed2be9c636599ea330df4c9f44257917905f9cf6cbf9fb1189283cd8f4bc7",
+      "ticket_key": "GRR-43"
+    },
+    {
+      "item_id": "98717b33-c18b-5496-a0de-02d9c8d9fa85",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/98717b33-c18b-5496-a0de-02d9c8d9fa85/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "a41c670e5a97e2c675fe1724ec2d8d1901bce3a97a0ad3a5df0ecc8ea88d0d64",
+      "ticket_key": "GRR-44"
+    },
+    {
+      "item_id": "b481a7de-35ba-55cf-b8b3-3aab6dc5c231",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/b481a7de-35ba-55cf-b8b3-3aab6dc5c231/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "b02bb508c3bf66a8f4ac86a16a418dd559fabcd60c1fbed9074b653bc7b53c31",
+      "ticket_key": "GRR-45"
+    },
+    {
+      "item_id": "7337ce0e-4e23-5a6c-b46a-91cfa4cb0720",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/7337ce0e-4e23-5a6c-b46a-91cfa4cb0720/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "e2f211285ebbf49150ed725f779a035a918fcf31cd56a0ea952de609a119f861",
+      "ticket_key": "GRR-46"
+    },
+    {
+      "item_id": "395f4d29-0549-5659-bd75-fd1613a4d8bb",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/395f4d29-0549-5659-bd75-fd1613a4d8bb/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "4551682c8fc7b1f480774d0fd8079d87f531b9ebf75dba7a51095fc0122ebcb7",
+      "ticket_key": "GRR-47"
+    },
+    {
+      "item_id": "216bd4b0-62ab-5cbe-89b7-6d9c2a7ec2d8",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/216bd4b0-62ab-5cbe-89b7-6d9c2a7ec2d8/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "2fb3880d1e8ac4134ac73f81b31df1c952383640340b2603f510f276d6000272",
+      "ticket_key": "GRR-50"
+    },
+    {
+      "item_id": "28913488-e058-505d-9595-86df002622c4",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/28913488-e058-505d-9595-86df002622c4/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "7b2647f5ec3e23a158ecfaf514521c81988feef9ee30f80eb2db0ccfe14f79f7",
+      "ticket_key": "GRR-51"
+    },
+    {
+      "item_id": "8d680bae-5ea4-59a2-aa8e-fa1c65c99cfc",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/8d680bae-5ea4-59a2-aa8e-fa1c65c99cfc/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "084ce682ca0f0e67946db033ea306b584e66cffe75bcd9e43a5457e470f083f9",
+      "ticket_key": "GRR-52"
+    },
+    {
+      "item_id": "73698ac5-a293-5167-b030-5df3b28f49aa",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/73698ac5-a293-5167-b030-5df3b28f49aa/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "cbafdfd66a79b507bc6176ecdae7b7460d9edbc492f94548192c0a21b1cfba68",
+      "ticket_key": "GRR-53"
+    },
+    {
+      "item_id": "24515ba5-2e28-53bc-8b8a-ba0495640612",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/24515ba5-2e28-53bc-8b8a-ba0495640612/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "2d431c47b4b8723c1d05cfd5339f51929b49458786e56b05e06f481ed176e4f6",
+      "ticket_key": "GRR-54"
+    },
+    {
+      "item_id": "4788f27c-d9e3-57cf-989f-8ceb4cf144b4",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/4788f27c-d9e3-57cf-989f-8ceb4cf144b4/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "4e73a7f28f334d8ddf939dd57a76c86421f657dcf5702a08fe56bf4c84f9dfda",
+      "ticket_key": "GRR-55"
+    },
+    {
+      "item_id": "caaf912b-8061-5bdf-8f3f-f43aaa70c38f",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/caaf912b-8061-5bdf-8f3f-f43aaa70c38f/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "2d7262de4f743f79aeefca9c67ceff64ebb3ab66ffab47b0c743ee30ebbcc160",
+      "ticket_key": "GRR-56"
+    },
+    {
+      "item_id": "2d163e8c-c80d-5e9f-b97f-7ffe5a1d8f67",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/2d163e8c-c80d-5e9f-b97f-7ffe5a1d8f67/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "f4cf7ca02c3b542a7ff406aa434c6040ae30623e36f09962481b4276b25bcf96",
+      "ticket_key": "GRR-57"
+    },
+    {
+      "item_id": "a3d6d9ad-f116-59a1-be2a-8a619c4d191a",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/a3d6d9ad-f116-59a1-be2a-8a619c4d191a/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "5705b3344114c8f095daf559a6cfd9333925e42b1bf103587711048041613b7e",
+      "ticket_key": "GRR-58"
+    },
+    {
+      "item_id": "4333613d-0d14-5d3c-a4d1-2cd069696140",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/4333613d-0d14-5d3c-a4d1-2cd069696140/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "70e2a02f73eeeec1db5d15801810ef149e167384216ab6e2dd0975d8dfe3b678",
+      "ticket_key": "GRR-59"
+    },
+    {
+      "item_id": "59c71e6d-0b75-5793-a206-d21cdac5f785",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/59c71e6d-0b75-5793-a206-d21cdac5f785/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "be13a14d650146096f14e8460bce454361875c2bd6baaf5b8c3ccd74bcbb726d",
+      "ticket_key": "GRR-60"
+    },
+    {
+      "item_id": "87c787cd-a880-5411-a6e0-9c00a1c0860b",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/87c787cd-a880-5411-a6e0-9c00a1c0860b/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "1ee8b2aa54c5782ed4dc7fb8d7ce8c3a813f58c47399906caf60fb0a39bbcf3f",
+      "ticket_key": "GRR-61"
+    },
+    {
+      "item_id": "4a9c90aa-f9d7-5e59-b4b4-8974e5a4e862",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/4a9c90aa-f9d7-5e59-b4b4-8974e5a4e862/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "24e7dc765c04cf2ee5c01a4ccb2c2a389ca53e4c2255965318fa7c62643693f8",
+      "ticket_key": "GRR-62"
+    },
+    {
+      "item_id": "4ff56921-cb54-5014-850d-8521283c81d1",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/4ff56921-cb54-5014-850d-8521283c81d1/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "94348e4eafc03c9871b2263ead383b4f5f6138bf365616dc43d70f9ac2fa95c7",
+      "ticket_key": "GRR-63"
+    },
+    {
+      "item_id": "c2f4fea3-0072-50fc-ba37-9f0ff60572ba",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/c2f4fea3-0072-50fc-ba37-9f0ff60572ba/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "7101adfd49d54b72f08bcb8ff576e41f8252e3425d9a0eb351b1f099c48e6995",
+      "ticket_key": "GRR-64"
+    },
+    {
+      "item_id": "f2d0d70f-5431-553c-b41b-5e2e9c4c6067",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/f2d0d70f-5431-553c-b41b-5e2e9c4c6067/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "7104532dc360d04c250e11af9a23d92925b2eb28c35bb7ffdbe97c38494e6529",
+      "ticket_key": "GRR-65"
+    },
+    {
+      "item_id": "fb80dcdd-90b0-521a-a0e2-a1ee654f274e",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/fb80dcdd-90b0-521a-a0e2-a1ee654f274e/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "e2f0170fd089d9f84af2ad34089bcf94c46b3ad26a800ae25ffda2f9a3a3a6e9",
+      "ticket_key": "GRR-66"
+    },
+    {
+      "item_id": "3b155aec-7b41-5c44-8026-47a45191b8e5",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/3b155aec-7b41-5c44-8026-47a45191b8e5/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "36092ba28cac6d8195952119089ad7c9c46c10480161cd11b6a7400f4f874bdd",
+      "ticket_key": "GRR-67"
+    },
+    {
+      "item_id": "b94c0075-e266-5a1a-a4c7-8d176db93411",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/b94c0075-e266-5a1a-a4c7-8d176db93411/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "773ff16095c7dd2848785b4d429b51f094420a4714ad79176cf0fe1dc6f7793e",
+      "ticket_key": "GRR-68"
+    },
+    {
+      "item_id": "eb271f53-c86d-5408-9e2e-af313a20b861",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/eb271f53-c86d-5408-9e2e-af313a20b861/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "1b19d24a3c5223acea1e1bfff20e1e35f1642c30e8eb372faf6884ef39583600",
+      "ticket_key": "GRR-69"
+    },
+    {
+      "item_id": "34c2217a-7f9e-5514-99ec-b2b96468203b",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/34c2217a-7f9e-5514-99ec-b2b96468203b/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "c332087e2b6642157f76122ec1cf084c4356d8c6f115e22f2b7ed2dc22d88222",
+      "ticket_key": "GRR-70"
+    },
+    {
+      "item_id": "cc0b0c68-4c6d-584c-9693-7ca947780e44",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/cc0b0c68-4c6d-584c-9693-7ca947780e44/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "01b3844bc7184d6c43a8419e1ac10ad3ef729849aa9960ec06a82424411fe49f",
+      "ticket_key": "GRR-71"
+    },
+    {
+      "item_id": "b4ce42ac-8f2b-57b1-ae05-4c7cc44bd3a9",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/b4ce42ac-8f2b-57b1-ae05-4c7cc44bd3a9/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "a82e1fe9c8529b5dcb946d76bd07b4fd0d7a7e791296a4e096453913ec099ff2",
+      "ticket_key": "GRR-72"
+    },
+    {
+      "item_id": "76816aeb-3d0d-543c-b66c-b9e2f77ed956",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/76816aeb-3d0d-543c-b66c-b9e2f77ed956/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "0dbf5b69c9bd086cb966b15af07c000bf50dc3a77fa2fd4f8b190b6ce15cd56f",
+      "ticket_key": "GRR-73"
+    },
+    {
+      "item_id": "0e3812ce-8b14-53d7-8e54-20347680dac3",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/0e3812ce-8b14-53d7-8e54-20347680dac3/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "3d72e80db96cf4ab8cbdc51002f657f5847cba925684f1efa6263693bf8ebc60",
+      "ticket_key": "GRR-74"
+    },
+    {
+      "item_id": "8f63aa8c-c139-5608-a87a-c6b3c8b20cfd",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/8f63aa8c-c139-5608-a87a-c6b3c8b20cfd/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "6677b260ad5cf76254ad73cc62c1cda089c3e5cd23593d79710b26ac31bb42d4",
+      "ticket_key": "GRR-75"
+    },
+    {
+      "item_id": "bd757d9e-0499-5f98-85f4-21e49a48123f",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/bd757d9e-0499-5f98-85f4-21e49a48123f/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "64b859dbf0142c2e5aa09dcad96f8796a36938dd5027e2ad40ca160da1dd809b",
+      "ticket_key": "GRR-76"
+    },
+    {
+      "item_id": "c996d9c1-15b1-5e1f-bae9-6c9006a76d13",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/c996d9c1-15b1-5e1f-bae9-6c9006a76d13/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "a574d8c1981c9669ee1a509f480f2dd1b677220fca06385f7e43081f35f1e008",
+      "ticket_key": "GRR-77"
+    },
+    {
+      "item_id": "0b4c5b72-f0c6-5db0-b3be-bfae58dfa62a",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/0b4c5b72-f0c6-5db0-b3be-bfae58dfa62a/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "7b990a4e2f35d5a2895bf0c05b04a5db30882e2cafa568c6dddbeb5a0ac12629",
+      "ticket_key": "GRR-78"
+    },
+    {
+      "item_id": "e88209a7-23ca-57e8-b319-0ff393000248",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/e88209a7-23ca-57e8-b319-0ff393000248/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "1cfe5d4a89697e8a2ba862434e33a9eecc1b24e0626124452ce3bed000e5ad0a",
+      "ticket_key": "GRR-79"
+    },
+    {
+      "item_id": "3e501d0b-11c4-5a07-95c6-950258d3ede4",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/3e501d0b-11c4-5a07-95c6-950258d3ede4/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "0b9d6925a25fac221cbf63ad277d6337c0cd81a3c7b66f4d83d8e13b4f7d7f91",
+      "ticket_key": "GRR-80"
+    },
+    {
+      "item_id": "b7bf7531-c007-5165-9cfa-4e5d1459cfc9",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/b7bf7531-c007-5165-9cfa-4e5d1459cfc9/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "75a128c94e2d7bd6a033304c2104f17c66f7fd72564f6a90dba977c6c19e6de1",
+      "ticket_key": "GRR-81"
+    },
+    {
+      "item_id": "2db1379a-862d-5743-ad36-ff9c84830e3c",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/2db1379a-862d-5743-ad36-ff9c84830e3c/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "990d68c30b47f465ccab6dee9575cb5fd16425ae20ac4c151860a77abe55bf92",
+      "ticket_key": "GRR-82"
+    },
+    {
+      "item_id": "1900b3e5-e708-52fc-9616-5828d214b7c2",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/1900b3e5-e708-52fc-9616-5828d214b7c2/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "ea71d408ae7b4e58806864dede73d6356a5f375d6fe5d0517d410d61008d0099",
+      "ticket_key": "GRR-83"
+    },
+    {
+      "item_id": "fe6d25d8-8582-5ff8-b130-bdd6eb456a9b",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/fe6d25d8-8582-5ff8-b130-bdd6eb456a9b/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "a8efbdb2a97ab94e6120bb90b0ac5e7b52c45a75897991ccb556b751803d7c7e",
+      "ticket_key": "GRR-84"
+    },
+    {
+      "item_id": "dce7813a-2868-57e0-a7cc-2f53db12f0bb",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/dce7813a-2868-57e0-a7cc-2f53db12f0bb/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "a6c089e1ffe9eb678f20f578edbe2adc300df8b4ec2c6dd6fce1c4b772ad1b22",
+      "ticket_key": "GRR-85"
+    },
+    {
+      "item_id": "3451f974-fd13-5e63-a9e2-4c1f62140534",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/3451f974-fd13-5e63-a9e2-4c1f62140534/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "edb7ab2da071fe9fab3910d58e5a62bbc53aac7fef7829d64129028f887aa5b8",
+      "ticket_key": "GRR-86"
+    },
+    {
+      "item_id": "b1cd24cf-2eea-5d3c-82e5-6e648080ccdf",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/b1cd24cf-2eea-5d3c-82e5-6e648080ccdf/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "4c9e72efbaff3f6e29b78b77b47017098392374ac7f9393262b5921f0078fed1",
+      "ticket_key": "GRR-87"
+    },
+    {
+      "item_id": "273e16ef-b39f-5696-9400-18d6a67e522a",
+      "path": "knowledge/6a04ab5e-be03-5e64-9df8-76989e457159/ticket/273e16ef-b39f-5696-9400-18d6a67e522a/1/ticket.txt",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "requires_review": true,
+      "sha256": "f62bd5a149803a47be890b2ba915d731e699d1a2948073b74ff9e49cb02c79bb",
+      "ticket_key": "GRR-88"
+    },
+    {
+      "item_id": "6e38af2f-a09d-58cb-87b8-a6bc3edb3f54",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/6e38af2f-a09d-58cb-87b8-a6bc3edb3f54/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "5f8ef4601983f9d2283c4a68eecf9f15bca0ebdaccf4f4531a10d8d466e8d5e3",
+      "ticket_key": "GRR-89"
+    },
+    {
+      "item_id": "696efb7e-7390-5fed-acd1-f2dee784c20d",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/696efb7e-7390-5fed-acd1-f2dee784c20d/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "a26e3729302dbf8f6e002212c8be4a1538f1da642c500d16b2d1832f64c90788",
+      "ticket_key": "GRR-90"
+    },
+    {
+      "item_id": "af7b7850-eaad-5b86-b734-bbb3691bd094",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/af7b7850-eaad-5b86-b734-bbb3691bd094/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "ca65f31d946022231b93f4891dd8ef94b72419433109ca273dce7c8102695a27",
+      "ticket_key": "GRR-92"
+    },
+    {
+      "item_id": "950c4a12-23b2-565d-8856-6b14f3ba5872",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/950c4a12-23b2-565d-8856-6b14f3ba5872/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "c7637736d9794ec9b96eb06a8d4ef95ca5f88c748bd0b4e0d71294fa1f9a3ee6",
+      "ticket_key": "GRR-93"
+    },
+    {
+      "item_id": "ed591cdb-e4d1-5947-b4c3-3f8e6aa845e7",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/ed591cdb-e4d1-5947-b4c3-3f8e6aa845e7/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "bbd6d12b4ebdc7394b4bb9f7db531a421b247a5bfba1d3817003c0779bc27d07",
+      "ticket_key": "GRR-94"
+    },
+    {
+      "item_id": "85ee1da9-b2d1-5581-9d73-b702f99a0c4f",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/85ee1da9-b2d1-5581-9d73-b702f99a0c4f/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "e7d06821a352795436de336df3271430a17d24eb4b925f8321d4f4d9caa523bf",
+      "ticket_key": "GRR-95"
+    },
+    {
+      "item_id": "d30cf67e-eb4c-5e86-ab40-ec844c292777",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/d30cf67e-eb4c-5e86-ab40-ec844c292777/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "afc433d28ee63bc57b3318a3f54c6c36f44f6d16ec2a82caeb74e8d787466023",
+      "ticket_key": "GRR-96"
+    },
+    {
+      "item_id": "ca8ed1d7-9e0e-577c-aafe-975c233901b1",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/ca8ed1d7-9e0e-577c-aafe-975c233901b1/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "8cbe05af8cc9ba7c7e9abe4b03d7904f5f164e4f55dd39b44b5dae78d35ef156",
+      "ticket_key": "GRR-97"
+    },
+    {
+      "item_id": "569bd849-fb0f-5675-b3c2-dc166d6fccb9",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/569bd849-fb0f-5675-b3c2-dc166d6fccb9/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "3127dbbe992ec3700e62ac38ecebdf7f4d2ea7d3f81bfd6c160fb7bed801f614",
+      "ticket_key": "GRR-98"
+    },
+    {
+      "item_id": "a334b5aa-8bd5-527f-8828-d450b99928c2",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/a334b5aa-8bd5-527f-8828-d450b99928c2/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "083ae30a0ab67e3232986e95dd969e7263dd801e7b7c79527696227a7a9cba12",
+      "ticket_key": "GRR-99"
+    },
+    {
+      "item_id": "e769057c-df57-5211-8b1e-a28e99d0b456",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/e769057c-df57-5211-8b1e-a28e99d0b456/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "68016e4ceadfe5bb27dfaff416174d1ebf80ebb963a2bcd0da4b83685c9c1a11",
+      "ticket_key": "GRR-100"
+    },
+    {
+      "item_id": "14c63369-b486-509b-b901-5917df9ae404",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/14c63369-b486-509b-b901-5917df9ae404/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "47e446fde61d3c648ee4608cf17338d303bb6598181b4fd22416dbae717d20f0",
+      "ticket_key": "GRR-101"
+    },
+    {
+      "item_id": "a16412a9-5f74-5f15-acea-a65caac26fe8",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/a16412a9-5f74-5f15-acea-a65caac26fe8/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "806cdb427db03708e01cf52a6caf7f37ca3056973e40bf2982649ef2824848c6",
+      "ticket_key": "GRR-102"
+    },
+    {
+      "item_id": "e76760fc-f5e7-5d00-b24c-de8d7c397d1a",
+      "path": "knowledge/9cd86bda-7dfc-5eda-965e-25ef4085fb96/ticket/e76760fc-f5e7-5d00-b24c-de8d7c397d1a/1/ticket.txt",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "requires_review": true,
+      "sha256": "039052113fc7c6ed3817411771490f539212386d54ea52952983110eff160dd1",
+      "ticket_key": "GRR-103"
+    }
+  ],
+  "notes": "Review and redact in the actual repository before upload. Rebuild metadata/hash after edits. Verify application visibility and revision names and allowed S3 prefix. This is not an AWS deployment.",
+  "upload_approved": false
+}

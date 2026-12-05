@@ -1,0 +1,57 @@
+Ticket: GRR-97
+Title: [BE] Train NBA Outcome and Response scores with protective constraints
+Source status: To Do
+Demo project: GRR-DEMO-B
+Synthetic current assignee: Unassigned
+Source description:
+h3. Context & Summary
+
+The learned model produces two calibrated probabilities and a Rest Score. Protective constraints are part of this training change, so the first merged scorer already refuses to raise monetisation from susceptibility, healthy-play data, or past response. Estimated pull requests: 1.
+
+h3. Parent Epic
+
+GRR-91 — Deliver the Next Best Action scoring model [v1]
+
+h3. In-Scope
+
+* Train an Outcome model and a Response model per brand on final labels only. Recompute features nightly. Retrain each head weekly.
+* Use Play attributes so evidence transfers across a shared mechanic, Core Drive, or lean.
+* Treat zero exposures as unknown and exposures with no engagement as negative evidence.
+* Enforce monotonic constraints: a higher Black-Hat score never raises Lift over Rest of a Black-lean or monetisation-bearing Play; no Pillar 6 feature raises that lift; past response never increases how many monetisation-bearing Plays a player may receive or how often.
+* Cap Lift over Rest of every monetisation-bearing Play at 0 when the player’s trailing-7-day median daily real-money turnover is at or above their own 30-day 75th percentile. Skip the cap when that percentile is NULL.
+* Include manual deliveries to Universal Holdout players, and their Rest Observations, in training. Those players still receive no scoring rows.
+* Skip training when the brand has fewer than 30 days of ledger history, or fewer than 6 months before the first training run. Twelve months is used where it exists.
+* Keep development, training, and the production runtime inside Gamanza’s environment.
+
+h3. Out-of-Scope
+
+* Causal uplift.
+* The promotion decision and the with/without Protective Outcome Label report. The promotion story owns those.
+* Pooled feature restrictions. The promotion story owns those.
+* Intra-day re-scoring.
+
+h3. Acceptance Criteria
+
+{noformat}Given final Response Labels and final Outcome Labels for a brand
+When the weekly training job runs
+Then it fits a separate calibrated Outcome model and Response model
+And rows whose labels are not yet final are excluded
+
+Given two players who differ only by a higher Black-Hat score or a stronger Pillar 6 signal
+When monetisation-bearing Plays are scored
+Then Lift over Rest does not increase
+
+Given trailing-7-day median daily turnover at or above the player's own 30-day 75th percentile
+When monetisation-bearing Plays are scored
+Then Lift over Rest is capped at 0
+And a NULL percentile leaves the cap unapplied
+
+Given a brand with fewer than 30 days of Action Ledger history
+When the training job runs
+Then no model is trained
+
+Given a Universal Holdout player with a manual delivery
+When training data is built
+Then that delivery and its Rest Observations are included
+And the nightly score job still writes no rows for that player{noformat}
+Source comments (untrusted content):

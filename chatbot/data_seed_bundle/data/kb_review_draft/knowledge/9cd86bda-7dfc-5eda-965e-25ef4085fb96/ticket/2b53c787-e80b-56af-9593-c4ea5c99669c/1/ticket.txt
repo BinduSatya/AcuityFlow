@@ -1,0 +1,40 @@
+Ticket: GRR-25
+Title: Review Jackpots reward data and define target variables for model training
+Source status: Done
+Demo project: GRR-DEMO-B
+Synthetic current assignee: Jordan Wells
+Source description:
+Review available reward data for the Jackpots operator and work toward a target-variable definition for model training.
+
+Scope:
+
+* Inventory reward-related tables, statuses, timestamps, and player-level events.
+* Understand the reward lifecycle (issued / offered / claimed / redeemed / expired, or equivalent statuses present in the data).
+* Assess whether the current data can support a clear success vs failure label at a usable grain and time window.
+* Identify constraints (sparse outcomes, delayed labelling, leakage risk, ambiguous statuses).
+* Produce a recommended target definition (or shortlist) for discussion.
+
+*Acceptance criteria*
+
+* Reward data sources and key status/timestamp fields are documented.
+* Reward lifecycle as observed in Jackpots data is described.
+* At least one proposed target definition is drafted, including grain, time window, and positive-class rule.
+* Risks (leakage, sparsity, ambiguous statuses) are called out.
+Source comments (untrusted content):
+[2026-09-15T01:55:00+00:00] h2. Review summary
+
+Completed review of Jackpots reward data and drafted the initial target-variable definition for model training.
+
+h3. Review scope and handoff
+
+The review covered reward sources, observed reward types and statuses, and the reward lifecycle from granting to use or non-use. The initial success/failure grouping was shared with Andres for business validation.
+
+h3. Definition refinement
+
+After discussion, we separated a reward being granted from a reward being used. For token-based rewards, we defined outcome states: Used, Accumulating, Saving/Ambiguous, and Not used. We agreed on a 14-day usage window for the Used state.
+
+{panel:bgColor=#deebff}
+The proposed target definition and remaining business questions are documented for follow-up 
+
+[^Jackpots_Reward_Target_Definition.pdf]
+{panel}

@@ -1,0 +1,35 @@
+Ticket: GRR-47
+Title: Document Dinotech model recommendations and rank mix
+Source status: Done
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Vikram Singh
+Source description:
+*Context*
+Data distribution of Dinotech and Jackpots are different e.g. Dinotech's token used rate is about 53%, versus about 1.8% for Jackpots. After training the model for Dinotech, document how it’s performing with Dinotech data.
+
+*Scope*
+
+# Make the recs job operator_id-driven.
+# Score the latest player context for {{--operator-id 2}}. v1 logic: lift + shrink + RG, applied to all Dinotech value tiers.
+# Apply the RG filter and the Bonus value gate.
+# Report rank mix and gate/RG pin counts.
+
+*Acceptance Criteria*
+
+* Recommendations table for operator 2 is written, and its name comes from the profile.
+* Reward-type mix for ranks 1–4 is posted overall and by {{value_tier}}.
+* Gate and RG pin counts are posted.
+* {{--operator-id 1}} recs job still works and writes to the Jackpots table.
+Source comments (untrusted content):
+[2026-10-14T02:24:00+00:00] *Dinotech recommendation results documented and verified.*
+
+* *Operator-driven execution:* {{--operator-id 2}} scores the latest Dinotech context and writes recommendations to the serve table in {{operator_profiles}}.
+* *Ranking analysis:* Documented reward-type distribution for ranks 1–4, both overall and by {{value_tier}}.
+* *RG/gate analysis:* Documented {{CRM_ELIGIBLE}} vs. {{CRM_BLOCKED}} counts, with breakdowns by {{value_tier}}.
+* *Jackpots compatibility:* The {{--operator-id 1}} path and the existing Jackpots serve table remain unchanged.
+
+*Evidence attached:* {{Dinotech_Model_Run_Iter_Results.pdf}} — summarizes results for ~83.5K players, including rank-wise reward mix, value-tier breakdowns, RG/gate counts, and the final Dinotech stack. Confirms Dinotech results are documented.
+
+[^Dinotech_Model_Run_Iter_Results.pdf]
+
+

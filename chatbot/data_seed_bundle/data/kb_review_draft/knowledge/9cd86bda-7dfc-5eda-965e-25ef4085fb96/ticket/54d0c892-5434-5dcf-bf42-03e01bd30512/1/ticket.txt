@@ -1,0 +1,24 @@
+Ticket: GRR-33
+Title: Produce first draft of the feature list for the Jackpots MVP
+Source status: Done
+Demo project: GRR-DEMO-B
+Synthetic current assignee: Taylor Kim
+Source description:
+Produce the first draft of the feature list for the Jackpots recommendation / propensity model.
+
+Scope:
+
+* List candidate features with source, grain, window, and rationale.
+* Cover player, gameplay, and reward-related signals identified so far.
+* Flag features that depend on pending target or bonus-lifecycle confirmations.
+* Hand the draft to internal review for additions/removals.
+Source comments (untrusted content):
+[2026-09-15T03:35:00+00:00] Completed the Jackpots MVP feature list after internal review.
+
+The final feature list covers player-level, gameplay, engagement, and reward features, with column descriptions, source mappings, suggested transformations, observed data patterns, and notes on usefulness.
+
+The consolidated feature inventory and RMF definitions document source mapping and modeling context for the final features. As-of treatment, target/lifecycle dependencies, and other business-validation requirements are identified and incorporated where applicable.
+
+[^feature_engg_V01.1 - reward_model_features.pdf]
+
+

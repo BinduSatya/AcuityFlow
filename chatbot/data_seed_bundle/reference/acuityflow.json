@@ -1,0 +1,3992 @@
+{
+  "metadata": {
+    "schema_version": "0.1.0",
+    "description": "Synthetic AcuityFlow table-shaped fixture; NOT production data or final physical schema.",
+    "demo_now": "2026-12-03T18:05:00+05:30",
+    "timezone": "Asia/Kolkata",
+    "storage_units": {
+      "effort": "integer minutes",
+      "weights": "percentage",
+      "instants": "ISO 8601 with offset",
+      "calendar_dates": "YYYY-MM-DD"
+    },
+    "handbook_collections": [
+      "organisations",
+      "users",
+      "employees",
+      "memberships",
+      "invitations",
+      "employee_identities",
+      "manager_assignments",
+      "projects",
+      "project_memberships",
+      "project_policy_versions",
+      "integration_connections",
+      "project_connections",
+      "repositories",
+      "project_repositories",
+      "sprints",
+      "sprint_managers",
+      "tickets",
+      "project_tickets",
+      "sprint_tickets",
+      "ticket_assignments",
+      "ticket_dependencies",
+      "ticket_comments",
+      "ticket_events",
+      "work_calendars",
+      "holidays",
+      "sprint_capacity",
+      "capacity_overheads",
+      "leave_requests",
+      "leave_days",
+      "sprint_allocations",
+      "worklogs",
+      "pull_requests",
+      "ticket_pr_links",
+      "pr_reviews",
+      "commits",
+      "pr_commits",
+      "ticket_quality",
+      "sprint_daily_snapshots",
+      "daily_checkins",
+      "retrospectives",
+      "retro_responses",
+      "retro_actions",
+      "manager_feedback",
+      "skills",
+      "employee_skills",
+      "evidence",
+      "evidence_source_links",
+      "evidence_manager_links",
+      "evidence_chunks",
+      "attachments",
+      "review_templates",
+      "review_metrics",
+      "review_cycles",
+      "review_assignments",
+      "review_assignment_projects",
+      "review_forms",
+      "review_responses",
+      "review_evidence_links",
+      "review_attachment_links",
+      "review_ai_suggestions",
+      "review_results",
+      "review_approvals",
+      "notification_endpoints",
+      "notification_policies",
+      "notification_preferences",
+      "notifications",
+      "delivery_attempts",
+      "job_runs",
+      "sync_cursors",
+      "webhook_inbox",
+      "outbox",
+      "audit_events",
+      "ai_runs",
+      "action_proposals"
+    ],
+    "prototype_extension_collections": [
+      "reports",
+      "checkin_versions",
+      "rule_observations",
+      "chat_conversations",
+      "chat_messages",
+      "export_jobs",
+      "auth_sessions",
+      "password_reset_tokens",
+      "review_suggestion_evidence_links",
+      "attachment_evidence_links",
+      "snapshot_event_links",
+      "provider_simulated_events",
+      "provider_simulated_records",
+      "idempotency_records",
+      "review_cycle_exceptions",
+      "organisation_settings",
+      "review_result_versions"
+    ],
+    "credentials": "Seed user password_hash is null. DEMO_MODE bootstrap must hash DEMO_PASSWORD at runtime; never accept null hash. Invitation row NOT_ISSUED is not an active credential. No real provider or notification credentials.",
+    "snapshot_notes": "Synthetic dated history, not inferred from current status. HOURS snapshot values stored in minutes; convert at API boundary. October published review is a synthetic historical imported result; underlying October evidence not included.",
+    "provider_mode": "SIMULATED",
+    "notes": [
+      "Example.test destinations and links are not live.",
+      "Empty collections are intentional initial state; runtime creates records.",
+      "One organisation fixture; tests must add separate organisation with isolation checks.",
+      "User IDs are global; employee membership and business data are organisation scoped."
+    ]
+  },
+  "tables": {
+    "organisations": [
+      {
+        "id": "org-demo",
+        "name": "AcuityFlow Demo",
+        "slug": "acuityflow-demo",
+        "timezone": "Asia/Kolkata",
+        "status": "ACTIVE"
+      }
+    ],
+    "users": [
+      {
+        "id": "user-admin",
+        "email": "admin@example.test",
+        "password_hash": null,
+        "verified_at": "2026-11-01T09:00:00+05:30",
+        "status": "ACTIVE"
+      },
+      {
+        "id": "user-m1",
+        "email": "priya@example.test",
+        "password_hash": null,
+        "verified_at": "2026-11-01T09:00:00+05:30",
+        "status": "ACTIVE"
+      },
+      {
+        "id": "user-m2",
+        "email": "daniel@example.test",
+        "password_hash": null,
+        "verified_at": "2026-11-01T09:00:00+05:30",
+        "status": "ACTIVE"
+      },
+      {
+        "id": "user-c1",
+        "email": "mira@example.test",
+        "password_hash": null,
+        "verified_at": "2026-11-01T09:00:00+05:30",
+        "status": "ACTIVE"
+      },
+      {
+        "id": "user-c2",
+        "email": "leo@example.test",
+        "password_hash": null,
+        "verified_at": "2026-11-01T09:00:00+05:30",
+        "status": "ACTIVE"
+      },
+      {
+        "id": "user-c3",
+        "email": "sam@example.test",
+        "password_hash": null,
+        "verified_at": "2026-11-01T09:00:00+05:30",
+        "status": "ACTIVE"
+      },
+      {
+        "id": "user-c5",
+        "email": "jordan@example.test",
+        "password_hash": null,
+        "verified_at": "2026-11-01T09:00:00+05:30",
+        "status": "ACTIVE"
+      }
+    ],
+    "employees": [
+      {
+        "id": "emp-admin",
+        "organisation_id": "org-demo",
+        "employee_no": "EMP-001",
+        "display_name": "Alex Morgan",
+        "corporate_email": "admin@example.test",
+        "employment_start": "2026-01-01",
+        "employment_end": null,
+        "status": "ACTIVE"
+      },
+      {
+        "id": "emp-m1",
+        "organisation_id": "org-demo",
+        "employee_no": "EMP-002",
+        "display_name": "Priya Shah",
+        "corporate_email": "priya@example.test",
+        "employment_start": "2026-01-01",
+        "employment_end": null,
+        "status": "ACTIVE"
+      },
+      {
+        "id": "emp-m2",
+        "organisation_id": "org-demo",
+        "employee_no": "EMP-003",
+        "display_name": "Daniel Lee",
+        "corporate_email": "daniel@example.test",
+        "employment_start": "2026-01-01",
+        "employment_end": null,
+        "status": "ACTIVE"
+      },
+      {
+        "id": "emp-c1",
+        "organisation_id": "org-demo",
+        "employee_no": "EMP-004",
+        "display_name": "Mira Rao",
+        "corporate_email": "mira@example.test",
+        "employment_start": "2026-01-01",
+        "employment_end": null,
+        "status": "ACTIVE"
+      },
+      {
+        "id": "emp-c2",
+        "organisation_id": "org-demo",
+        "employee_no": "EMP-005",
+        "display_name": "Leo Chen",
+        "corporate_email": "leo@example.test",
+        "employment_start": "2026-01-01",
+        "employment_end": null,
+        "status": "ACTIVE"
+      },
+      {
+        "id": "emp-c3",
+        "organisation_id": "org-demo",
+        "employee_no": "EMP-006",
+        "display_name": "Sam Patel",
+        "corporate_email": "sam@example.test",
+        "employment_start": "2026-01-01",
+        "employment_end": null,
+        "status": "ACTIVE"
+      },
+      {
+        "id": "emp-c4",
+        "organisation_id": "org-demo",
+        "employee_no": "EMP-007",
+        "display_name": "Taylor Kim",
+        "corporate_email": "taylor@example.test",
+        "employment_start": "2026-01-01",
+        "employment_end": null,
+        "status": "NOT_INVITED"
+      },
+      {
+        "id": "emp-c5",
+        "organisation_id": "org-demo",
+        "employee_no": "EMP-008",
+        "display_name": "Jordan Wells",
+        "corporate_email": "jordan@example.test",
+        "employment_start": "2026-01-01",
+        "employment_end": null,
+        "status": "ACTIVE"
+      }
+    ],
+    "memberships": [
+      {
+        "id": "mem-admin",
+        "organisation_id": "org-demo",
+        "user_id": "user-admin",
+        "employee_id": "emp-admin",
+        "role": "ADMIN",
+        "status": "ACTIVE"
+      },
+      {
+        "id": "mem-m1",
+        "organisation_id": "org-demo",
+        "user_id": "user-m1",
+        "employee_id": "emp-m1",
+        "role": "MANAGER",
+        "status": "ACTIVE"
+      },
+      {
+        "id": "mem-m2",
+        "organisation_id": "org-demo",
+        "user_id": "user-m2",
+        "employee_id": "emp-m2",
+        "role": "MANAGER",
+        "status": "ACTIVE"
+      },
+      {
+        "id": "mem-c1",
+        "organisation_id": "org-demo",
+        "user_id": "user-c1",
+        "employee_id": "emp-c1",
+        "role": "CONTRIBUTOR",
+        "status": "ACTIVE"
+      },
+      {
+        "id": "mem-c2",
+        "organisation_id": "org-demo",
+        "user_id": "user-c2",
+        "employee_id": "emp-c2",
+        "role": "CONTRIBUTOR",
+        "status": "ACTIVE"
+      },
+      {
+        "id": "mem-c3",
+        "organisation_id": "org-demo",
+        "user_id": "user-c3",
+        "employee_id": "emp-c3",
+        "role": "CONTRIBUTOR",
+        "status": "ACTIVE"
+      },
+      {
+        "id": "mem-c5",
+        "organisation_id": "org-demo",
+        "user_id": "user-c5",
+        "employee_id": "emp-c5",
+        "role": "CONTRIBUTOR",
+        "status": "ACTIVE"
+      }
+    ],
+    "invitations": [
+      {
+        "id": "invite-c4",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-c4",
+        "email": "taylor@example.test",
+        "intended_role": "CONTRIBUTOR",
+        "token_hash": null,
+        "expires_at": null,
+        "accepted_at": null,
+        "revoked_at": null,
+        "invited_by": "emp-admin",
+        "state": "NOT_ISSUED"
+      }
+    ],
+    "employee_identities": [
+      {
+        "id": "id-gh-m1",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-m1",
+        "connection_id": "conn-gh",
+        "external_user_id": "gh-m1",
+        "login": "demo-m1",
+        "email": null,
+        "verified_by": "emp-admin",
+        "verified_at": "2026-11-01T09:00:00+05:30"
+      },
+      {
+        "id": "id-gh-m2",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-m2",
+        "connection_id": "conn-gh",
+        "external_user_id": "gh-m2",
+        "login": "demo-m2",
+        "email": null,
+        "verified_by": "emp-admin",
+        "verified_at": "2026-11-01T09:00:00+05:30"
+      },
+      {
+        "id": "id-gh-c1",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-c1",
+        "connection_id": "conn-gh",
+        "external_user_id": "gh-c1",
+        "login": "demo-c1",
+        "email": null,
+        "verified_by": "emp-admin",
+        "verified_at": "2026-11-01T09:00:00+05:30"
+      },
+      {
+        "id": "id-gh-c2",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-c2",
+        "connection_id": "conn-gh",
+        "external_user_id": "gh-c2",
+        "login": "demo-c2",
+        "email": null,
+        "verified_by": "emp-admin",
+        "verified_at": "2026-11-01T09:00:00+05:30"
+      },
+      {
+        "id": "id-gh-c3",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-c3",
+        "connection_id": "conn-gh",
+        "external_user_id": "gh-c3",
+        "login": "demo-c3",
+        "email": null,
+        "verified_by": "emp-admin",
+        "verified_at": "2026-11-01T09:00:00+05:30"
+      },
+      {
+        "id": "id-gh-c4",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-c4",
+        "connection_id": "conn-gh",
+        "external_user_id": "gh-c4",
+        "login": "demo-c4",
+        "email": null,
+        "verified_by": "emp-admin",
+        "verified_at": "2026-11-01T09:00:00+05:30"
+      },
+      {
+        "id": "id-gh-unmapped",
+        "organisation_id": "org-demo",
+        "employee_id": null,
+        "connection_id": "conn-gh",
+        "external_user_id": "gh-unmapped",
+        "login": "demo-unmapped",
+        "email": null,
+        "verified_by": null,
+        "verified_at": null
+      }
+    ],
+    "manager_assignments": [
+      {
+        "id": "ma-1",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-c1",
+        "manager_employee_id": "emp-m1",
+        "valid_from": "2026-11-01T09:00:00+05:30",
+        "valid_to": null,
+        "primary_flag": true
+      },
+      {
+        "id": "ma-2",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-c1",
+        "manager_employee_id": "emp-m2",
+        "valid_from": "2026-11-01T09:00:00+05:30",
+        "valid_to": null,
+        "primary_flag": false
+      },
+      {
+        "id": "ma-3",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-c2",
+        "manager_employee_id": "emp-m1",
+        "valid_from": "2026-11-01T09:00:00+05:30",
+        "valid_to": null,
+        "primary_flag": true
+      },
+      {
+        "id": "ma-4",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-c3",
+        "manager_employee_id": "emp-m1",
+        "valid_from": "2026-11-01T09:00:00+05:30",
+        "valid_to": null,
+        "primary_flag": true
+      },
+      {
+        "id": "ma-5",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-m1",
+        "manager_employee_id": "emp-m2",
+        "valid_from": "2026-11-01T09:00:00+05:30",
+        "valid_to": null,
+        "primary_flag": true
+      },
+      {
+        "id": "ma-6",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-c4",
+        "manager_employee_id": "emp-m1",
+        "valid_from": "2026-11-01T09:00:00+05:30",
+        "valid_to": null,
+        "primary_flag": true
+      }
+    ],
+    "projects": [
+      {
+        "id": "proj-gh",
+        "organisation_id": "org-demo",
+        "name": "Nova Demo",
+        "provider_type": "github",
+        "timezone": "Asia/Kolkata",
+        "status": "ACTIVE",
+        "external_ref": "gh-project-1",
+        "policy_version_id": "policy-proj-gh"
+      },
+      {
+        "id": "proj-manual",
+        "organisation_id": "org-demo",
+        "name": "Internal Operations",
+        "provider_type": "manual",
+        "timezone": "Asia/Kolkata",
+        "status": "ACTIVE",
+        "external_ref": null,
+        "policy_version_id": "policy-proj-manual"
+      }
+    ],
+    "project_memberships": [
+      {
+        "id": "pm-proj-gh-m1",
+        "organisation_id": "org-demo",
+        "project_id": "proj-gh",
+        "employee_id": "emp-m1",
+        "project_role": "MANAGER",
+        "primary_manager": true,
+        "valid_from": "2026-11-01T09:00:00+05:30",
+        "valid_to": null
+      },
+      {
+        "id": "pm-proj-gh-c1",
+        "organisation_id": "org-demo",
+        "project_id": "proj-gh",
+        "employee_id": "emp-c1",
+        "project_role": "CONTRIBUTOR",
+        "primary_manager": false,
+        "valid_from": "2026-11-01T09:00:00+05:30",
+        "valid_to": null
+      },
+      {
+        "id": "pm-proj-gh-c2",
+        "organisation_id": "org-demo",
+        "project_id": "proj-gh",
+        "employee_id": "emp-c2",
+        "project_role": "CONTRIBUTOR",
+        "primary_manager": false,
+        "valid_from": "2026-11-01T09:00:00+05:30",
+        "valid_to": null
+      },
+      {
+        "id": "pm-proj-gh-c3",
+        "organisation_id": "org-demo",
+        "project_id": "proj-gh",
+        "employee_id": "emp-c3",
+        "project_role": "CONTRIBUTOR",
+        "primary_manager": false,
+        "valid_from": "2026-11-01T09:00:00+05:30",
+        "valid_to": null
+      },
+      {
+        "id": "pm-proj-gh-c4",
+        "organisation_id": "org-demo",
+        "project_id": "proj-gh",
+        "employee_id": "emp-c4",
+        "project_role": "CONTRIBUTOR",
+        "primary_manager": false,
+        "valid_from": "2026-11-01T09:00:00+05:30",
+        "valid_to": null
+      },
+      {
+        "id": "pm-proj-manual-m2",
+        "organisation_id": "org-demo",
+        "project_id": "proj-manual",
+        "employee_id": "emp-m2",
+        "project_role": "MANAGER",
+        "primary_manager": true,
+        "valid_from": "2026-11-01T09:00:00+05:30",
+        "valid_to": null
+      },
+      {
+        "id": "pm-proj-manual-m1",
+        "organisation_id": "org-demo",
+        "project_id": "proj-manual",
+        "employee_id": "emp-m1",
+        "project_role": "CONTRIBUTOR",
+        "primary_manager": false,
+        "valid_from": "2026-11-01T09:00:00+05:30",
+        "valid_to": null
+      },
+      {
+        "id": "pm-proj-manual-c1",
+        "organisation_id": "org-demo",
+        "project_id": "proj-manual",
+        "employee_id": "emp-c1",
+        "project_role": "CONTRIBUTOR",
+        "primary_manager": false,
+        "valid_from": "2026-11-01T09:00:00+05:30",
+        "valid_to": null
+      },
+      {
+        "id": "pm-proj-manual-c5",
+        "organisation_id": "org-demo",
+        "project_id": "proj-manual",
+        "employee_id": "emp-c5",
+        "project_role": "CONTRIBUTOR",
+        "primary_manager": false,
+        "valid_from": "2026-11-01T09:00:00+05:30",
+        "valid_to": null
+      }
+    ],
+    "project_policy_versions": [
+      {
+        "id": "policy-proj-gh",
+        "organisation_id": "org-demo",
+        "project_id": "proj-gh",
+        "effective_from": "2026-11-01T09:00:00+05:30",
+        "version": 1,
+        "worklog_required": true,
+        "calendar_id": "cal-1",
+        "work_minutes_per_day": 480,
+        "overhead_rules": {
+          "PLANNING": 120,
+          "RELEASE": 60,
+          "PR": 120,
+          "TRAINING": 60,
+          "OTHER": 0
+        },
+        "closure_rules": {
+          "manual_close": true
+        },
+        "changed_by": "emp-admin"
+      },
+      {
+        "id": "policy-proj-manual",
+        "organisation_id": "org-demo",
+        "project_id": "proj-manual",
+        "effective_from": "2026-11-01T09:00:00+05:30",
+        "version": 1,
+        "worklog_required": true,
+        "calendar_id": "cal-1",
+        "work_minutes_per_day": 480,
+        "overhead_rules": {
+          "PLANNING": 120,
+          "RELEASE": 60,
+          "PR": 120,
+          "TRAINING": 60,
+          "OTHER": 0
+        },
+        "closure_rules": {
+          "manual_close": true
+        },
+        "changed_by": "emp-admin"
+      }
+    ],
+    "integration_connections": [
+      {
+        "id": "conn-gh",
+        "organisation_id": "org-demo",
+        "provider": "github",
+        "external_account_id": "demo-installation",
+        "secret_ref": null,
+        "capabilities": {
+          "tickets": true,
+          "sprints": true,
+          "prs": true,
+          "native_worklogs": false,
+          "write_tickets": true
+        },
+        "status": "SIMULATED",
+        "last_success_at": "2026-12-03T18:05:00+05:30"
+      }
+    ],
+    "project_connections": [
+      {
+        "id": "pc-gh",
+        "organisation_id": "org-demo",
+        "project_id": "proj-gh",
+        "connection_id": "conn-gh",
+        "external_project_id": "gh-project-1",
+        "field_mapping": {
+          "Todo": "TODO",
+          "In Progress": "IN_PROGRESS",
+          "Blocked": "BLOCKED",
+          "Done": "DONE"
+        },
+        "primary_tracker": true
+      }
+    ],
+    "repositories": [
+      {
+        "id": "repo-api",
+        "organisation_id": "org-demo",
+        "connection_id": "conn-gh",
+        "external_repo_id": "gh-repo-api",
+        "full_name": "demo/nova-api",
+        "url": "https://example.test/demo/nova-api"
+      },
+      {
+        "id": "repo-web",
+        "organisation_id": "org-demo",
+        "connection_id": "conn-gh",
+        "external_repo_id": "gh-repo-web",
+        "full_name": "demo/nova-web",
+        "url": "https://example.test/demo/nova-web"
+      }
+    ],
+    "project_repositories": [
+      {
+        "id": "prjrepo-api",
+        "organisation_id": "org-demo",
+        "project_id": "proj-gh",
+        "repository_id": "repo-api"
+      },
+      {
+        "id": "prjrepo-web",
+        "organisation_id": "org-demo",
+        "project_id": "proj-gh",
+        "repository_id": "repo-web"
+      }
+    ],
+    "sprints": [
+      {
+        "id": "sprint-03",
+        "organisation_id": "org-demo",
+        "project_id": "proj-gh",
+        "external_iteration_id": "iter-sprint-03",
+        "name": "Sprint 03",
+        "start_date": "2026-11-16",
+        "end_date": "2026-11-27",
+        "release_date": "2026-11-27",
+        "state": "CLOSED",
+        "baseline_at": "2026-11-16T09:00:00+05:30",
+        "closed_at": "2026-11-27T18:00:00+05:30",
+        "closed_by": "emp-m1",
+        "closure_version": 1,
+        "version": 1
+      },
+      {
+        "id": "sprint-04",
+        "organisation_id": "org-demo",
+        "project_id": "proj-gh",
+        "external_iteration_id": "iter-sprint-04",
+        "name": "Sprint 04",
+        "start_date": "2026-11-30",
+        "end_date": "2026-12-11",
+        "release_date": "2026-12-11",
+        "state": "ACTIVE",
+        "baseline_at": "2026-11-30T09:00:00+05:30",
+        "closed_at": null,
+        "closed_by": null,
+        "closure_version": 0,
+        "version": 1
+      },
+      {
+        "id": "sprint-05",
+        "organisation_id": "org-demo",
+        "project_id": "proj-gh",
+        "external_iteration_id": "iter-sprint-05",
+        "name": "Sprint 05",
+        "start_date": "2026-12-14",
+        "end_date": "2026-12-24",
+        "release_date": "2026-12-24",
+        "state": "PLANNED",
+        "baseline_at": null,
+        "closed_at": null,
+        "closed_by": null,
+        "closure_version": 0,
+        "version": 1
+      }
+    ],
+    "sprint_managers": [
+      {
+        "id": "sm-03",
+        "organisation_id": "org-demo",
+        "sprint_id": "sprint-03",
+        "employee_id": "emp-m1",
+        "primary_flag": true,
+        "valid_from": "2026-11-16T10:00:00+05:30",
+        "valid_to": null
+      }
+    ],
+    "tickets": [
+      {
+        "id": "t-142",
+        "organisation_id": "org-demo",
+        "connection_id": "conn-gh",
+        "repository_id": "repo-api",
+        "external_id": "gh-issue-142",
+        "external_key": "#142",
+        "title": "Authentication API",
+        "description": "Synthetic acceptance criteria for Authentication API.",
+        "canonical_status": "DONE",
+        "raw_status": "DONE",
+        "severity": "HIGH",
+        "category": "BE",
+        "due_at": "2026-12-05T17:00:00+05:30",
+        "source_url": "https://example.test/issues/142",
+        "created_at": "2026-11-30T10:00:00+05:30",
+        "source_updated_at": "2026-12-03T15:00:00+05:30",
+        "version": 1,
+        "extra": {},
+        "blocker_reason": null
+      },
+      {
+        "id": "t-156",
+        "organisation_id": "org-demo",
+        "connection_id": "conn-gh",
+        "repository_id": "repo-api",
+        "external_id": "gh-issue-156",
+        "external_key": "#156",
+        "title": "Notification service",
+        "description": "Synthetic acceptance criteria for Notification service.",
+        "canonical_status": "IN_PROGRESS",
+        "raw_status": "IN_PROGRESS",
+        "severity": "HIGH",
+        "category": "BE",
+        "due_at": "2026-12-05T17:00:00+05:30",
+        "source_url": "https://example.test/issues/156",
+        "created_at": "2026-11-30T10:00:00+05:30",
+        "source_updated_at": "2026-12-01T15:00:00+05:30",
+        "version": 1,
+        "extra": {},
+        "blocker_reason": null
+      },
+      {
+        "id": "t-168",
+        "organisation_id": "org-demo",
+        "connection_id": "conn-gh",
+        "repository_id": "repo-api",
+        "external_id": "gh-issue-168",
+        "external_key": "#168",
+        "title": "Dashboard integration",
+        "description": "Synthetic acceptance criteria for Dashboard integration.",
+        "canonical_status": "BLOCKED",
+        "raw_status": "BLOCKED",
+        "severity": "HIGH",
+        "category": "BE",
+        "due_at": "2026-12-05T17:00:00+05:30",
+        "source_url": "https://example.test/issues/168",
+        "created_at": "2026-11-30T10:00:00+05:30",
+        "source_updated_at": "2026-12-02T15:00:00+05:30",
+        "version": 1,
+        "extra": {},
+        "blocker_reason": null
+      },
+      {
+        "id": "t-171",
+        "organisation_id": "org-demo",
+        "connection_id": "conn-gh",
+        "repository_id": "repo-web",
+        "external_id": "gh-issue-171",
+        "external_key": "#171",
+        "title": "Validation regression",
+        "description": "Synthetic acceptance criteria for Validation regression.",
+        "canonical_status": "IN_PROGRESS",
+        "raw_status": "IN_PROGRESS",
+        "severity": "MEDIUM",
+        "category": "FE",
+        "due_at": "2026-12-05T17:00:00+05:30",
+        "source_url": "https://example.test/issues/171",
+        "created_at": "2026-11-30T10:00:00+05:30",
+        "source_updated_at": "2026-12-03T15:00:00+05:30",
+        "version": 1,
+        "extra": {},
+        "blocker_reason": null
+      },
+      {
+        "id": "t-172",
+        "organisation_id": "org-demo",
+        "connection_id": "conn-gh",
+        "repository_id": "repo-api",
+        "external_id": "gh-issue-172",
+        "external_key": "#172",
+        "title": "Shared integration tests",
+        "description": "Synthetic acceptance criteria for Shared integration tests.",
+        "canonical_status": "TODO",
+        "raw_status": "TODO",
+        "severity": "MEDIUM",
+        "category": "BE",
+        "due_at": "2026-12-05T17:00:00+05:30",
+        "source_url": "https://example.test/issues/172",
+        "created_at": "2026-11-30T10:00:00+05:30",
+        "source_updated_at": "2026-11-30T15:00:00+05:30",
+        "version": 1,
+        "extra": {},
+        "blocker_reason": null
+      },
+      {
+        "id": "t-173",
+        "organisation_id": "org-demo",
+        "connection_id": "conn-gh",
+        "repository_id": "repo-web",
+        "external_id": "gh-issue-173",
+        "external_key": "#173",
+        "title": "Unassigned logging task",
+        "description": "Synthetic acceptance criteria for Unassigned logging task.",
+        "canonical_status": "TODO",
+        "raw_status": "TODO",
+        "severity": "LOW",
+        "category": "FE",
+        "due_at": "2026-12-05T17:00:00+05:30",
+        "source_url": "https://example.test/issues/173",
+        "created_at": "2026-11-30T10:00:00+05:30",
+        "source_updated_at": "2026-11-30T15:00:00+05:30",
+        "version": 1,
+        "extra": {},
+        "blocker_reason": null
+      },
+      {
+        "id": "t-174",
+        "organisation_id": "org-demo",
+        "connection_id": "conn-gh",
+        "repository_id": "repo-api",
+        "external_id": "gh-issue-174",
+        "external_key": "#174",
+        "title": "Carryover deployment",
+        "description": "Synthetic acceptance criteria for Carryover deployment.",
+        "canonical_status": "IN_PROGRESS",
+        "raw_status": "IN_PROGRESS",
+        "severity": "HIGH",
+        "category": "BE",
+        "due_at": "2026-12-05T17:00:00+05:30",
+        "source_url": "https://example.test/issues/174",
+        "created_at": "2026-11-20T10:00:00+05:30",
+        "source_updated_at": "2026-12-02T15:00:00+05:30",
+        "version": 1,
+        "extra": {},
+        "blocker_reason": null
+      },
+      {
+        "id": "t-175",
+        "organisation_id": "org-demo",
+        "connection_id": "conn-gh",
+        "repository_id": "repo-web",
+        "external_id": "gh-issue-175",
+        "external_key": "#175",
+        "title": "New timeout issue",
+        "description": "Synthetic acceptance criteria for New timeout issue.",
+        "canonical_status": "TODO",
+        "raw_status": "TODO",
+        "severity": "CRITICAL",
+        "category": "FE",
+        "due_at": "2026-12-05T17:00:00+05:30",
+        "source_url": "https://example.test/issues/175",
+        "created_at": "2026-12-03T10:00:00+05:30",
+        "source_updated_at": "2026-12-03T15:00:00+05:30",
+        "version": 1,
+        "extra": {},
+        "blocker_reason": null
+      },
+      {
+        "id": "t-176",
+        "organisation_id": "org-demo",
+        "connection_id": "conn-gh",
+        "repository_id": "repo-api",
+        "external_id": "gh-issue-176",
+        "external_key": "#176",
+        "title": "Backlog API documentation",
+        "description": "Synthetic acceptance criteria for Backlog API documentation.",
+        "canonical_status": "BACKLOG",
+        "raw_status": "BACKLOG",
+        "severity": "LOW",
+        "category": "BE",
+        "due_at": null,
+        "source_url": "https://example.test/issues/176",
+        "created_at": "2026-11-30T10:00:00+05:30",
+        "source_updated_at": "2026-11-30T15:00:00+05:30",
+        "version": 1,
+        "extra": {},
+        "blocker_reason": null
+      },
+      {
+        "id": "t-177",
+        "organisation_id": "org-demo",
+        "connection_id": "conn-gh",
+        "repository_id": "repo-web",
+        "external_id": "gh-issue-177",
+        "external_key": "#177",
+        "title": "Unknown assigning actor",
+        "description": "Synthetic acceptance criteria for Unknown assigning actor.",
+        "canonical_status": "TODO",
+        "raw_status": "TODO",
+        "severity": "UNKNOWN",
+        "category": "FE",
+        "due_at": "2026-12-05T17:00:00+05:30",
+        "source_url": "https://example.test/issues/177",
+        "created_at": "2026-11-30T10:00:00+05:30",
+        "source_updated_at": "2026-11-30T15:00:00+05:30",
+        "version": 1,
+        "extra": {},
+        "blocker_reason": null
+      },
+      {
+        "id": "t-130",
+        "organisation_id": "org-demo",
+        "connection_id": "conn-gh",
+        "repository_id": "repo-api",
+        "external_id": "gh-issue-130",
+        "external_key": "#130",
+        "title": "November API validation",
+        "description": "Synthetic acceptance criteria for November API validation.",
+        "canonical_status": "DONE",
+        "raw_status": "DONE",
+        "severity": "MEDIUM",
+        "category": "BE",
+        "due_at": null,
+        "source_url": "https://example.test/issues/130",
+        "created_at": "2026-11-16T10:00:00+05:30",
+        "source_updated_at": "2026-11-24T15:00:00+05:30",
+        "version": 1,
+        "extra": {},
+        "blocker_reason": null
+      },
+      {
+        "id": "t-131",
+        "organisation_id": "org-demo",
+        "connection_id": "conn-gh",
+        "repository_id": "repo-web",
+        "external_id": "gh-issue-131",
+        "external_key": "#131",
+        "title": "November frontend tests",
+        "description": "Synthetic acceptance criteria for November frontend tests.",
+        "canonical_status": "DONE",
+        "raw_status": "DONE",
+        "severity": "MEDIUM",
+        "category": "FE",
+        "due_at": null,
+        "source_url": "https://example.test/issues/131",
+        "created_at": "2026-11-16T10:00:00+05:30",
+        "source_updated_at": "2026-11-26T15:00:00+05:30",
+        "version": 1,
+        "extra": {},
+        "blocker_reason": null
+      },
+      {
+        "id": "t-manual-1",
+        "organisation_id": "org-demo",
+        "connection_id": null,
+        "repository_id": null,
+        "external_id": null,
+        "external_key": "MAN-1",
+        "title": "Write internal runbook",
+        "description": "Synthetic non-code activity",
+        "canonical_status": "DONE",
+        "raw_status": null,
+        "severity": "MEDIUM",
+        "category": "Admin",
+        "due_at": null,
+        "source_url": null,
+        "created_at": "2026-11-18T10:00:00+05:30",
+        "source_updated_at": "2026-11-25T10:00:00+05:30",
+        "version": 1,
+        "extra": {},
+        "blocker_reason": null
+      }
+    ],
+    "project_tickets": [
+      {
+        "id": "pt-142",
+        "organisation_id": "org-demo",
+        "project_id": "proj-gh",
+        "ticket_id": "t-142",
+        "provider_project_item_id": "item-142",
+        "project_fields": {}
+      },
+      {
+        "id": "pt-156",
+        "organisation_id": "org-demo",
+        "project_id": "proj-gh",
+        "ticket_id": "t-156",
+        "provider_project_item_id": "item-156",
+        "project_fields": {}
+      },
+      {
+        "id": "pt-168",
+        "organisation_id": "org-demo",
+        "project_id": "proj-gh",
+        "ticket_id": "t-168",
+        "provider_project_item_id": "item-168",
+        "project_fields": {}
+      },
+      {
+        "id": "pt-171",
+        "organisation_id": "org-demo",
+        "project_id": "proj-gh",
+        "ticket_id": "t-171",
+        "provider_project_item_id": "item-171",
+        "project_fields": {}
+      },
+      {
+        "id": "pt-172",
+        "organisation_id": "org-demo",
+        "project_id": "proj-gh",
+        "ticket_id": "t-172",
+        "provider_project_item_id": "item-172",
+        "project_fields": {}
+      },
+      {
+        "id": "pt-173",
+        "organisation_id": "org-demo",
+        "project_id": "proj-gh",
+        "ticket_id": "t-173",
+        "provider_project_item_id": "item-173",
+        "project_fields": {}
+      },
+      {
+        "id": "pt-174",
+        "organisation_id": "org-demo",
+        "project_id": "proj-gh",
+        "ticket_id": "t-174",
+        "provider_project_item_id": "item-174",
+        "project_fields": {}
+      },
+      {
+        "id": "pt-175",
+        "organisation_id": "org-demo",
+        "project_id": "proj-gh",
+        "ticket_id": "t-175",
+        "provider_project_item_id": "item-175",
+        "project_fields": {}
+      },
+      {
+        "id": "pt-176",
+        "organisation_id": "org-demo",
+        "project_id": "proj-gh",
+        "ticket_id": "t-176",
+        "provider_project_item_id": "item-176",
+        "project_fields": {}
+      },
+      {
+        "id": "pt-177",
+        "organisation_id": "org-demo",
+        "project_id": "proj-gh",
+        "ticket_id": "t-177",
+        "provider_project_item_id": "item-177",
+        "project_fields": {}
+      },
+      {
+        "id": "pt-130",
+        "organisation_id": "org-demo",
+        "project_id": "proj-gh",
+        "ticket_id": "t-130",
+        "provider_project_item_id": "item-130",
+        "project_fields": {}
+      },
+      {
+        "id": "pt-131",
+        "organisation_id": "org-demo",
+        "project_id": "proj-gh",
+        "ticket_id": "t-131",
+        "provider_project_item_id": "item-131",
+        "project_fields": {}
+      },
+      {
+        "id": "pt-manual-1",
+        "organisation_id": "org-demo",
+        "project_id": "proj-manual",
+        "ticket_id": "t-manual-1",
+        "provider_project_item_id": null,
+        "project_fields": {}
+      }
+    ],
+    "sprint_tickets": [
+      {
+        "id": "st-142-04",
+        "organisation_id": "org-demo",
+        "sprint_id": "sprint-04",
+        "project_ticket_id": "pt-142",
+        "added_at": "2026-11-30T09:00:00+05:30",
+        "removed_at": null,
+        "baseline_estimate_minutes": 480,
+        "current_estimate_minutes": 480,
+        "remaining_minutes": 0,
+        "outcome": null,
+        "spillover_reason": null,
+        "prior_membership_id": null
+      },
+      {
+        "id": "st-156-04",
+        "organisation_id": "org-demo",
+        "sprint_id": "sprint-04",
+        "project_ticket_id": "pt-156",
+        "added_at": "2026-11-30T09:00:00+05:30",
+        "removed_at": null,
+        "baseline_estimate_minutes": 720,
+        "current_estimate_minutes": 720,
+        "remaining_minutes": 480,
+        "outcome": null,
+        "spillover_reason": null,
+        "prior_membership_id": null
+      },
+      {
+        "id": "st-168-04",
+        "organisation_id": "org-demo",
+        "sprint_id": "sprint-04",
+        "project_ticket_id": "pt-168",
+        "added_at": "2026-11-30T09:00:00+05:30",
+        "removed_at": null,
+        "baseline_estimate_minutes": 480,
+        "current_estimate_minutes": 480,
+        "remaining_minutes": 420,
+        "outcome": null,
+        "spillover_reason": null,
+        "prior_membership_id": null
+      },
+      {
+        "id": "st-171-04",
+        "organisation_id": "org-demo",
+        "sprint_id": "sprint-04",
+        "project_ticket_id": "pt-171",
+        "added_at": "2026-11-30T09:00:00+05:30",
+        "removed_at": null,
+        "baseline_estimate_minutes": 360,
+        "current_estimate_minutes": 360,
+        "remaining_minutes": 240,
+        "outcome": null,
+        "spillover_reason": null,
+        "prior_membership_id": null
+      },
+      {
+        "id": "st-172-04",
+        "organisation_id": "org-demo",
+        "sprint_id": "sprint-04",
+        "project_ticket_id": "pt-172",
+        "added_at": "2026-11-30T09:00:00+05:30",
+        "removed_at": null,
+        "baseline_estimate_minutes": 600,
+        "current_estimate_minutes": 600,
+        "remaining_minutes": 600,
+        "outcome": null,
+        "spillover_reason": null,
+        "prior_membership_id": null
+      },
+      {
+        "id": "st-173-04",
+        "organisation_id": "org-demo",
+        "sprint_id": "sprint-04",
+        "project_ticket_id": "pt-173",
+        "added_at": "2026-11-30T09:00:00+05:30",
+        "removed_at": null,
+        "baseline_estimate_minutes": 240,
+        "current_estimate_minutes": 240,
+        "remaining_minutes": 240,
+        "outcome": null,
+        "spillover_reason": null,
+        "prior_membership_id": null
+      },
+      {
+        "id": "st-174-04",
+        "organisation_id": "org-demo",
+        "sprint_id": "sprint-04",
+        "project_ticket_id": "pt-174",
+        "added_at": "2026-11-30T09:00:00+05:30",
+        "removed_at": null,
+        "baseline_estimate_minutes": 360,
+        "current_estimate_minutes": 360,
+        "remaining_minutes": 180,
+        "outcome": null,
+        "spillover_reason": null,
+        "prior_membership_id": "st-174-03"
+      },
+      {
+        "id": "st-175-04",
+        "organisation_id": "org-demo",
+        "sprint_id": "sprint-04",
+        "project_ticket_id": "pt-175",
+        "added_at": "2026-12-03T10:00:00+05:30",
+        "removed_at": null,
+        "baseline_estimate_minutes": null,
+        "current_estimate_minutes": 240,
+        "remaining_minutes": 240,
+        "outcome": null,
+        "spillover_reason": null,
+        "prior_membership_id": null
+      },
+      {
+        "id": "st-177-04",
+        "organisation_id": "org-demo",
+        "sprint_id": "sprint-04",
+        "project_ticket_id": "pt-177",
+        "added_at": "2026-11-30T09:00:00+05:30",
+        "removed_at": null,
+        "baseline_estimate_minutes": 120,
+        "current_estimate_minutes": 120,
+        "remaining_minutes": 120,
+        "outcome": null,
+        "spillover_reason": null,
+        "prior_membership_id": null
+      },
+      {
+        "id": "st-130-03",
+        "organisation_id": "org-demo",
+        "sprint_id": "sprint-03",
+        "project_ticket_id": "pt-130",
+        "added_at": "2026-11-16T09:00:00+05:30",
+        "removed_at": null,
+        "baseline_estimate_minutes": 480,
+        "current_estimate_minutes": 480,
+        "remaining_minutes": 0,
+        "outcome": "COMPLETED",
+        "spillover_reason": null,
+        "prior_membership_id": null
+      },
+      {
+        "id": "st-131-03",
+        "organisation_id": "org-demo",
+        "sprint_id": "sprint-03",
+        "project_ticket_id": "pt-131",
+        "added_at": "2026-11-16T09:00:00+05:30",
+        "removed_at": null,
+        "baseline_estimate_minutes": 360,
+        "current_estimate_minutes": 360,
+        "remaining_minutes": 0,
+        "outcome": "COMPLETED",
+        "spillover_reason": null,
+        "prior_membership_id": null
+      },
+      {
+        "id": "st-174-03",
+        "organisation_id": "org-demo",
+        "sprint_id": "sprint-03",
+        "project_ticket_id": "pt-174",
+        "added_at": "2026-11-20T10:00:00+05:30",
+        "removed_at": null,
+        "baseline_estimate_minutes": 480,
+        "current_estimate_minutes": 480,
+        "remaining_minutes": 360,
+        "outcome": "SPILLOVER",
+        "spillover_reason": "Deployment dependency pending",
+        "prior_membership_id": null
+      }
+    ],
+    "ticket_assignments": [
+      {
+        "id": "ta-142-c1",
+        "organisation_id": "org-demo",
+        "project_ticket_id": "pt-142",
+        "employee_id": "emp-c1",
+        "assigned_by_employee_id": "emp-m1",
+        "assigned_at": "2026-11-30T10:00:00+05:30",
+        "ended_at": null,
+        "source_event_id": "ev-142-create"
+      },
+      {
+        "id": "ta-156-c1",
+        "organisation_id": "org-demo",
+        "project_ticket_id": "pt-156",
+        "employee_id": "emp-c1",
+        "assigned_by_employee_id": "emp-m1",
+        "assigned_at": "2026-11-30T10:00:00+05:30",
+        "ended_at": null,
+        "source_event_id": "ev-156-create"
+      },
+      {
+        "id": "ta-168-c2",
+        "organisation_id": "org-demo",
+        "project_ticket_id": "pt-168",
+        "employee_id": "emp-c2",
+        "assigned_by_employee_id": "emp-m1",
+        "assigned_at": "2026-11-30T10:00:00+05:30",
+        "ended_at": null,
+        "source_event_id": "ev-168-create"
+      },
+      {
+        "id": "ta-171-c2",
+        "organisation_id": "org-demo",
+        "project_ticket_id": "pt-171",
+        "employee_id": "emp-c2",
+        "assigned_by_employee_id": "emp-m1",
+        "assigned_at": "2026-11-30T10:00:00+05:30",
+        "ended_at": null,
+        "source_event_id": "ev-171-create"
+      },
+      {
+        "id": "ta-172-c1",
+        "organisation_id": "org-demo",
+        "project_ticket_id": "pt-172",
+        "employee_id": "emp-c1",
+        "assigned_by_employee_id": "emp-m1",
+        "assigned_at": "2026-11-30T10:00:00+05:30",
+        "ended_at": null,
+        "source_event_id": "ev-172-create"
+      },
+      {
+        "id": "ta-172-c3",
+        "organisation_id": "org-demo",
+        "project_ticket_id": "pt-172",
+        "employee_id": "emp-c3",
+        "assigned_by_employee_id": "emp-m1",
+        "assigned_at": "2026-11-30T10:00:00+05:30",
+        "ended_at": null,
+        "source_event_id": "ev-172-create"
+      },
+      {
+        "id": "ta-174-c3",
+        "organisation_id": "org-demo",
+        "project_ticket_id": "pt-174",
+        "employee_id": "emp-c3",
+        "assigned_by_employee_id": "emp-m1",
+        "assigned_at": "2026-11-20T10:00:00+05:30",
+        "ended_at": null,
+        "source_event_id": "ev-174-create"
+      },
+      {
+        "id": "ta-175-c2",
+        "organisation_id": "org-demo",
+        "project_ticket_id": "pt-175",
+        "employee_id": "emp-c2",
+        "assigned_by_employee_id": "emp-m1",
+        "assigned_at": "2026-12-03T10:00:00+05:30",
+        "ended_at": null,
+        "source_event_id": "ev-175-create"
+      },
+      {
+        "id": "ta-176-c1",
+        "organisation_id": "org-demo",
+        "project_ticket_id": "pt-176",
+        "employee_id": "emp-c1",
+        "assigned_by_employee_id": "emp-m1",
+        "assigned_at": "2026-11-30T10:00:00+05:30",
+        "ended_at": null,
+        "source_event_id": "ev-176-create"
+      },
+      {
+        "id": "ta-177-c4",
+        "organisation_id": "org-demo",
+        "project_ticket_id": "pt-177",
+        "employee_id": "emp-c4",
+        "assigned_by_employee_id": null,
+        "assigned_at": "2026-11-30T10:00:00+05:30",
+        "ended_at": null,
+        "source_event_id": "ev-177-create"
+      },
+      {
+        "id": "ta-130-c1",
+        "organisation_id": "org-demo",
+        "project_ticket_id": "pt-130",
+        "employee_id": "emp-c1",
+        "assigned_by_employee_id": "emp-m1",
+        "assigned_at": "2026-11-16T10:00:00+05:30",
+        "ended_at": null,
+        "source_event_id": "ev-130-create"
+      },
+      {
+        "id": "ta-131-c2",
+        "organisation_id": "org-demo",
+        "project_ticket_id": "pt-131",
+        "employee_id": "emp-c2",
+        "assigned_by_employee_id": "emp-m1",
+        "assigned_at": "2026-11-16T10:00:00+05:30",
+        "ended_at": null,
+        "source_event_id": "ev-131-create"
+      },
+      {
+        "id": "ta-manual-c1",
+        "organisation_id": "org-demo",
+        "project_ticket_id": "pt-manual-1",
+        "employee_id": "emp-c1",
+        "assigned_by_employee_id": "emp-m2",
+        "assigned_at": "2026-11-18T10:00:00+05:30",
+        "ended_at": null,
+        "source_event_id": "ev-manual-create"
+      }
+    ],
+    "ticket_dependencies": [
+      {
+        "id": "dep-1",
+        "organisation_id": "org-demo",
+        "from_ticket_id": "t-168",
+        "to_ticket_id": "t-156",
+        "relation": "BLOCKED_BY",
+        "source": "SIMULATED_PROVIDER",
+        "valid_from": "2026-12-02T10:00:00+05:30",
+        "valid_to": null
+      }
+    ],
+    "ticket_comments": [
+      {
+        "id": "comment-130",
+        "organisation_id": "org-demo",
+        "ticket_id": "t-130",
+        "author_employee_id": "emp-c1",
+        "external_comment_id": "gh-comment-130",
+        "body": "Validated API edge cases and added tests.",
+        "posted_at": "2026-11-24T10:00:00+05:30",
+        "edited_at": null,
+        "source_url": "https://example.test/issues/130#comment",
+        "version": 1
+      },
+      {
+        "id": "comment-142",
+        "organisation_id": "org-demo",
+        "ticket_id": "t-142",
+        "author_employee_id": "emp-c1",
+        "external_comment_id": "gh-comment-142",
+        "body": "Implemented authentication, added unit tests; ready for demo.",
+        "posted_at": "2026-12-03T14:00:00+05:30",
+        "edited_at": null,
+        "source_url": "https://example.test/issues/142#comment",
+        "version": 1
+      }
+    ],
+    "ticket_events": [
+      {
+        "id": "ev-142-create",
+        "organisation_id": "org-demo",
+        "ticket_id": "t-142",
+        "project_ticket_id": "pt-142",
+        "source_event_key": "create-142",
+        "actor_employee_id": "emp-m1",
+        "event_type": "CREATED",
+        "before": null,
+        "after": {
+          "status": "TODO"
+        },
+        "occurred_at": "2026-11-30T10:00:00+05:30",
+        "ingested_at": "2026-11-30T10:00:00+05:30"
+      },
+      {
+        "id": "ev-142-status",
+        "organisation_id": "org-demo",
+        "ticket_id": "t-142",
+        "project_ticket_id": "pt-142",
+        "source_event_key": "status-142",
+        "actor_employee_id": "emp-c1",
+        "event_type": "STATUS_CHANGED",
+        "before": {
+          "status": "TODO"
+        },
+        "after": {
+          "status": "DONE"
+        },
+        "occurred_at": "2026-12-03T15:00:00+05:30",
+        "ingested_at": "2026-12-03T15:00:00+05:30"
+      },
+      {
+        "id": "ev-156-create",
+        "organisation_id": "org-demo",
+        "ticket_id": "t-156",
+        "project_ticket_id": "pt-156",
+        "source_event_key": "create-156",
+        "actor_employee_id": "emp-m1",
+        "event_type": "CREATED",
+        "before": null,
+        "after": {
+          "status": "TODO"
+        },
+        "occurred_at": "2026-11-30T10:00:00+05:30",
+        "ingested_at": "2026-11-30T10:00:00+05:30"
+      },
+      {
+        "id": "ev-156-status",
+        "organisation_id": "org-demo",
+        "ticket_id": "t-156",
+        "project_ticket_id": "pt-156",
+        "source_event_key": "status-156",
+        "actor_employee_id": "emp-c1",
+        "event_type": "STATUS_CHANGED",
+        "before": {
+          "status": "TODO"
+        },
+        "after": {
+          "status": "IN_PROGRESS"
+        },
+        "occurred_at": "2026-12-01T15:00:00+05:30",
+        "ingested_at": "2026-12-01T15:00:00+05:30"
+      },
+      {
+        "id": "ev-168-create",
+        "organisation_id": "org-demo",
+        "ticket_id": "t-168",
+        "project_ticket_id": "pt-168",
+        "source_event_key": "create-168",
+        "actor_employee_id": "emp-m1",
+        "event_type": "CREATED",
+        "before": null,
+        "after": {
+          "status": "TODO"
+        },
+        "occurred_at": "2026-11-30T10:00:00+05:30",
+        "ingested_at": "2026-11-30T10:00:00+05:30"
+      },
+      {
+        "id": "ev-168-status",
+        "organisation_id": "org-demo",
+        "ticket_id": "t-168",
+        "project_ticket_id": "pt-168",
+        "source_event_key": "status-168",
+        "actor_employee_id": "emp-c2",
+        "event_type": "STATUS_CHANGED",
+        "before": {
+          "status": "TODO"
+        },
+        "after": {
+          "status": "BLOCKED"
+        },
+        "occurred_at": "2026-12-02T15:00:00+05:30",
+        "ingested_at": "2026-12-02T15:00:00+05:30"
+      },
+      {
+        "id": "ev-171-create",
+        "organisation_id": "org-demo",
+        "ticket_id": "t-171",
+        "project_ticket_id": "pt-171",
+        "source_event_key": "create-171",
+        "actor_employee_id": "emp-m1",
+        "event_type": "CREATED",
+        "before": null,
+        "after": {
+          "status": "TODO"
+        },
+        "occurred_at": "2026-11-30T10:00:00+05:30",
+        "ingested_at": "2026-11-30T10:00:00+05:30"
+      },
+      {
+        "id": "ev-171-status",
+        "organisation_id": "org-demo",
+        "ticket_id": "t-171",
+        "project_ticket_id": "pt-171",
+        "source_event_key": "status-171",
+        "actor_employee_id": "emp-c2",
+        "event_type": "STATUS_CHANGED",
+        "before": {
+          "status": "TODO"
+        },
+        "after": {
+          "status": "IN_PROGRESS"
+        },
+        "occurred_at": "2026-12-03T15:00:00+05:30",
+        "ingested_at": "2026-12-03T15:00:00+05:30"
+      },
+      {
+        "id": "ev-172-create",
+        "organisation_id": "org-demo",
+        "ticket_id": "t-172",
+        "project_ticket_id": "pt-172",
+        "source_event_key": "create-172",
+        "actor_employee_id": "emp-m1",
+        "event_type": "CREATED",
+        "before": null,
+        "after": {
+          "status": "TODO"
+        },
+        "occurred_at": "2026-11-30T10:00:00+05:30",
+        "ingested_at": "2026-11-30T10:00:00+05:30"
+      },
+      {
+        "id": "ev-173-create",
+        "organisation_id": "org-demo",
+        "ticket_id": "t-173",
+        "project_ticket_id": "pt-173",
+        "source_event_key": "create-173",
+        "actor_employee_id": "emp-m1",
+        "event_type": "CREATED",
+        "before": null,
+        "after": {
+          "status": "TODO"
+        },
+        "occurred_at": "2026-11-30T10:00:00+05:30",
+        "ingested_at": "2026-11-30T10:00:00+05:30"
+      },
+      {
+        "id": "ev-174-create",
+        "organisation_id": "org-demo",
+        "ticket_id": "t-174",
+        "project_ticket_id": "pt-174",
+        "source_event_key": "create-174",
+        "actor_employee_id": "emp-m1",
+        "event_type": "CREATED",
+        "before": null,
+        "after": {
+          "status": "TODO"
+        },
+        "occurred_at": "2026-11-20T10:00:00+05:30",
+        "ingested_at": "2026-11-20T10:00:00+05:30"
+      },
+      {
+        "id": "ev-174-status",
+        "organisation_id": "org-demo",
+        "ticket_id": "t-174",
+        "project_ticket_id": "pt-174",
+        "source_event_key": "status-174",
+        "actor_employee_id": "emp-c3",
+        "event_type": "STATUS_CHANGED",
+        "before": {
+          "status": "TODO"
+        },
+        "after": {
+          "status": "IN_PROGRESS"
+        },
+        "occurred_at": "2026-12-02T15:00:00+05:30",
+        "ingested_at": "2026-12-02T15:00:00+05:30"
+      },
+      {
+        "id": "ev-175-create",
+        "organisation_id": "org-demo",
+        "ticket_id": "t-175",
+        "project_ticket_id": "pt-175",
+        "source_event_key": "create-175",
+        "actor_employee_id": "emp-m1",
+        "event_type": "CREATED",
+        "before": null,
+        "after": {
+          "status": "TODO"
+        },
+        "occurred_at": "2026-12-03T10:00:00+05:30",
+        "ingested_at": "2026-12-03T10:00:00+05:30"
+      },
+      {
+        "id": "ev-176-create",
+        "organisation_id": "org-demo",
+        "ticket_id": "t-176",
+        "project_ticket_id": "pt-176",
+        "source_event_key": "create-176",
+        "actor_employee_id": "emp-m1",
+        "event_type": "CREATED",
+        "before": null,
+        "after": {
+          "status": "TODO"
+        },
+        "occurred_at": "2026-11-30T10:00:00+05:30",
+        "ingested_at": "2026-11-30T10:00:00+05:30"
+      },
+      {
+        "id": "ev-176-status",
+        "organisation_id": "org-demo",
+        "ticket_id": "t-176",
+        "project_ticket_id": "pt-176",
+        "source_event_key": "status-176",
+        "actor_employee_id": "emp-c1",
+        "event_type": "STATUS_CHANGED",
+        "before": {
+          "status": "TODO"
+        },
+        "after": {
+          "status": "BACKLOG"
+        },
+        "occurred_at": "2026-11-30T15:00:00+05:30",
+        "ingested_at": "2026-11-30T15:00:00+05:30"
+      },
+      {
+        "id": "ev-177-create",
+        "organisation_id": "org-demo",
+        "ticket_id": "t-177",
+        "project_ticket_id": "pt-177",
+        "source_event_key": "create-177",
+        "actor_employee_id": null,
+        "event_type": "CREATED",
+        "before": null,
+        "after": {
+          "status": "TODO"
+        },
+        "occurred_at": "2026-11-30T10:00:00+05:30",
+        "ingested_at": "2026-11-30T10:00:00+05:30"
+      },
+      {
+        "id": "ev-130-create",
+        "organisation_id": "org-demo",
+        "ticket_id": "t-130",
+        "project_ticket_id": "pt-130",
+        "source_event_key": "create-130",
+        "actor_employee_id": "emp-m1",
+        "event_type": "CREATED",
+        "before": null,
+        "after": {
+          "status": "TODO"
+        },
+        "occurred_at": "2026-11-16T10:00:00+05:30",
+        "ingested_at": "2026-11-16T10:00:00+05:30"
+      },
+      {
+        "id": "ev-130-status",
+        "organisation_id": "org-demo",
+        "ticket_id": "t-130",
+        "project_ticket_id": "pt-130",
+        "source_event_key": "status-130",
+        "actor_employee_id": "emp-c1",
+        "event_type": "STATUS_CHANGED",
+        "before": {
+          "status": "TODO"
+        },
+        "after": {
+          "status": "DONE"
+        },
+        "occurred_at": "2026-11-24T15:00:00+05:30",
+        "ingested_at": "2026-11-24T15:00:00+05:30"
+      },
+      {
+        "id": "ev-131-create",
+        "organisation_id": "org-demo",
+        "ticket_id": "t-131",
+        "project_ticket_id": "pt-131",
+        "source_event_key": "create-131",
+        "actor_employee_id": "emp-m1",
+        "event_type": "CREATED",
+        "before": null,
+        "after": {
+          "status": "TODO"
+        },
+        "occurred_at": "2026-11-16T10:00:00+05:30",
+        "ingested_at": "2026-11-16T10:00:00+05:30"
+      },
+      {
+        "id": "ev-131-status",
+        "organisation_id": "org-demo",
+        "ticket_id": "t-131",
+        "project_ticket_id": "pt-131",
+        "source_event_key": "status-131",
+        "actor_employee_id": "emp-c2",
+        "event_type": "STATUS_CHANGED",
+        "before": {
+          "status": "TODO"
+        },
+        "after": {
+          "status": "DONE"
+        },
+        "occurred_at": "2026-11-26T15:00:00+05:30",
+        "ingested_at": "2026-11-26T15:00:00+05:30"
+      },
+      {
+        "id": "ev-171-reopen",
+        "organisation_id": "org-demo",
+        "ticket_id": "t-171",
+        "project_ticket_id": "pt-171",
+        "source_event_key": "reopen-171",
+        "actor_employee_id": "emp-c2",
+        "event_type": "REOPENED",
+        "before": {
+          "status": "DONE"
+        },
+        "after": {
+          "status": "IN_PROGRESS"
+        },
+        "occurred_at": "2026-12-03T12:00:00+05:30",
+        "ingested_at": "2026-12-03T12:00:00+05:30"
+      },
+      {
+        "id": "ev-manual-create",
+        "organisation_id": "org-demo",
+        "ticket_id": "t-manual-1",
+        "project_ticket_id": "pt-manual-1",
+        "source_event_key": "manual-create",
+        "actor_employee_id": "emp-m2",
+        "event_type": "CREATED",
+        "before": null,
+        "after": {
+          "status": "TODO"
+        },
+        "occurred_at": "2026-11-18T10:00:00+05:30",
+        "ingested_at": "2026-11-18T10:00:00+05:30"
+      },
+      {
+        "id": "ev-manual-done",
+        "organisation_id": "org-demo",
+        "ticket_id": "t-manual-1",
+        "project_ticket_id": "pt-manual-1",
+        "source_event_key": "manual-done",
+        "actor_employee_id": "emp-c1",
+        "event_type": "STATUS_CHANGED",
+        "before": {
+          "status": "IN_PROGRESS"
+        },
+        "after": {
+          "status": "DONE"
+        },
+        "occurred_at": "2026-11-25T10:00:00+05:30",
+        "ingested_at": "2026-11-25T10:00:00+05:30"
+      }
+    ],
+    "work_calendars": [
+      {
+        "id": "cal-1",
+        "organisation_id": "org-demo",
+        "name": "India Demo",
+        "weekday_mask": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "timezone": "Asia/Kolkata",
+        "work_minutes_per_day": 480
+      }
+    ],
+    "holidays": [
+      {
+        "id": "hol-1",
+        "organisation_id": "org-demo",
+        "calendar_id": "cal-1",
+        "date": "2026-12-04",
+        "name": "Synthetic company holiday"
+      }
+    ],
+    "sprint_capacity": [
+      {
+        "id": "cap-c1",
+        "organisation_id": "org-demo",
+        "sprint_id": "sprint-04",
+        "employee_id": "emp-c1",
+        "bandwidth_pct": 60,
+        "available_minutes": 2376,
+        "version": 1,
+        "effective_at": "2026-11-30T09:00:00+05:30",
+        "policy_version_id": "policy-proj-gh"
+      },
+      {
+        "id": "cap-c2",
+        "organisation_id": "org-demo",
+        "sprint_id": "sprint-04",
+        "employee_id": "emp-c2",
+        "bandwidth_pct": 100,
+        "available_minutes": 3960,
+        "version": 1,
+        "effective_at": "2026-11-30T09:00:00+05:30",
+        "policy_version_id": "policy-proj-gh"
+      },
+      {
+        "id": "cap-c3",
+        "organisation_id": "org-demo",
+        "sprint_id": "sprint-04",
+        "employee_id": "emp-c3",
+        "bandwidth_pct": 80,
+        "available_minutes": 2976,
+        "version": 1,
+        "effective_at": "2026-11-30T09:00:00+05:30",
+        "policy_version_id": "policy-proj-gh"
+      },
+      {
+        "id": "cap-c4",
+        "organisation_id": "org-demo",
+        "sprint_id": "sprint-04",
+        "employee_id": "emp-c4",
+        "bandwidth_pct": 10,
+        "available_minutes": 396,
+        "version": 1,
+        "effective_at": "2026-11-30T09:00:00+05:30",
+        "policy_version_id": "policy-proj-gh"
+      }
+    ],
+    "capacity_overheads": [
+      {
+        "id": "ov-c1-PLANNING",
+        "organisation_id": "org-demo",
+        "capacity_id": "cap-c1",
+        "category": "PLANNING",
+        "minutes": 120
+      },
+      {
+        "id": "ov-c1-RELEASE",
+        "organisation_id": "org-demo",
+        "capacity_id": "cap-c1",
+        "category": "RELEASE",
+        "minutes": 60
+      },
+      {
+        "id": "ov-c1-PR",
+        "organisation_id": "org-demo",
+        "capacity_id": "cap-c1",
+        "category": "PR",
+        "minutes": 120
+      },
+      {
+        "id": "ov-c1-TRAINING",
+        "organisation_id": "org-demo",
+        "capacity_id": "cap-c1",
+        "category": "TRAINING",
+        "minutes": 60
+      },
+      {
+        "id": "ov-c2-PLANNING",
+        "organisation_id": "org-demo",
+        "capacity_id": "cap-c2",
+        "category": "PLANNING",
+        "minutes": 120
+      },
+      {
+        "id": "ov-c2-RELEASE",
+        "organisation_id": "org-demo",
+        "capacity_id": "cap-c2",
+        "category": "RELEASE",
+        "minutes": 60
+      },
+      {
+        "id": "ov-c2-PR",
+        "organisation_id": "org-demo",
+        "capacity_id": "cap-c2",
+        "category": "PR",
+        "minutes": 120
+      },
+      {
+        "id": "ov-c2-TRAINING",
+        "organisation_id": "org-demo",
+        "capacity_id": "cap-c2",
+        "category": "TRAINING",
+        "minutes": 60
+      },
+      {
+        "id": "ov-c3-PLANNING",
+        "organisation_id": "org-demo",
+        "capacity_id": "cap-c3",
+        "category": "PLANNING",
+        "minutes": 120
+      },
+      {
+        "id": "ov-c3-RELEASE",
+        "organisation_id": "org-demo",
+        "capacity_id": "cap-c3",
+        "category": "RELEASE",
+        "minutes": 60
+      },
+      {
+        "id": "ov-c3-PR",
+        "organisation_id": "org-demo",
+        "capacity_id": "cap-c3",
+        "category": "PR",
+        "minutes": 120
+      },
+      {
+        "id": "ov-c3-TRAINING",
+        "organisation_id": "org-demo",
+        "capacity_id": "cap-c3",
+        "category": "TRAINING",
+        "minutes": 60
+      },
+      {
+        "id": "ov-c4-PLANNING",
+        "organisation_id": "org-demo",
+        "capacity_id": "cap-c4",
+        "category": "PLANNING",
+        "minutes": 120
+      },
+      {
+        "id": "ov-c4-RELEASE",
+        "organisation_id": "org-demo",
+        "capacity_id": "cap-c4",
+        "category": "RELEASE",
+        "minutes": 60
+      },
+      {
+        "id": "ov-c4-PR",
+        "organisation_id": "org-demo",
+        "capacity_id": "cap-c4",
+        "category": "PR",
+        "minutes": 120
+      },
+      {
+        "id": "ov-c4-TRAINING",
+        "organisation_id": "org-demo",
+        "capacity_id": "cap-c4",
+        "category": "TRAINING",
+        "minutes": 60
+      }
+    ],
+    "leave_requests": [
+      {
+        "id": "leave-1",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-c3",
+        "start_date": "2026-12-03",
+        "end_date": "2026-12-03",
+        "partial_minutes": 240,
+        "type": "PLANNED",
+        "status": "APPROVED",
+        "approver_id": "emp-m1",
+        "decided_at": "2026-12-02T11:00:00+05:30",
+        "note": null,
+        "version": 1
+      },
+      {
+        "id": "leave-2",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-c2",
+        "start_date": "2026-12-07",
+        "end_date": "2026-12-07",
+        "partial_minutes": 480,
+        "type": "PLANNED",
+        "status": "PENDING",
+        "approver_id": null,
+        "decided_at": null,
+        "note": null,
+        "version": 1
+      }
+    ],
+    "leave_days": [
+      {
+        "id": "ld-1",
+        "organisation_id": "org-demo",
+        "leave_id": "leave-1",
+        "work_date": "2026-12-03",
+        "approved_minutes": 240
+      }
+    ],
+    "sprint_allocations": [
+      {
+        "id": "alloc-142-c1",
+        "organisation_id": "org-demo",
+        "sprint_ticket_id": "st-142-04",
+        "employee_id": "emp-c1",
+        "original_estimate_minutes": 480,
+        "revised_minutes": 480,
+        "effective_from": "2026-11-30T09:00:00+05:30",
+        "effective_to": null
+      },
+      {
+        "id": "alloc-156-c1",
+        "organisation_id": "org-demo",
+        "sprint_ticket_id": "st-156-04",
+        "employee_id": "emp-c1",
+        "original_estimate_minutes": 720,
+        "revised_minutes": 720,
+        "effective_from": "2026-11-30T09:00:00+05:30",
+        "effective_to": null
+      },
+      {
+        "id": "alloc-168-c2",
+        "organisation_id": "org-demo",
+        "sprint_ticket_id": "st-168-04",
+        "employee_id": "emp-c2",
+        "original_estimate_minutes": 480,
+        "revised_minutes": 480,
+        "effective_from": "2026-11-30T09:00:00+05:30",
+        "effective_to": null
+      },
+      {
+        "id": "alloc-171-c2",
+        "organisation_id": "org-demo",
+        "sprint_ticket_id": "st-171-04",
+        "employee_id": "emp-c2",
+        "original_estimate_minutes": 360,
+        "revised_minutes": 360,
+        "effective_from": "2026-11-30T09:00:00+05:30",
+        "effective_to": null
+      },
+      {
+        "id": "alloc-172-c1",
+        "organisation_id": "org-demo",
+        "sprint_ticket_id": "st-172-04",
+        "employee_id": "emp-c1",
+        "original_estimate_minutes": 300,
+        "revised_minutes": 300,
+        "effective_from": "2026-11-30T09:00:00+05:30",
+        "effective_to": null
+      },
+      {
+        "id": "alloc-172-c3",
+        "organisation_id": "org-demo",
+        "sprint_ticket_id": "st-172-04",
+        "employee_id": "emp-c3",
+        "original_estimate_minutes": 300,
+        "revised_minutes": 300,
+        "effective_from": "2026-11-30T09:00:00+05:30",
+        "effective_to": null
+      },
+      {
+        "id": "alloc-174-c3",
+        "organisation_id": "org-demo",
+        "sprint_ticket_id": "st-174-04",
+        "employee_id": "emp-c3",
+        "original_estimate_minutes": 360,
+        "revised_minutes": 360,
+        "effective_from": "2026-11-30T09:00:00+05:30",
+        "effective_to": null
+      },
+      {
+        "id": "alloc-175-c2",
+        "organisation_id": "org-demo",
+        "sprint_ticket_id": "st-175-04",
+        "employee_id": "emp-c2",
+        "original_estimate_minutes": null,
+        "revised_minutes": 240,
+        "effective_from": "2026-12-03T10:00:00+05:30",
+        "effective_to": null
+      },
+      {
+        "id": "alloc-177-c4",
+        "organisation_id": "org-demo",
+        "sprint_ticket_id": "st-177-04",
+        "employee_id": "emp-c4",
+        "original_estimate_minutes": 120,
+        "revised_minutes": 120,
+        "effective_from": "2026-11-30T09:00:00+05:30",
+        "effective_to": null
+      },
+      {
+        "id": "alloc-130-c1",
+        "organisation_id": "org-demo",
+        "sprint_ticket_id": "st-130-03",
+        "employee_id": "emp-c1",
+        "original_estimate_minutes": 480,
+        "revised_minutes": 480,
+        "effective_from": "2026-11-16T09:00:00+05:30",
+        "effective_to": null
+      },
+      {
+        "id": "alloc-131-c2",
+        "organisation_id": "org-demo",
+        "sprint_ticket_id": "st-131-03",
+        "employee_id": "emp-c2",
+        "original_estimate_minutes": 360,
+        "revised_minutes": 360,
+        "effective_from": "2026-11-16T09:00:00+05:30",
+        "effective_to": null
+      }
+    ],
+    "worklogs": [
+      {
+        "id": "wl-1",
+        "organisation_id": "org-demo",
+        "ticket_id": "t-130",
+        "sprint_id": "sprint-03",
+        "employee_id": "emp-c1",
+        "work_date": "2026-11-24",
+        "minutes": 420,
+        "kind": "WORK",
+        "external_worklog_id": null,
+        "source": "ACUITYFLOW",
+        "note": "Synthetic verified worklog",
+        "version": 1,
+        "supersedes_id": null,
+        "approved_by": null
+      },
+      {
+        "id": "wl-2",
+        "organisation_id": "org-demo",
+        "ticket_id": "t-142",
+        "sprint_id": "sprint-04",
+        "employee_id": "emp-c1",
+        "work_date": "2026-12-03",
+        "minutes": 360,
+        "kind": "WORK",
+        "external_worklog_id": null,
+        "source": "ACUITYFLOW",
+        "note": "Synthetic verified worklog",
+        "version": 1,
+        "supersedes_id": null,
+        "approved_by": null
+      },
+      {
+        "id": "wl-3",
+        "organisation_id": "org-demo",
+        "ticket_id": "t-156",
+        "sprint_id": "sprint-04",
+        "employee_id": "emp-c1",
+        "work_date": "2026-12-01",
+        "minutes": 240,
+        "kind": "WORK",
+        "external_worklog_id": null,
+        "source": "ACUITYFLOW",
+        "note": "Synthetic verified worklog",
+        "version": 1,
+        "supersedes_id": null,
+        "approved_by": null
+      },
+      {
+        "id": "wl-4",
+        "organisation_id": "org-demo",
+        "ticket_id": "t-171",
+        "sprint_id": "sprint-04",
+        "employee_id": "emp-c2",
+        "work_date": "2026-12-03",
+        "minutes": 120,
+        "kind": "WORK",
+        "external_worklog_id": null,
+        "source": "ACUITYFLOW",
+        "note": "Synthetic verified worklog",
+        "version": 1,
+        "supersedes_id": null,
+        "approved_by": null
+      },
+      {
+        "id": "wl-5",
+        "organisation_id": "org-demo",
+        "ticket_id": "t-174",
+        "sprint_id": "sprint-04",
+        "employee_id": "emp-c3",
+        "work_date": "2026-12-02",
+        "minutes": 180,
+        "kind": "WORK",
+        "external_worklog_id": null,
+        "source": "ACUITYFLOW",
+        "note": "Synthetic verified worklog",
+        "version": 1,
+        "supersedes_id": null,
+        "approved_by": null
+      },
+      {
+        "id": "wl-6",
+        "organisation_id": "org-demo",
+        "ticket_id": "t-manual-1",
+        "sprint_id": null,
+        "employee_id": "emp-c1",
+        "work_date": "2026-11-25",
+        "minutes": 120,
+        "kind": "WORK",
+        "external_worklog_id": null,
+        "source": "ACUITYFLOW",
+        "note": "Synthetic verified worklog",
+        "version": 1,
+        "supersedes_id": null,
+        "approved_by": null
+      }
+    ],
+    "pull_requests": [
+      {
+        "id": "pr-1",
+        "organisation_id": "org-demo",
+        "repository_id": "repo-api",
+        "external_pr_id": "pr-1",
+        "author_employee_id": "emp-c1",
+        "state": "MERGED",
+        "opened_at": "2026-12-01T10:00:00+05:30",
+        "merged_at": "2026-12-03T13:00:00+05:30",
+        "files_changed": 4,
+        "lines_added": 120,
+        "lines_deleted": 20,
+        "source_url": "https://example.test/pull/pr-1"
+      },
+      {
+        "id": "pr-2",
+        "organisation_id": "org-demo",
+        "repository_id": "repo-api",
+        "external_pr_id": "pr-2",
+        "author_employee_id": "emp-c1",
+        "state": "OPEN",
+        "opened_at": "2026-12-02T10:00:00+05:30",
+        "merged_at": null,
+        "files_changed": 4,
+        "lines_added": 120,
+        "lines_deleted": 20,
+        "source_url": "https://example.test/pull/pr-2"
+      },
+      {
+        "id": "pr-3",
+        "organisation_id": "org-demo",
+        "repository_id": "repo-api",
+        "external_pr_id": "pr-3",
+        "author_employee_id": "emp-c1",
+        "state": "MERGED",
+        "opened_at": "2026-11-23T10:00:00+05:30",
+        "merged_at": "2026-11-24T13:00:00+05:30",
+        "files_changed": 4,
+        "lines_added": 120,
+        "lines_deleted": 20,
+        "source_url": "https://example.test/pull/pr-3"
+      }
+    ],
+    "ticket_pr_links": [
+      {
+        "id": "link-pr-1",
+        "organisation_id": "org-demo",
+        "ticket_id": "t-142",
+        "pr_id": "pr-1",
+        "link_method": "EXPLICIT",
+        "verification_state": "VERIFIED"
+      },
+      {
+        "id": "link-pr-2",
+        "organisation_id": "org-demo",
+        "ticket_id": "t-156",
+        "pr_id": "pr-2",
+        "link_method": "EXPLICIT",
+        "verification_state": "VERIFIED"
+      },
+      {
+        "id": "link-pr-3",
+        "organisation_id": "org-demo",
+        "ticket_id": "t-130",
+        "pr_id": "pr-3",
+        "link_method": "EXPLICIT",
+        "verification_state": "VERIFIED"
+      }
+    ],
+    "pr_reviews": [
+      {
+        "id": "prrev-1",
+        "organisation_id": "org-demo",
+        "pr_id": "pr-1",
+        "reviewer_employee_id": "emp-c2",
+        "external_review_id": "rev-1",
+        "state": "CHANGES_REQUESTED",
+        "submitted_at": "2026-12-02T10:00:00+05:30",
+        "source_url": "https://example.test/reviews/1"
+      },
+      {
+        "id": "prrev-2",
+        "organisation_id": "org-demo",
+        "pr_id": "pr-1",
+        "reviewer_employee_id": "emp-c2",
+        "external_review_id": "rev-2",
+        "state": "APPROVED",
+        "submitted_at": "2026-12-03T12:00:00+05:30",
+        "source_url": "https://example.test/reviews/2"
+      }
+    ],
+    "commits": [
+      {
+        "id": "commit-pr-1",
+        "organisation_id": "org-demo",
+        "repository_id": "repo-api",
+        "sha": "synthetic-pr-1",
+        "author_employee_id": "emp-c1",
+        "committed_at": "2026-12-01T10:00:00+05:30",
+        "url": "https://example.test/commit/pr-1"
+      },
+      {
+        "id": "commit-pr-2",
+        "organisation_id": "org-demo",
+        "repository_id": "repo-api",
+        "sha": "synthetic-pr-2",
+        "author_employee_id": "emp-c1",
+        "committed_at": "2026-12-02T10:00:00+05:30",
+        "url": "https://example.test/commit/pr-2"
+      },
+      {
+        "id": "commit-pr-3",
+        "organisation_id": "org-demo",
+        "repository_id": "repo-api",
+        "sha": "synthetic-pr-3",
+        "author_employee_id": "emp-c1",
+        "committed_at": "2026-11-23T10:00:00+05:30",
+        "url": "https://example.test/commit/pr-3"
+      }
+    ],
+    "pr_commits": [
+      {
+        "id": "prcommit-pr-1",
+        "organisation_id": "org-demo",
+        "pr_id": "pr-1",
+        "commit_id": "commit-pr-1"
+      },
+      {
+        "id": "prcommit-pr-2",
+        "organisation_id": "org-demo",
+        "pr_id": "pr-2",
+        "commit_id": "commit-pr-2"
+      },
+      {
+        "id": "prcommit-pr-3",
+        "organisation_id": "org-demo",
+        "pr_id": "pr-3",
+        "commit_id": "commit-pr-3"
+      }
+    ],
+    "ticket_quality": [
+      {
+        "id": "quality-130",
+        "organisation_id": "org-demo",
+        "sprint_ticket_id": "st-130-03",
+        "reopen_count": 0,
+        "bug_count": 0,
+        "escalation_confirmed": null,
+        "training_opportunity": false,
+        "demo_feedback": "Tests covered key paths.",
+        "assessed_by": "emp-m1",
+        "version": 1
+      }
+    ],
+    "sprint_daily_snapshots": [
+      {
+        "id": "snap-0-HOURS",
+        "organisation_id": "org-demo",
+        "sprint_id": "sprint-04",
+        "employee_id": null,
+        "local_date": "2026-11-30",
+        "unit": "HOURS",
+        "baseline": 3360,
+        "scope_added": 0,
+        "scope_removed": 0,
+        "remaining": 3360,
+        "closed_count": 0,
+        "burned_minutes": 0,
+        "capacity_minutes": 9708,
+        "version": 1,
+        "as_of": "2026-11-30T18:00:00+05:30",
+        "freshness": "SYNTHETIC"
+      },
+      {
+        "id": "snap-0-TICKETS",
+        "organisation_id": "org-demo",
+        "sprint_id": "sprint-04",
+        "employee_id": null,
+        "local_date": "2026-11-30",
+        "unit": "TICKETS",
+        "baseline": 8,
+        "scope_added": 0,
+        "scope_removed": 0,
+        "remaining": 8,
+        "closed_count": 0,
+        "burned_minutes": 0,
+        "capacity_minutes": 9708,
+        "version": 1,
+        "as_of": "2026-11-30T18:00:00+05:30",
+        "freshness": "SYNTHETIC"
+      },
+      {
+        "id": "snap-1-HOURS",
+        "organisation_id": "org-demo",
+        "sprint_id": "sprint-04",
+        "employee_id": null,
+        "local_date": "2026-12-01",
+        "unit": "HOURS",
+        "baseline": 3360,
+        "scope_added": 0,
+        "scope_removed": 0,
+        "remaining": 3120,
+        "closed_count": 0,
+        "burned_minutes": 240,
+        "capacity_minutes": 9708,
+        "version": 1,
+        "as_of": "2026-12-01T18:00:00+05:30",
+        "freshness": "SYNTHETIC"
+      },
+      {
+        "id": "snap-1-TICKETS",
+        "organisation_id": "org-demo",
+        "sprint_id": "sprint-04",
+        "employee_id": null,
+        "local_date": "2026-12-01",
+        "unit": "TICKETS",
+        "baseline": 8,
+        "scope_added": 0,
+        "scope_removed": 0,
+        "remaining": 8,
+        "closed_count": 0,
+        "burned_minutes": 240,
+        "capacity_minutes": 9708,
+        "version": 1,
+        "as_of": "2026-12-01T18:00:00+05:30",
+        "freshness": "SYNTHETIC"
+      },
+      {
+        "id": "snap-2-HOURS",
+        "organisation_id": "org-demo",
+        "sprint_id": "sprint-04",
+        "employee_id": null,
+        "local_date": "2026-12-02",
+        "unit": "HOURS",
+        "baseline": 3360,
+        "scope_added": 0,
+        "scope_removed": 0,
+        "remaining": 2940,
+        "closed_count": 0,
+        "burned_minutes": 420,
+        "capacity_minutes": 9708,
+        "version": 1,
+        "as_of": "2026-12-02T18:00:00+05:30",
+        "freshness": "SYNTHETIC"
+      },
+      {
+        "id": "snap-2-TICKETS",
+        "organisation_id": "org-demo",
+        "sprint_id": "sprint-04",
+        "employee_id": null,
+        "local_date": "2026-12-02",
+        "unit": "TICKETS",
+        "baseline": 8,
+        "scope_added": 0,
+        "scope_removed": 0,
+        "remaining": 8,
+        "closed_count": 0,
+        "burned_minutes": 420,
+        "capacity_minutes": 9708,
+        "version": 1,
+        "as_of": "2026-12-02T18:00:00+05:30",
+        "freshness": "SYNTHETIC"
+      },
+      {
+        "id": "snap-3-HOURS",
+        "organisation_id": "org-demo",
+        "sprint_id": "sprint-04",
+        "employee_id": null,
+        "local_date": "2026-12-03",
+        "unit": "HOURS",
+        "baseline": 3360,
+        "scope_added": 240,
+        "scope_removed": 0,
+        "remaining": 2520,
+        "closed_count": 1,
+        "burned_minutes": 900,
+        "capacity_minutes": 9708,
+        "version": 1,
+        "as_of": "2026-12-03T18:00:00+05:30",
+        "freshness": "SYNTHETIC"
+      },
+      {
+        "id": "snap-3-TICKETS",
+        "organisation_id": "org-demo",
+        "sprint_id": "sprint-04",
+        "employee_id": null,
+        "local_date": "2026-12-03",
+        "unit": "TICKETS",
+        "baseline": 8,
+        "scope_added": 1,
+        "scope_removed": 0,
+        "remaining": 8,
+        "closed_count": 1,
+        "burned_minutes": 900,
+        "capacity_minutes": 9708,
+        "version": 1,
+        "as_of": "2026-12-03T18:00:00+05:30",
+        "freshness": "SYNTHETIC"
+      },
+      {
+        "id": "snap-03-final",
+        "organisation_id": "org-demo",
+        "sprint_id": "sprint-03",
+        "employee_id": null,
+        "local_date": "2026-11-27",
+        "unit": "HOURS",
+        "baseline": 1320,
+        "scope_added": 0,
+        "scope_removed": 0,
+        "remaining": 360,
+        "closed_count": 2,
+        "burned_minutes": null,
+        "capacity_minutes": null,
+        "version": 1,
+        "as_of": "2026-11-27T18:00:00+05:30",
+        "freshness": "SYNTHETIC"
+      }
+    ],
+    "daily_checkins": [
+      {
+        "id": "ci-1",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-c1",
+        "project_id": "proj-gh",
+        "local_date": "2026-12-03",
+        "summary": "Finished authentication API and added tests.",
+        "blocker_notes": null,
+        "non_ticket_notes": "Helped teammate understand OAuth callback.",
+        "tomorrow_plan": "Continue notification service.",
+        "state": "SUBMITTED",
+        "submitted_at": "2026-12-03T18:02:00+05:30",
+        "version": 1
+      },
+      {
+        "id": "ci-2",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-c2",
+        "project_id": "proj-gh",
+        "local_date": "2026-12-03",
+        "summary": "Investigated validation regression.",
+        "blocker_notes": null,
+        "non_ticket_notes": "",
+        "tomorrow_plan": "Resolve dashboard dependency.",
+        "state": "DRAFT",
+        "submitted_at": null,
+        "version": 1
+      }
+    ],
+    "retrospectives": [
+      {
+        "id": "retro-1",
+        "organisation_id": "org-demo",
+        "sprint_id": "sprint-03",
+        "employee_id": "emp-c1",
+        "state": "LOCKED",
+        "submitted_at": "2026-11-27T16:00:00+05:30",
+        "version": 1,
+        "approved_by": "emp-m1"
+      },
+      {
+        "id": "retro-team",
+        "organisation_id": "org-demo",
+        "sprint_id": "sprint-03",
+        "employee_id": null,
+        "state": "LOCKED",
+        "submitted_at": "2026-11-27T17:00:00+05:30",
+        "version": 1,
+        "approved_by": "emp-m1"
+      }
+    ],
+    "retro_responses": [
+      {
+        "id": "rr-achievements",
+        "organisation_id": "org-demo",
+        "retro_id": "retro-1",
+        "question_key": "achievements",
+        "response_text": "Delivered API validation tests.",
+        "visibility": "MANAGER_SHARED",
+        "version": 1
+      },
+      {
+        "id": "rr-learning",
+        "organisation_id": "org-demo",
+        "retro_id": "retro-1",
+        "question_key": "learning",
+        "response_text": "Learned FastAPI validation patterns.",
+        "visibility": "MANAGER_SHARED",
+        "version": 1
+      },
+      {
+        "id": "rr-blockers",
+        "organisation_id": "org-demo",
+        "retro_id": "retro-1",
+        "question_key": "blockers",
+        "response_text": "Deployment dependency remained open.",
+        "visibility": "MANAGER_SHARED",
+        "version": 1
+      },
+      {
+        "id": "rr-improvements",
+        "organisation_id": "org-demo",
+        "retro_id": "retro-1",
+        "question_key": "improvements",
+        "response_text": "Agree API contracts earlier.",
+        "visibility": "MANAGER_SHARED",
+        "version": 1
+      },
+      {
+        "id": "rr-unclosed",
+        "organisation_id": "org-demo",
+        "retro_id": "retro-1",
+        "question_key": "unclosed",
+        "response_text": "Deployment task carried over.",
+        "visibility": "MANAGER_SHARED",
+        "version": 1
+      },
+      {
+        "id": "rr-bugs",
+        "organisation_id": "org-demo",
+        "retro_id": "retro-1",
+        "question_key": "bugs",
+        "response_text": "No confirmed bugs in this contribution.",
+        "visibility": "MANAGER_SHARED",
+        "version": 1
+      },
+      {
+        "id": "rr-previous_bugs",
+        "organisation_id": "org-demo",
+        "retro_id": "retro-1",
+        "question_key": "previous_bugs",
+        "response_text": "No linked previous bugs.",
+        "visibility": "MANAGER_SHARED",
+        "version": 1
+      },
+      {
+        "id": "rr-team",
+        "organisation_id": "org-demo",
+        "retro_id": "retro-team",
+        "question_key": "improvements",
+        "response_text": "Define dependencies before sprint start.",
+        "visibility": "TEAM",
+        "version": 1
+      }
+    ],
+    "retro_actions": [
+      {
+        "id": "ra-1",
+        "organisation_id": "org-demo",
+        "retro_id": "retro-team",
+        "owner_employee_id": "emp-c1",
+        "title": "Document API contracts before implementation",
+        "due_date": "2026-12-09",
+        "status": "IN_PROGRESS",
+        "completed_at": null
+      }
+    ],
+    "manager_feedback": [
+      {
+        "id": "mf-1",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-c1",
+        "author_id": "emp-m1",
+        "project_id": "proj-gh",
+        "sprint_id": "sprint-03",
+        "ticket_id": "t-130",
+        "body": "Covered validation edge cases with tests.",
+        "visibility": "REVIEW_SHARED",
+        "occurred_at": "2026-11-27T10:00:00+05:30",
+        "version": 1
+      }
+    ],
+    "skills": [
+      {
+        "id": "skill-fastapi",
+        "organisation_id": "org-demo",
+        "name": "FastAPI"
+      }
+    ],
+    "employee_skills": [
+      {
+        "id": "esk-1",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-c1",
+        "skill_id": "skill-fastapi",
+        "evidence_id": "e-retro",
+        "verification_state": "EMPLOYEE_CONFIRMED",
+        "detected_at": "2026-11-27T10:00:00+05:30",
+        "confirmed_at": "2026-11-27T10:00:00+05:30"
+      }
+    ],
+    "evidence": [
+      {
+        "id": "e-130",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-c1",
+        "project_id": "proj-gh",
+        "sprint_id": "sprint-03",
+        "ticket_id": "t-130",
+        "type": "TASK_DELIVERY",
+        "occurred_at": "2026-11-24T15:00:00+05:30",
+        "ingested_at": "2026-11-24T18:05:00+05:30",
+        "source_url": null,
+        "source_version": 1,
+        "summary": "Completed November API validation.",
+        "verification_state": "VERIFIED",
+        "visibility": "REVIEW_SHARED",
+        "supersedes_id": null
+      },
+      {
+        "id": "e-manual",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-c1",
+        "project_id": "proj-manual",
+        "sprint_id": null,
+        "ticket_id": "t-manual-1",
+        "type": "TASK_DELIVERY",
+        "occurred_at": "2026-11-25T15:00:00+05:30",
+        "ingested_at": "2026-11-25T18:05:00+05:30",
+        "source_url": null,
+        "source_version": 1,
+        "summary": "Completed internal runbook.",
+        "verification_state": "VERIFIED",
+        "visibility": "REVIEW_SHARED",
+        "supersedes_id": null
+      },
+      {
+        "id": "e-retro",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-c1",
+        "project_id": "proj-gh",
+        "sprint_id": "sprint-03",
+        "ticket_id": "t-130",
+        "type": "LEARNING",
+        "occurred_at": "2026-11-27T15:00:00+05:30",
+        "ingested_at": "2026-11-27T18:05:00+05:30",
+        "source_url": null,
+        "source_version": 1,
+        "summary": "Employee reported learning FastAPI validation.",
+        "verification_state": "EMPLOYEE_CONFIRMED",
+        "visibility": "REVIEW_SHARED",
+        "supersedes_id": null
+      },
+      {
+        "id": "e-142",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-c1",
+        "project_id": "proj-gh",
+        "sprint_id": "sprint-04",
+        "ticket_id": "t-142",
+        "type": "TASK_DELIVERY",
+        "occurred_at": "2026-12-03T15:00:00+05:30",
+        "ingested_at": "2026-12-03T18:05:00+05:30",
+        "source_url": null,
+        "source_version": 1,
+        "summary": "Authentication API completed.",
+        "verification_state": "VERIFIED",
+        "visibility": "REVIEW_SHARED",
+        "supersedes_id": null
+      },
+      {
+        "id": "e-ci",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-c1",
+        "project_id": "proj-gh",
+        "sprint_id": "sprint-04",
+        "ticket_id": "t-142",
+        "type": "COLLABORATION",
+        "occurred_at": "2026-12-03T15:00:00+05:30",
+        "ingested_at": "2026-12-03T18:05:00+05:30",
+        "source_url": null,
+        "source_version": 1,
+        "summary": "Employee reported helping teammate.",
+        "verification_state": "EMPLOYEE_CONFIRMED",
+        "visibility": "REVIEW_SHARED",
+        "supersedes_id": null
+      }
+    ],
+    "evidence_source_links": [
+      {
+        "id": "es-e-130",
+        "organisation_id": "org-demo",
+        "evidence_id": "e-130",
+        "source_type": "ticket_events",
+        "source_id": "ev-130-status",
+        "source_version": 1
+      },
+      {
+        "id": "es-e-manual",
+        "organisation_id": "org-demo",
+        "evidence_id": "e-manual",
+        "source_type": "ticket_events",
+        "source_id": "ev-manual-done",
+        "source_version": 1
+      },
+      {
+        "id": "es-e-retro",
+        "organisation_id": "org-demo",
+        "evidence_id": "e-retro",
+        "source_type": "retrospectives",
+        "source_id": "retro-1",
+        "source_version": 1
+      },
+      {
+        "id": "es-e-142",
+        "organisation_id": "org-demo",
+        "evidence_id": "e-142",
+        "source_type": "ticket_events",
+        "source_id": "ev-142-status",
+        "source_version": 1
+      },
+      {
+        "id": "es-e-ci",
+        "organisation_id": "org-demo",
+        "evidence_id": "e-ci",
+        "source_type": "daily_checkins",
+        "source_id": "ci-1",
+        "source_version": 1
+      }
+    ],
+    "evidence_manager_links": [
+      {
+        "id": "em-e-130",
+        "organisation_id": "org-demo",
+        "evidence_id": "e-130",
+        "manager_id": "emp-m1",
+        "assignment_id": "ma-1",
+        "attribution_scope": "proj-gh",
+        "effective_at": "2026-11-24T10:00:00+05:30"
+      },
+      {
+        "id": "em-e-manual",
+        "organisation_id": "org-demo",
+        "evidence_id": "e-manual",
+        "manager_id": "emp-m2",
+        "assignment_id": "ma-2",
+        "attribution_scope": "proj-manual",
+        "effective_at": "2026-11-25T10:00:00+05:30"
+      },
+      {
+        "id": "em-e-retro",
+        "organisation_id": "org-demo",
+        "evidence_id": "e-retro",
+        "manager_id": "emp-m1",
+        "assignment_id": "ma-1",
+        "attribution_scope": "proj-gh",
+        "effective_at": "2026-11-27T10:00:00+05:30"
+      },
+      {
+        "id": "em-e-142",
+        "organisation_id": "org-demo",
+        "evidence_id": "e-142",
+        "manager_id": "emp-m1",
+        "assignment_id": "ma-1",
+        "attribution_scope": "proj-gh",
+        "effective_at": "2026-12-03T10:00:00+05:30"
+      },
+      {
+        "id": "em-e-ci",
+        "organisation_id": "org-demo",
+        "evidence_id": "e-ci",
+        "manager_id": "emp-m1",
+        "assignment_id": "ma-1",
+        "attribution_scope": "proj-gh",
+        "effective_at": "2026-12-03T10:00:00+05:30"
+      }
+    ],
+    "evidence_chunks": [
+      {
+        "id": "chunk-e-130",
+        "organisation_id": "org-demo",
+        "evidence_id": "e-130",
+        "chunk_no": 0,
+        "content": "Completed November API validation.",
+        "embedding": null,
+        "model_id": null,
+        "content_hash": "c4b662011698fe568acb3e61a97b9e324b25f0a3cffc797dc3759fdc3ef9ef41",
+        "index_version": 1
+      },
+      {
+        "id": "chunk-e-manual",
+        "organisation_id": "org-demo",
+        "evidence_id": "e-manual",
+        "chunk_no": 0,
+        "content": "Completed internal runbook.",
+        "embedding": null,
+        "model_id": null,
+        "content_hash": "cee5b8d97126df5b1f0fbb50c1176a06054997f7c4c0f2981bcae6d51499a6ed",
+        "index_version": 1
+      },
+      {
+        "id": "chunk-e-retro",
+        "organisation_id": "org-demo",
+        "evidence_id": "e-retro",
+        "chunk_no": 0,
+        "content": "Employee reported learning FastAPI validation.",
+        "embedding": null,
+        "model_id": null,
+        "content_hash": "3b6a70538193de490e9e2e88f34eec040b25566f051005d75feea196445e3059",
+        "index_version": 1
+      },
+      {
+        "id": "chunk-e-142",
+        "organisation_id": "org-demo",
+        "evidence_id": "e-142",
+        "chunk_no": 0,
+        "content": "Authentication API completed.",
+        "embedding": null,
+        "model_id": null,
+        "content_hash": "74488cfaa5e5ede2036c60c23fe89f3072376d96a9f01bafea11fc3eee775894",
+        "index_version": 1
+      },
+      {
+        "id": "chunk-e-ci",
+        "organisation_id": "org-demo",
+        "evidence_id": "e-ci",
+        "chunk_no": 0,
+        "content": "Employee reported helping teammate.",
+        "embedding": null,
+        "model_id": null,
+        "content_hash": "fb80e216fc7231d2743172d3a00e94502cf2a08efcb2b9488542f888fb3e6c74",
+        "index_version": 1
+      }
+    ],
+    "attachments": [],
+    "review_templates": [
+      {
+        "id": "tpl-1",
+        "organisation_id": "org-demo",
+        "name": "Delivery and growth",
+        "target_role": "CONTRIBUTOR",
+        "target_employee_id": null,
+        "owner_employee_id": "emp-admin",
+        "version": 1,
+        "state": "PUBLISHED",
+        "parent_template_id": null
+      }
+    ],
+    "review_metrics": [
+      {
+        "id": "metric-delivery",
+        "organisation_id": "org-demo",
+        "template_id": "tpl-1",
+        "metric_key": "delivery",
+        "title": "Delivery and ownership",
+        "rubric": "Assess using verified work, context and examples; do not equate volume with performance.",
+        "field_type": "RATING",
+        "max_score": 10,
+        "weight": 60,
+        "required": true,
+        "locked": true,
+        "sort_order": 0
+      },
+      {
+        "id": "metric-quality",
+        "organisation_id": "org-demo",
+        "template_id": "tpl-1",
+        "metric_key": "quality",
+        "title": "Quality and collaboration",
+        "rubric": "Assess using verified work, context and examples; do not equate volume with performance.",
+        "field_type": "RATING",
+        "max_score": 10,
+        "weight": 30,
+        "required": true,
+        "locked": false,
+        "sort_order": 1
+      },
+      {
+        "id": "metric-learning",
+        "organisation_id": "org-demo",
+        "template_id": "tpl-1",
+        "metric_key": "learning",
+        "title": "Learning and improvement",
+        "rubric": "Assess using verified work, context and examples; do not equate volume with performance.",
+        "field_type": "RATING",
+        "max_score": 10,
+        "weight": 10,
+        "required": false,
+        "locked": false,
+        "sort_order": 2
+      }
+    ],
+    "review_cycles": [
+      {
+        "id": "cycle-nov",
+        "organisation_id": "org-demo",
+        "name": "November review",
+        "creator_id": "emp-admin",
+        "scope_project_id": null,
+        "period_start": "2026-11-01",
+        "period_end": "2026-11-30",
+        "submission_start": "2026-12-01",
+        "submission_deadline": "2026-12-07",
+        "reviewer_deadline": "2026-12-09",
+        "approval_deadline": "2026-12-11",
+        "timezone": "Asia/Kolkata",
+        "state": "ACTIVE",
+        "consolidation_method": "EXPLICIT_WEIGHTS",
+        "common_scale": 10,
+        "template_id": "tpl-1"
+      },
+      {
+        "id": "cycle-oct",
+        "organisation_id": "org-demo",
+        "name": "October review",
+        "creator_id": "emp-admin",
+        "scope_project_id": null,
+        "period_start": "2026-10-01",
+        "period_end": "2026-10-31",
+        "submission_start": "2026-11-01",
+        "submission_deadline": "2026-11-04",
+        "reviewer_deadline": "2026-11-06",
+        "approval_deadline": "2026-11-09",
+        "timezone": "Asia/Kolkata",
+        "state": "COMPLETED",
+        "consolidation_method": "EXPLICIT_WEIGHTS",
+        "common_scale": 10,
+        "template_id": "tpl-1"
+      }
+    ],
+    "review_assignments": [
+      {
+        "id": "as-nov-m1",
+        "organisation_id": "org-demo",
+        "cycle_id": "cycle-nov",
+        "employee_id": "emp-c1",
+        "reviewer_id": "emp-m1",
+        "effective_template_id": "tpl-1",
+        "reviewer_weight": 70,
+        "state": "SELF_SUBMITTED"
+      },
+      {
+        "id": "as-nov-m2",
+        "organisation_id": "org-demo",
+        "cycle_id": "cycle-nov",
+        "employee_id": "emp-c1",
+        "reviewer_id": "emp-m2",
+        "effective_template_id": "tpl-1",
+        "reviewer_weight": 30,
+        "state": "DRAFT"
+      },
+      {
+        "id": "as-oct-m1",
+        "organisation_id": "org-demo",
+        "cycle_id": "cycle-oct",
+        "employee_id": "emp-c1",
+        "reviewer_id": "emp-m1",
+        "effective_template_id": "tpl-1",
+        "reviewer_weight": 100,
+        "state": "PUBLISHED"
+      }
+    ],
+    "review_assignment_projects": [
+      {
+        "id": "rap-as-nov-m1",
+        "organisation_id": "org-demo",
+        "assignment_id": "as-nov-m1",
+        "project_id": "proj-gh"
+      },
+      {
+        "id": "rap-as-nov-m2",
+        "organisation_id": "org-demo",
+        "assignment_id": "as-nov-m2",
+        "project_id": "proj-manual"
+      },
+      {
+        "id": "rap-as-oct-m1",
+        "organisation_id": "org-demo",
+        "assignment_id": "as-oct-m1",
+        "project_id": "proj-gh"
+      }
+    ],
+    "review_forms": [
+      {
+        "id": "as-nov-m1-self",
+        "organisation_id": "org-demo",
+        "assignment_id": "as-nov-m1",
+        "form_type": "SELF",
+        "author_id": "emp-c1",
+        "state": "SUBMITTED",
+        "submitted_at": "2026-12-03T10:00:00+05:30",
+        "version": 1,
+        "supersedes_id": null
+      },
+      {
+        "id": "as-nov-m1-manager",
+        "organisation_id": "org-demo",
+        "assignment_id": "as-nov-m1",
+        "form_type": "MANAGER",
+        "author_id": "emp-m1",
+        "state": "DRAFT",
+        "submitted_at": null,
+        "version": 1,
+        "supersedes_id": null
+      },
+      {
+        "id": "as-nov-m2-self",
+        "organisation_id": "org-demo",
+        "assignment_id": "as-nov-m2",
+        "form_type": "SELF",
+        "author_id": "emp-c1",
+        "state": "DRAFT",
+        "submitted_at": null,
+        "version": 1,
+        "supersedes_id": null
+      },
+      {
+        "id": "as-nov-m2-manager",
+        "organisation_id": "org-demo",
+        "assignment_id": "as-nov-m2",
+        "form_type": "MANAGER",
+        "author_id": "emp-m2",
+        "state": "DRAFT",
+        "submitted_at": null,
+        "version": 1,
+        "supersedes_id": null
+      },
+      {
+        "id": "as-oct-m1-self",
+        "organisation_id": "org-demo",
+        "assignment_id": "as-oct-m1",
+        "form_type": "SELF",
+        "author_id": "emp-c1",
+        "state": "SUBMITTED",
+        "submitted_at": "2026-11-04T10:00:00+05:30",
+        "version": 1,
+        "supersedes_id": null
+      },
+      {
+        "id": "as-oct-m1-manager",
+        "organisation_id": "org-demo",
+        "assignment_id": "as-oct-m1",
+        "form_type": "MANAGER",
+        "author_id": "emp-m1",
+        "state": "SUBMITTED",
+        "submitted_at": "2026-11-04T10:00:00+05:30",
+        "version": 1,
+        "supersedes_id": null
+      }
+    ],
+    "review_responses": [
+      {
+        "id": "as-nov-m1-self-delivery",
+        "organisation_id": "org-demo",
+        "form_id": "as-nov-m1-self",
+        "metric_id": "metric-delivery",
+        "response_text": "Delivered validation work with tests; see linked evidence.",
+        "human_score": 8,
+        "rationale": "Synthetic example for workflow testing",
+        "version": 1
+      },
+      {
+        "id": "as-nov-m1-self-quality",
+        "organisation_id": "org-demo",
+        "form_id": "as-nov-m1-self",
+        "metric_id": "metric-quality",
+        "response_text": "Delivered validation work with tests; see linked evidence.",
+        "human_score": 7,
+        "rationale": "Synthetic example for workflow testing",
+        "version": 1
+      },
+      {
+        "id": "as-nov-m1-self-learning",
+        "organisation_id": "org-demo",
+        "form_id": "as-nov-m1-self",
+        "metric_id": "metric-learning",
+        "response_text": "Delivered validation work with tests; see linked evidence.",
+        "human_score": 8,
+        "rationale": "Synthetic example for workflow testing",
+        "version": 1
+      },
+      {
+        "id": "as-oct-m1-self-delivery",
+        "organisation_id": "org-demo",
+        "form_id": "as-oct-m1-self",
+        "metric_id": "metric-delivery",
+        "response_text": "Synthetic historical assessment",
+        "human_score": 8,
+        "rationale": "Synthetic example for workflow testing",
+        "version": 1
+      },
+      {
+        "id": "as-oct-m1-self-quality",
+        "organisation_id": "org-demo",
+        "form_id": "as-oct-m1-self",
+        "metric_id": "metric-quality",
+        "response_text": "Synthetic historical assessment",
+        "human_score": 7,
+        "rationale": "Synthetic example for workflow testing",
+        "version": 1
+      },
+      {
+        "id": "as-oct-m1-self-learning",
+        "organisation_id": "org-demo",
+        "form_id": "as-oct-m1-self",
+        "metric_id": "metric-learning",
+        "response_text": "Synthetic historical assessment",
+        "human_score": 8,
+        "rationale": "Synthetic example for workflow testing",
+        "version": 1
+      },
+      {
+        "id": "as-oct-m1-manager-delivery",
+        "organisation_id": "org-demo",
+        "form_id": "as-oct-m1-manager",
+        "metric_id": "metric-delivery",
+        "response_text": "Synthetic historical assessment",
+        "human_score": 8,
+        "rationale": "Synthetic example for workflow testing",
+        "version": 1
+      },
+      {
+        "id": "as-oct-m1-manager-quality",
+        "organisation_id": "org-demo",
+        "form_id": "as-oct-m1-manager",
+        "metric_id": "metric-quality",
+        "response_text": "Synthetic historical assessment",
+        "human_score": 7,
+        "rationale": "Synthetic example for workflow testing",
+        "version": 1
+      },
+      {
+        "id": "as-oct-m1-manager-learning",
+        "organisation_id": "org-demo",
+        "form_id": "as-oct-m1-manager",
+        "metric_id": "metric-learning",
+        "response_text": "Synthetic historical assessment",
+        "human_score": 8,
+        "rationale": "Synthetic example for workflow testing",
+        "version": 1
+      }
+    ],
+    "review_evidence_links": [
+      {
+        "id": "rel-as-nov-m1-self-delivery",
+        "organisation_id": "org-demo",
+        "response_id": "as-nov-m1-self-delivery",
+        "evidence_id": "e-130",
+        "evidence_version": 1
+      },
+      {
+        "id": "rel-as-nov-m1-self-quality",
+        "organisation_id": "org-demo",
+        "response_id": "as-nov-m1-self-quality",
+        "evidence_id": "e-130",
+        "evidence_version": 1
+      },
+      {
+        "id": "rel-as-nov-m1-self-learning",
+        "organisation_id": "org-demo",
+        "response_id": "as-nov-m1-self-learning",
+        "evidence_id": "e-retro",
+        "evidence_version": 1
+      }
+    ],
+    "review_attachment_links": [],
+    "review_ai_suggestions": [
+      {
+        "id": "ais-1",
+        "organisation_id": "org-demo",
+        "response_id": "as-nov-m1-self-delivery",
+        "prompt_version": "demo-v1",
+        "model_id": "deterministic-fixture",
+        "draft_text": "Completed November API validation; linked evidence supports this statement.",
+        "suggested_score": null,
+        "created_at": "2026-12-03T17:00:00+05:30"
+      }
+    ],
+    "review_results": [
+      {
+        "id": "result-oct",
+        "organisation_id": "org-demo",
+        "cycle_id": "cycle-oct",
+        "employee_id": "emp-c1",
+        "result_version": 1,
+        "method": "EXPLICIT_WEIGHTS",
+        "weights_snapshot": {
+          "as-oct-m1": 100
+        },
+        "final_score": 7.7,
+        "approved_by": "emp-admin",
+        "approved_at": "2026-11-08T10:00:00+05:30",
+        "published_at": "2026-11-09T10:00:00+05:30",
+        "supersedes_id": null
+      }
+    ],
+    "review_approvals": [
+      {
+        "id": "approval-oct",
+        "organisation_id": "org-demo",
+        "result_id": "result-oct",
+        "actor_id": "emp-admin",
+        "decision": "APPROVED",
+        "reason": "Synthetic historical result",
+        "occurred_at": "2026-11-08T10:00:00+05:30"
+      }
+    ],
+    "notification_endpoints": [
+      {
+        "id": "end-admin-email",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-admin",
+        "channel": "EMAIL",
+        "destination_ref": "admin@example.test",
+        "verified_at": "2026-11-01T09:00:00+05:30",
+        "enabled": true
+      },
+      {
+        "id": "end-admin-in_app",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-admin",
+        "channel": "IN_APP",
+        "destination_ref": "emp-admin",
+        "verified_at": "2026-11-01T09:00:00+05:30",
+        "enabled": true
+      },
+      {
+        "id": "end-m1-email",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-m1",
+        "channel": "EMAIL",
+        "destination_ref": "priya@example.test",
+        "verified_at": "2026-11-01T09:00:00+05:30",
+        "enabled": true
+      },
+      {
+        "id": "end-m1-in_app",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-m1",
+        "channel": "IN_APP",
+        "destination_ref": "emp-m1",
+        "verified_at": "2026-11-01T09:00:00+05:30",
+        "enabled": true
+      },
+      {
+        "id": "end-m2-email",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-m2",
+        "channel": "EMAIL",
+        "destination_ref": "daniel@example.test",
+        "verified_at": "2026-11-01T09:00:00+05:30",
+        "enabled": true
+      },
+      {
+        "id": "end-m2-in_app",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-m2",
+        "channel": "IN_APP",
+        "destination_ref": "emp-m2",
+        "verified_at": "2026-11-01T09:00:00+05:30",
+        "enabled": true
+      },
+      {
+        "id": "end-c1-email",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-c1",
+        "channel": "EMAIL",
+        "destination_ref": "mira@example.test",
+        "verified_at": "2026-11-01T09:00:00+05:30",
+        "enabled": true
+      },
+      {
+        "id": "end-c1-in_app",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-c1",
+        "channel": "IN_APP",
+        "destination_ref": "emp-c1",
+        "verified_at": "2026-11-01T09:00:00+05:30",
+        "enabled": true
+      },
+      {
+        "id": "end-c2-email",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-c2",
+        "channel": "EMAIL",
+        "destination_ref": "leo@example.test",
+        "verified_at": "2026-11-01T09:00:00+05:30",
+        "enabled": true
+      },
+      {
+        "id": "end-c2-in_app",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-c2",
+        "channel": "IN_APP",
+        "destination_ref": "emp-c2",
+        "verified_at": "2026-11-01T09:00:00+05:30",
+        "enabled": true
+      },
+      {
+        "id": "end-c3-email",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-c3",
+        "channel": "EMAIL",
+        "destination_ref": "sam@example.test",
+        "verified_at": "2026-11-01T09:00:00+05:30",
+        "enabled": true
+      },
+      {
+        "id": "end-c3-in_app",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-c3",
+        "channel": "IN_APP",
+        "destination_ref": "emp-c3",
+        "verified_at": "2026-11-01T09:00:00+05:30",
+        "enabled": true
+      },
+      {
+        "id": "end-c4-email",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-c4",
+        "channel": "EMAIL",
+        "destination_ref": "taylor@example.test",
+        "verified_at": "2026-11-01T09:00:00+05:30",
+        "enabled": true
+      },
+      {
+        "id": "end-c4-in_app",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-c4",
+        "channel": "IN_APP",
+        "destination_ref": "emp-c4",
+        "verified_at": "2026-11-01T09:00:00+05:30",
+        "enabled": true
+      },
+      {
+        "id": "end-c5-email",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-c5",
+        "channel": "EMAIL",
+        "destination_ref": "jordan@example.test",
+        "verified_at": "2026-11-01T09:00:00+05:30",
+        "enabled": true
+      },
+      {
+        "id": "end-c5-in_app",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-c5",
+        "channel": "IN_APP",
+        "destination_ref": "emp-c5",
+        "verified_at": "2026-11-01T09:00:00+05:30",
+        "enabled": true
+      }
+    ],
+    "notification_policies": [
+      {
+        "id": "np-proj-gh-DAILY_CHECKIN",
+        "organisation_id": "org-demo",
+        "project_id": "proj-gh",
+        "event_type": "DAILY_CHECKIN",
+        "timezone": "Asia/Kolkata",
+        "schedule": "18:00",
+        "allowed_channels": [
+          "EMAIL",
+          "IN_APP",
+          "SLACK",
+          "GOOGLE_CHAT",
+          "TEAMS"
+        ],
+        "default_channel": "IN_APP",
+        "escalation_rule": {
+          "fallback": "EMAIL",
+          "stale_days": 3
+        },
+        "version": 1
+      },
+      {
+        "id": "np-proj-gh-DAILY_REPORT",
+        "organisation_id": "org-demo",
+        "project_id": "proj-gh",
+        "event_type": "DAILY_REPORT",
+        "timezone": "Asia/Kolkata",
+        "schedule": "19:00",
+        "allowed_channels": [
+          "EMAIL",
+          "IN_APP",
+          "SLACK",
+          "GOOGLE_CHAT",
+          "TEAMS"
+        ],
+        "default_channel": "IN_APP",
+        "escalation_rule": {
+          "fallback": "EMAIL",
+          "stale_days": 3
+        },
+        "version": 1
+      },
+      {
+        "id": "np-proj-manual-DAILY_CHECKIN",
+        "organisation_id": "org-demo",
+        "project_id": "proj-manual",
+        "event_type": "DAILY_CHECKIN",
+        "timezone": "Asia/Kolkata",
+        "schedule": "18:00",
+        "allowed_channels": [
+          "EMAIL",
+          "IN_APP",
+          "SLACK",
+          "GOOGLE_CHAT",
+          "TEAMS"
+        ],
+        "default_channel": "IN_APP",
+        "escalation_rule": {
+          "fallback": "EMAIL",
+          "stale_days": 3
+        },
+        "version": 1
+      },
+      {
+        "id": "np-proj-manual-DAILY_REPORT",
+        "organisation_id": "org-demo",
+        "project_id": "proj-manual",
+        "event_type": "DAILY_REPORT",
+        "timezone": "Asia/Kolkata",
+        "schedule": "19:00",
+        "allowed_channels": [
+          "EMAIL",
+          "IN_APP",
+          "SLACK",
+          "GOOGLE_CHAT",
+          "TEAMS"
+        ],
+        "default_channel": "IN_APP",
+        "escalation_rule": {
+          "fallback": "EMAIL",
+          "stale_days": 3
+        },
+        "version": 1
+      }
+    ],
+    "notification_preferences": [
+      {
+        "id": "pref-admin",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-admin",
+        "project_id": null,
+        "event_type": "DAILY_CHECKIN",
+        "preferred_channel": "IN_APP",
+        "opt_out": false
+      },
+      {
+        "id": "pref-m1",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-m1",
+        "project_id": null,
+        "event_type": "DAILY_CHECKIN",
+        "preferred_channel": "IN_APP",
+        "opt_out": false
+      },
+      {
+        "id": "pref-m2",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-m2",
+        "project_id": null,
+        "event_type": "DAILY_CHECKIN",
+        "preferred_channel": "IN_APP",
+        "opt_out": false
+      },
+      {
+        "id": "pref-c1",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-c1",
+        "project_id": null,
+        "event_type": "DAILY_CHECKIN",
+        "preferred_channel": "IN_APP",
+        "opt_out": false
+      },
+      {
+        "id": "pref-c2",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-c2",
+        "project_id": null,
+        "event_type": "DAILY_CHECKIN",
+        "preferred_channel": "IN_APP",
+        "opt_out": false
+      },
+      {
+        "id": "pref-c3",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-c3",
+        "project_id": null,
+        "event_type": "DAILY_CHECKIN",
+        "preferred_channel": "IN_APP",
+        "opt_out": false
+      },
+      {
+        "id": "pref-c4",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-c4",
+        "project_id": null,
+        "event_type": "DAILY_CHECKIN",
+        "preferred_channel": "IN_APP",
+        "opt_out": false
+      },
+      {
+        "id": "pref-c5",
+        "organisation_id": "org-demo",
+        "employee_id": "emp-c5",
+        "project_id": null,
+        "event_type": "DAILY_CHECKIN",
+        "preferred_channel": "IN_APP",
+        "opt_out": false
+      }
+    ],
+    "notifications": [
+      {
+        "id": "notif-1",
+        "organisation_id": "org-demo",
+        "recipient_id": "emp-c1",
+        "policy_id": "np-proj-gh-DAILY_CHECKIN",
+        "logical_key": "org-demo:proj-gh:checkin:2026-12-03:emp-c1",
+        "content_ref": "ci-1",
+        "state": "UNREAD",
+        "created_at": "2026-12-03T18:00:00+05:30"
+      }
+    ],
+    "delivery_attempts": [
+      {
+        "id": "delivery-1",
+        "organisation_id": "org-demo",
+        "notification_id": "notif-1",
+        "channel": "IN_APP",
+        "response_id": null,
+        "status": "SIMULATED_DELIVERED",
+        "next_retry": null
+      }
+    ],
+    "job_runs": [],
+    "sync_cursors": [
+      {
+        "id": "cursor-gh",
+        "organisation_id": "org-demo",
+        "connection_id": "conn-gh",
+        "scope": "proj-gh",
+        "cursor": "synthetic-001",
+        "last_success": "2026-12-03T18:05:00+05:30"
+      }
+    ],
+    "webhook_inbox": [],
+    "outbox": [],
+    "audit_events": [
+      {
+        "id": "audit-1",
+        "organisation_id": "org-demo",
+        "actor_id": "emp-admin",
+        "action": "SEED_CREATED",
+        "entity_type": "organisation",
+        "entity_id": "org-demo",
+        "before": null,
+        "after": {
+          "demo": true
+        },
+        "occurred_at": "2026-11-01T09:00:00+05:30",
+        "correlation_id": "seed-1",
+        "reason": "Synthetic fixture"
+      }
+    ],
+    "ai_runs": [],
+    "action_proposals": [],
+    "reports": [],
+    "checkin_versions": [],
+    "rule_observations": [
+      {
+        "id": "rule-1",
+        "organisation_id": "org-demo",
+        "project_id": "proj-gh",
+        "ticket_id": "t-168",
+        "rule": "BLOCKED_WITHOUT_REASON",
+        "state": "OPEN",
+        "source_ids": [
+          "ev-168-status",
+          "dep-1"
+        ],
+        "observed_at": "2026-12-03T18:05:00+05:30",
+        "threshold": null,
+        "recipient_id": "emp-c2"
+      }
+    ],
+    "chat_conversations": [],
+    "chat_messages": [],
+    "export_jobs": [],
+    "auth_sessions": [],
+    "password_reset_tokens": [],
+    "review_suggestion_evidence_links": [
+      {
+        "id": "aislink-1",
+        "organisation_id": "org-demo",
+        "suggestion_id": "ais-1",
+        "evidence_id": "e-130"
+      }
+    ],
+    "attachment_evidence_links": [],
+    "snapshot_event_links": [],
+    "provider_simulated_events": [],
+    "provider_simulated_records": [
+      {
+        "id": "remote-t-142",
+        "organisation_id": "org-demo",
+        "connection_id": "conn-gh",
+        "external_id": "gh-issue-142",
+        "resource_type": "ticket",
+        "payload": {
+          "title": "Authentication API",
+          "description": "Synthetic acceptance criteria for Authentication API.",
+          "canonical_status": "DONE",
+          "raw_status": "DONE",
+          "severity": "HIGH",
+          "source_updated_at": "2026-12-03T15:00:00+05:30",
+          "version": 1
+        }
+      },
+      {
+        "id": "remote-t-156",
+        "organisation_id": "org-demo",
+        "connection_id": "conn-gh",
+        "external_id": "gh-issue-156",
+        "resource_type": "ticket",
+        "payload": {
+          "title": "Notification service",
+          "description": "Synthetic acceptance criteria for Notification service.",
+          "canonical_status": "IN_PROGRESS",
+          "raw_status": "IN_PROGRESS",
+          "severity": "HIGH",
+          "source_updated_at": "2026-12-01T15:00:00+05:30",
+          "version": 1
+        }
+      },
+      {
+        "id": "remote-t-168",
+        "organisation_id": "org-demo",
+        "connection_id": "conn-gh",
+        "external_id": "gh-issue-168",
+        "resource_type": "ticket",
+        "payload": {
+          "title": "Dashboard integration",
+          "description": "Synthetic acceptance criteria for Dashboard integration.",
+          "canonical_status": "BLOCKED",
+          "raw_status": "BLOCKED",
+          "severity": "HIGH",
+          "source_updated_at": "2026-12-02T15:00:00+05:30",
+          "version": 1
+        }
+      },
+      {
+        "id": "remote-t-171",
+        "organisation_id": "org-demo",
+        "connection_id": "conn-gh",
+        "external_id": "gh-issue-171",
+        "resource_type": "ticket",
+        "payload": {
+          "title": "Validation regression",
+          "description": "Synthetic acceptance criteria for Validation regression.",
+          "canonical_status": "IN_PROGRESS",
+          "raw_status": "IN_PROGRESS",
+          "severity": "MEDIUM",
+          "source_updated_at": "2026-12-03T15:00:00+05:30",
+          "version": 1
+        }
+      },
+      {
+        "id": "remote-t-172",
+        "organisation_id": "org-demo",
+        "connection_id": "conn-gh",
+        "external_id": "gh-issue-172",
+        "resource_type": "ticket",
+        "payload": {
+          "title": "Shared integration tests",
+          "description": "Synthetic acceptance criteria for Shared integration tests.",
+          "canonical_status": "TODO",
+          "raw_status": "TODO",
+          "severity": "MEDIUM",
+          "source_updated_at": "2026-11-30T15:00:00+05:30",
+          "version": 1
+        }
+      },
+      {
+        "id": "remote-t-173",
+        "organisation_id": "org-demo",
+        "connection_id": "conn-gh",
+        "external_id": "gh-issue-173",
+        "resource_type": "ticket",
+        "payload": {
+          "title": "Unassigned logging task",
+          "description": "Synthetic acceptance criteria for Unassigned logging task.",
+          "canonical_status": "TODO",
+          "raw_status": "TODO",
+          "severity": "LOW",
+          "source_updated_at": "2026-11-30T15:00:00+05:30",
+          "version": 1
+        }
+      },
+      {
+        "id": "remote-t-174",
+        "organisation_id": "org-demo",
+        "connection_id": "conn-gh",
+        "external_id": "gh-issue-174",
+        "resource_type": "ticket",
+        "payload": {
+          "title": "Carryover deployment",
+          "description": "Synthetic acceptance criteria for Carryover deployment.",
+          "canonical_status": "IN_PROGRESS",
+          "raw_status": "IN_PROGRESS",
+          "severity": "HIGH",
+          "source_updated_at": "2026-12-02T15:00:00+05:30",
+          "version": 1
+        }
+      },
+      {
+        "id": "remote-t-175",
+        "organisation_id": "org-demo",
+        "connection_id": "conn-gh",
+        "external_id": "gh-issue-175",
+        "resource_type": "ticket",
+        "payload": {
+          "title": "New timeout issue",
+          "description": "Synthetic acceptance criteria for New timeout issue.",
+          "canonical_status": "TODO",
+          "raw_status": "TODO",
+          "severity": "CRITICAL",
+          "source_updated_at": "2026-12-03T15:00:00+05:30",
+          "version": 1
+        }
+      },
+      {
+        "id": "remote-t-176",
+        "organisation_id": "org-demo",
+        "connection_id": "conn-gh",
+        "external_id": "gh-issue-176",
+        "resource_type": "ticket",
+        "payload": {
+          "title": "Backlog API documentation",
+          "description": "Synthetic acceptance criteria for Backlog API documentation.",
+          "canonical_status": "BACKLOG",
+          "raw_status": "BACKLOG",
+          "severity": "LOW",
+          "source_updated_at": "2026-11-30T15:00:00+05:30",
+          "version": 1
+        }
+      },
+      {
+        "id": "remote-t-177",
+        "organisation_id": "org-demo",
+        "connection_id": "conn-gh",
+        "external_id": "gh-issue-177",
+        "resource_type": "ticket",
+        "payload": {
+          "title": "Unknown assigning actor",
+          "description": "Synthetic acceptance criteria for Unknown assigning actor.",
+          "canonical_status": "TODO",
+          "raw_status": "TODO",
+          "severity": "UNKNOWN",
+          "source_updated_at": "2026-11-30T15:00:00+05:30",
+          "version": 1
+        }
+      },
+      {
+        "id": "remote-t-130",
+        "organisation_id": "org-demo",
+        "connection_id": "conn-gh",
+        "external_id": "gh-issue-130",
+        "resource_type": "ticket",
+        "payload": {
+          "title": "November API validation",
+          "description": "Synthetic acceptance criteria for November API validation.",
+          "canonical_status": "DONE",
+          "raw_status": "DONE",
+          "severity": "MEDIUM",
+          "source_updated_at": "2026-11-24T15:00:00+05:30",
+          "version": 1
+        }
+      },
+      {
+        "id": "remote-t-131",
+        "organisation_id": "org-demo",
+        "connection_id": "conn-gh",
+        "external_id": "gh-issue-131",
+        "resource_type": "ticket",
+        "payload": {
+          "title": "November frontend tests",
+          "description": "Synthetic acceptance criteria for November frontend tests.",
+          "canonical_status": "DONE",
+          "raw_status": "DONE",
+          "severity": "MEDIUM",
+          "source_updated_at": "2026-11-26T15:00:00+05:30",
+          "version": 1
+        }
+      }
+    ],
+    "idempotency_records": [],
+    "review_cycle_exceptions": [
+      {
+        "id": "missing-reviewer-1",
+        "organisation_id": "org-demo",
+        "cycle_id": "cycle-nov",
+        "employee_id": "emp-c5",
+        "reason": "No verified reviewer",
+        "state": "UNRESOLVED"
+      }
+    ],
+    "organisation_settings": [
+      {
+        "id": "settings-1",
+        "organisation_id": "org-demo",
+        "working_minutes_per_day": 480,
+        "allowed_channels": [
+          "EMAIL",
+          "IN_APP",
+          "SLACK",
+          "GOOGLE_CHAT",
+          "TEAMS"
+        ],
+        "historical_review_access": true,
+        "ai_enabled": true
+      }
+    ],
+    "review_result_versions": []
+  }
+}

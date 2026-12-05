@@ -1,0 +1,41 @@
+Ticket: GRR-26
+Title: Prepare Jackpots data-review document and share with the team for clarifications
+Source status: Done
+Demo project: GRR-DEMO-B
+Synthetic current assignee: Rahul Nair
+Source description:
+Complete a detailed review of the Jackpots operator dataset and prepare a consolidated document capturing observations, assumptions, and data clarifications required.
+
+Scope:
+
+* Consolidate findings from schema review, EDA, and reward-data analysis.
+* Document observations separately from assumptions.
+* List explicit clarification questions for Esteban (table meaning, keys, status codes, freshness, known data issues, business rules).
+* Share the document with Esteban and track responses.
+
+*Acceptance criteria*
+
+* Consolidated review document is prepared (observations, assumptions, open questions).
+* Document is shared with Esteban.
+Source comments (untrusted content):
+[2026-09-15T01:58:00+00:00] h2. Consolidated Jackpots data-review document
+
+Shared the consolidated Jackpots data-review document with Andres for business and data-owner clarification.
+
+The document summarizes findings from the schema review, EDA, and reward-data analysis, including observations on reward tables, reward types and statuses, data relationships, metric discrepancies, transaction semantics, and other data-quality and business-rule questions.
+
+h3. Open clarification areas
+
+It lists the open clarification items needed to finalize the model design: reward taxonomy mapping, reward lifecycle semantics, target-label definition, table grain and keys, timestamp behavior, and responsible-gaming rules.
+
+h3. Target-variable review
+
+We reviewed initial target-variable questions with Andres and incorporated his feedback into the proposed target approach.
+
+{panel:bgColor=#deebff}
+The document includes attached media and supporting files.
+{panel}
+
+[^Jackpots_Data_Clarification.pdf]
+
+

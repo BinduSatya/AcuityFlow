@@ -1,0 +1,8 @@
+{
+  "workforce": {
+    "people": ["org_units", "users", "projects", "memberships"]
+  },
+  "delivery": {
+    "work": ["sprints", "work_items", "work_assignments", "sprint_items", "work_comments", "work_links", "work_entries"]
+  }
+}

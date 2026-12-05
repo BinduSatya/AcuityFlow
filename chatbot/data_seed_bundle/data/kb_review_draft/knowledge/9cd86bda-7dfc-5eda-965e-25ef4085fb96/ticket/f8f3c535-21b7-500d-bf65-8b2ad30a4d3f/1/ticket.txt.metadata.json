@@ -1,0 +1,14 @@
+{
+  "metadataAttributes": {
+    "content_hash": "4e95675a46c104f873dbabc8d1bfde06db2c5245f634be49a067b213b4943953",
+    "dataset_id": "jira-grr-phase2-demo-v1",
+    "item_id": "f8f3c535-21b7-500d-bf65-8b2ad30a4d3f",
+    "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+    "revision": 1,
+    "source_id": "f8f3c535-21b7-500d-bf65-8b2ad30a4d3f",
+    "source_kind": "ticket",
+    "source_revision": 1,
+    "ticket_key": "GRR-18",
+    "visibility": "project"
+  }
+}

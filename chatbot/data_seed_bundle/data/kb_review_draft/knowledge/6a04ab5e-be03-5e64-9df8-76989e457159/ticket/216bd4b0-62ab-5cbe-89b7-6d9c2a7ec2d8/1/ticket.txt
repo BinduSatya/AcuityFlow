@@ -1,0 +1,24 @@
+Ticket: GRR-50
+Title: Analyse Dinotech base model results
+Source status: Done
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Sam Patel
+Source description:
+The Dinotech final model ranks. 
+
+*Scope*
+
+Review the Dinotech {{--operator-id 2}} model run.
+
+Analyse model results across different players: RG gate and Value Tiers.
+
+Acceptance criteria
+
+* Model results are documented: metrics, rank mix.
+* Jackpots scoring is unchanged.
+Source comments (untrusted content):
+[2026-10-16T04:38:00+00:00] Documented and analysed the results for Dinotech model. 51.9% of players get tokens at rank 1 and 43.1% players get bonus at rank 1. A detailed report is attached below.
+
+[^Dinotech_RRM_Result_Analysis.pdf]
+
+

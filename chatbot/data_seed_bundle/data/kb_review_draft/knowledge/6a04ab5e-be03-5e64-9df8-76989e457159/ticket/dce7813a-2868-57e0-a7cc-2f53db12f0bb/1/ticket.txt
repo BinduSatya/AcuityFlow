@@ -1,0 +1,116 @@
+Ticket: GRR-85
+Title: Improve reward-model features to use as-of-grant player state (rank, intensity, missions, segment)
+Source status: Done
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Rahul Sharma
+Source description:
+Reward model features are grant-level rows. Several player attributes were taken from the player’s current state at feature build time and applied to every historical grant. That weakens training quality because older grants do not reflect the player at grant time.
+
+This improvement switches those fields to as-of {{rewardCreatedAt}} where reliable history exists:
+
+* Rank / level / bet intensity - last {{PlayerHistories}} level-up before the grant ({{rankNameAsOf}}, {{levelNumberAsOf}}, {{betIntensityAsOfOrdinal}})
+* Missions - counts, open window, and latest mission row relative to the grant; day diffs vs grant date ({{*AsOf}})
+* Segment - active at grant time ({{createdAt < grant}} and {{expiresAt > grant}})
+
+Left as build-time for now where history is insufficient: {{previousPeriodXp*}}, {{value_tier}}, login {{*Latest}}.
+
+h3. Acceptance criteria
+
+* Feature SQL uses as-of logic for rank, level, bet intensity, missions, and segment (no current-PlayerCards / {{CURRENT_DATE}} broadcast for those fields)
+* New/renamed columns ({{*AsOf}} / {{*AsOfOrdinal}}) are documented; old {{*Latest}} names for those fields are removed from SQL
+* Spot-check: a progressive player shows changing rank/intensity/mission counts across grants after rebuild (not a single current value on all rows)
+*  {{previousPeriodXp*}}, {{value_tier}}, and login {{*Latest}} remain unchanged
+Source comments (untrusted content):
+[2026-11-19T01:06:00+00:00] h2. Closing comment
+
+As-of-grant player state is now implemented in the feature SQL. Rank, level, bet intensity, missions, and segment information are captured based on the player's state at the time of {{rewardCreatedAt}}, rather than their current state at build time. Fields for which we don't have a reliable historical source have been kept on build-time {{*Latest}} values, as planned.
+
+h3. Changed to as-of-grant
+
+||*Attribute*||*Source*||*Feature columns*||
+|Rank|Last {{PlayerHistories}} level-up before the grant|{{rankNameAsOf}}, {{rankNameAsOfOrdinal}}|
+|Level|Same history row|{{levelNumberAsOf}}|
+|Bet intensity|Same history row|{{betIntensityCategoryAsOf}} → {{betIntensityAsOfOrdinal}}|
+|Missions (agg)|Mission bundles created before the grant|{{missionBundleCountAsOf}}, {{missionCompletedCountAsOf}}, {{missionCompletionRateAsOf}}, {{hasActiveMissionAsOf}}, {{missionHasOpenWindowAsOf}}, {{hasMissionAsOf}}|
+|Missions (latest row)|Latest mission before the grant, with day differences calculated relative to the grant date|{{missionLatestStatusAsOf}}, {{missionLatestProgressPctAsOf}}, {{missionDaysToLatestEndDateAsOf}}, {{daysSinceMissionEndedOrCompletedAsOf}}|
+|Segment|Segment active at the time of the grant ({{createdAt < grant}} and {{expiresAt > grant}})|{{isSegmentActiveAsOf}}|
+
+h3. Planned, but left unchanged
+
+The following attributes remain on build-time values because a reliable historical source is not currently available.
+
+||*Attribute*||*Reason left as build-time*||*Columns*||
+|Previous-period XP|Not available in {{PlayerHistories}} cards|{{previousPeriodXpLatest*}}|
+|Value tier|DNA retention is too short to reconstruct the full historical state|{{value_tier}}|
+|Login|Player session data is available only as a current snapshot|{{lastLoginDateLatest}}, {{loginCountLatest}}, {{daysSinceLastLoginLatest*}}, {{isLoginActiveLatest}}|
+
+The old {{*Latest}} column names for rank, level, bet intensity, missions, and segment have been removed from the SQL and replaced with the corresponding {{*AsOf}} / {{*AsOfOrdinal}} names.
+
+
+
+*QUERY:*
+
+{noformat}WITH candidates AS (
+  SELECT
+    playerId,
+    COUNT(*) AS n_grants,
+    COUNT(DISTINCT levelNumberAsOf) AS n_levels,
+    COUNT(DISTINCT rankNameAsOfOrdinal) AS n_ranks
+  FROM `jackpots-387223.rewards_recommendation_JP.reward_model_features`
+  WHERE playerId IS NOT NULL
+    AND levelNumberAsOf IS NOT NULL
+    AND rankNameAsOfOrdinal IS NOT NULL
+    AND betIntensityAsOfOrdinal IS NOT NULL
+    AND missionBundleCountAsOf IS NOT NULL
+    AND missionCompletedCountAsOf IS NOT NULL
+    AND isSegmentActiveAsOf IS NOT NULL
+  GROUP BY playerId
+  HAVING n_grants >= 10
+     AND n_levels >= 3
+     AND n_ranks >= 2
+  ORDER BY n_levels DESC, n_grants DESC
+  LIMIT 1
+),
+ranked AS (
+  SELECT
+    f.playerId,
+    f.rewardCreatedAt,
+    f.mvpRewardClass,
+    f.rankNameAsOfOrdinal,
+    f.levelNumberAsOf,
+    f.betIntensityAsOfOrdinal,
+    f.missionBundleCountAsOf,
+    f.missionCompletedCountAsOf,
+    f.isSegmentActiveAsOf,
+    f.value_tier,
+    f.previousPeriodXpLatestLog1p,
+    f.loginCountLatestLog1pWinsor,
+    -- one row per distinct level so the screenshot shows progression
+    ROW_NUMBER() OVER (
+      PARTITION BY f.playerId, f.levelNumberAsOf
+      ORDER BY f.rewardCreatedAt
+    ) AS rn_per_level
+  FROM `jackpots-387223.rewards_recommendation_JP.reward_model_features` AS f
+  JOIN candidates AS c USING (playerId)
+  WHERE f.levelNumberAsOf IS NOT NULL
+    AND f.rankNameAsOfOrdinal IS NOT NULL
+)
+SELECT
+  playerId,
+  rewardCreatedAt,
+  mvpRewardClass,
+  rankNameAsOfOrdinal,
+  levelNumberAsOf,
+  betIntensityAsOfOrdinal,
+  missionBundleCountAsOf,
+  missionCompletedCountAsOf,
+  isSegmentActiveAsOf,
+  value_tier,
+  previousPeriodXpLatestLog1p,
+  loginCountLatestLog1pWinsor
+FROM ranked
+WHERE rn_per_level = 1
+ORDER BY rewardCreatedAt
+LIMIT 20;{noformat}
+
+!image-20261119-070750.png|width=580,alt="image-20261119-070750.png"!

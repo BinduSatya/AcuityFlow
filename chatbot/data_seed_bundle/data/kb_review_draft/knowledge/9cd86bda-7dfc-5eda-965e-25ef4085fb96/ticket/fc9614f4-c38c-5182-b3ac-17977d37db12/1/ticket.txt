@@ -1,0 +1,27 @@
+Ticket: GRR-24
+Title: Run first-round model training on a limited local sample to validate the pipeline
+Source status: Done
+Demo project: GRR-DEMO-B
+Synthetic current assignee: Sam Patel
+Source description:
+*Description*
+
+Initiate the first round of model training on a limited data sample using local compute to validate the pipeline ahead of full-scale training.
+
+*Scope:*
+
+* Train on a limited local sample (not the full dataset).
+* Validate the end-to-end path: features → split → fit → metrics.
+* Experiment with different algorithms to improve performance.
+* Evaluate whether additional features are needed based on early results.
+* Monitor for overfitting and address it as it arises.
+
+Goal is pipeline confidence, not final model selection.
+
+*Acceptance criteria*
+
+* First training run completes successfully on a limited local sample.
+* Pipeline issues found in the dry run are fixed or logged.
+* Early notes on algorithm choice, extra features, and overfitting are captured.
+Source comments (untrusted content):
+[2026-09-11T07:51:00+00:00] Started the first round of model training on a limited local sample, using local compute only, to validate the end-to-end pipeline before full-scale training on the VM. The goal of this run is pipeline confidence, not a final model. In parallel, we are testing different algorithms to see which perform better on this sample. Early results are also being used to judge whether the current feature list is sufficient or needs additions.

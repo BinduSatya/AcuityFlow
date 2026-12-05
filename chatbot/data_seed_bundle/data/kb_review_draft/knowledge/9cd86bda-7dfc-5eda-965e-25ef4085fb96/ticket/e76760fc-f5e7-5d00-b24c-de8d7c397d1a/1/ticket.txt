@@ -1,0 +1,14 @@
+Ticket: GRR-103
+Title: NBA Stage 1: assess User DNA pillars and define the usable field set
+Source status: In Progress
+Demo project: GRR-DEMO-B
+Synthetic current assignee: Rahul Nair
+Source description:
+*Context*
+NBA Stage 1 will score from the player’s DNA row. The DNA team has shared pillar/column definitions and a status view across pillars 1–12. Before any scoring work starts, we need a clear shared picture of which DNA fields NBA can rely on, which are incomplete, and which should be avoided.
+
+* Review DNA pillars 1–8 against the column definitions and live tables, focused on fields NBA would consume
+* Resolve unclear field meanings with the DNA team
+* Compare NBA requirements against what is present vs missing in DNA today
+* Capture the outcome in a short write-up
+Source comments (untrusted content):

@@ -1,0 +1,54 @@
+Ticket: GRR-42
+Title: Integrate Existing Player Value Band into the Rewards Recommendation Model
+Source status: Done
+Demo project: GRR-DEMO-B
+Synthetic current assignee: Leo Chen
+Source description:
+h3. Context
+
+During the review of the Jackpots Rewards Recommendation MVP, it was identified that the recommendation output should include the player’s existing value band.
+
+The value band should not be newly calculated or divided into tiers within this project. The Player DNA work has already established the relevant player value-band information. Our responsibility is to identify the existing source, consume the value-band data, and include it in the Rewards Recommendation Model flow.
+
+The value band will help the downstream platform determine the appropriate reward value or amount for the player. The model will recommend the reward type, while the final reward amount will be determined by the downstream configuration
+
+h3. Scope
+
+* Identify the existing player value-band field and its source table.
+* Confirm whether the value band is already available through the Player DNA data.
+* Reuse the existing value-band definition instead of creating new player tiers.
+* Integrate the value band into the Rewards Recommendation Model input or scoring flow
+
+h3. Acceptance Criteria
+
+* The existing player value-band source table and column are identified.
+* The existing value-band definition and calculation logic are documented.
+* No new player-tier calculation or thresholding is introduced in this project.
+* The existing value-band data is successfully integrated into the model flow.
+Source comments (untrusted content):
+[2026-09-16T22:26:00+00:00] Comment:
+
+[~accountid:[IDENTIFIER REDACTED]] - We checked with the Player DNA team about existing player value-band data. They said the closest field is {{vip_tier}} in the Player DNA pillars.
+
+Currently, {{vip_tier}} is derived from a player’s lifetime deposit-count percentile within the operator and brand, using fixed thresholds for Standard, Bronze, Silver, Gold, and Platinum. During the model review, Andres said the required value band should be based on rolling 90-day GGR.
+
+Please confirm whether {{vip_tier}} is the intended value-band field for this integration, or if a value-band based on rolling 90-day GGR exists or is planned.
+[2026-09-17T17:38:00+00:00] Hi [~accountid:[IDENTIFIER REDACTED]] the VIP Tier for the Rewards Recommendation model needs to be calculated by you using the rolling 30-days/90-days GGR.  And the thresholds for that VIP Tier need to be adjustable by you depending on the client.
+For example, for Client A, the VIP Tier could be based on rolling 30-days GGR with the following tiers: Tier 1 €0-50, Tier 2 €51-200, Tier 3 €201-500, Tier 4 €501+.
+
+And maybe Client B, the VIP Tier could be based on rolling 90-days GGR with the following tiers: Tier 1 €0-100, Tier 2 €101-500, Tier 3 €501-2000, Tier 4 €2001+.
+
+The model needs to be flexible to use different thresholds per client, and be able to read the rolling GGR in the DNA table, in order to know where a specific player belongs to.
+
+----
+
+I checked the User DNA and I noticed it does have the rolling 30-days GGR, but not the 90-days GGR.  I will ask the User DNA team to help me create that one.  In the mean time, please use the 30-days GGR.  Thank you!
+[2026-09-30T06:42:00+00:00] Implemented the integration of the existing Player ValueTier into the Rewards Recommendation Model flow. The existing Player DNA value-band definition is reused, with no new tier calculation or thresholding introduced in this work.
+
+The ValueTier is now included with the recommendation output and can be used by the downstream platform to determine reward value/amount, while the model continues to recommend reward type.
+
+The attached results show the Rank #1 recommendations by ValueTier, generated before the PAMS data was added. As shown, the Bonus recommendation percentage for Platinum is relatively low (4.5%).
+
+This discrepancy will be handled separately at a later stage, particularly after incorporating the PAMS data.
+
+!image-20260930-124253.png|width=551,height=113,alt="image-20260930-124253.png"!

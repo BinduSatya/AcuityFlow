@@ -1,0 +1,37 @@
+Ticket: GRR-65
+Title: Make value-tier metric configurable per operator (ggr_90d vs turnover_90d)
+Source status: Done
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Mira Rao
+Source description:
+*Context:*
+
+Value tier is assigned from DNA user_dna.ggr_90d. make this metric configurable:
+
+* ggr_90d (current)
+* turnover_90d(add)
+
+Store the metric on operator_profiles. Seed both operators to ggr_90d so nothing changes until someone edits the table.
+
+Confirm turnover_90d exists on user_dna for both operators before wiring it. If it is missing for an operator, document that and keep ggr_90d as the fallback.
+
+*Acceptance criteria*
+
+* An operator can be set to ggr_90d or turnover_90d from the profile.
+* Both operators stay on ggr_90d after seed (same tier mix as today).
+* Changing the metric on one operator and rebuilding features changes only that operator’s value_tier.
+* Missing / null metric still maps to Standard.
+* Test the changes for Jackpots and Dinotech
+Source comments (untrusted content):
+[2026-11-06T02:59:00+00:00] A new column {{value_tier_metric}} method was added to the {{operator_profile}} table, where {{ggr_90d}}or {{turnover_30d}}can be selected accordingly, here is a screenshot:
+
+!image-20261106-085548.png|width=1015,alt="image-20261106-085548.png"!
+
+Here I have added {{turnover_30d}} for now as {{value_tier_metric}} since {{turnove_90d}} is not yet implemented in player DNA table, I’ll update once it is added.
+
+Here is a detailed distribution for different classes. [^value_tier_configurations.csv] 
+[2026-11-10T03:29:00+00:00] Connected with player DNA team, they have added {{turnover_90d}} in {{user_dna}} table, incorporated that in our codebase.
+
+!image-20261110-092802.png|width=538,alt="image-20261110-092802.png"!
+
+Closing this.

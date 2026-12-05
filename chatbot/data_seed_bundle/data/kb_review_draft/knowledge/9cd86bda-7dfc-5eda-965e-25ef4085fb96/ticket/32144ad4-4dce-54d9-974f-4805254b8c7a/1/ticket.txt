@@ -1,0 +1,25 @@
+Ticket: GRR-37
+Title: Run EDA on the feature-engineered dataset and validate pre-processing needs
+Source status: Done
+Demo project: GRR-DEMO-B
+Synthetic current assignee: Taylor Kim
+Source description:
+*Description*
+
+Run EDA on the feature-engineered dataset to validate feature distributions and determine appropriate preprocessing.
+
+*Scope:*
+
+* Distribution checks (skew, outliers, missingness) on engineered features.
+* Decide scaling, encoding, clipping, and imputation approaches.
+* Flag features with near-zero variance or leakage risk before first training.
+* Feed preprocessing choices into the first model-ready dataset.
+
+*Acceptance criteria*
+
+* EDA is completed on the feature-engineered dataset.
+* Preprocessing recommendations are documented per feature or feature group.
+Source comments (untrusted content):
+[2026-09-11T09:02:00+00:00] Running EDA on the feature-engineered dataset to validate feature distributions and determine appropriate preprocessing. Results will inform the first model-ready extract for training.
+
+Initial EDA results were [documented|[URL REDACTED]] here.

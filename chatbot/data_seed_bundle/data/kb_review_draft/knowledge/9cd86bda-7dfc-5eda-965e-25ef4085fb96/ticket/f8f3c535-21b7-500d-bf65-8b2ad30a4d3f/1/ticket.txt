@@ -1,0 +1,24 @@
+Ticket: GRR-18
+Title: Experiment with algorithms, extra features, and overfitting controls during early training
+Source status: Done
+Demo project: GRR-DEMO-B
+Synthetic current assignee: Sam Patel
+Source description:
+*Description*
+
+During early model training, experiment with different algorithms to improve performance, evaluate whether additional features are needed based on early results, and monitor/address overfitting as it arises.
+
+*Scope:*
+
+* Compare candidate algorithms on local sample then full data.
+* Use early metrics to decide if the feature list needs additions.
+* Watch train vs validation gaps; apply regularisation / depth / sampling fixes as needed.
+
+*Acceptance criteria*
+
+* Multiple algorithms are tried on the available data.
+* Notes exist on whether extra features appear necessary.
+* Overfitting is monitored and mitigations applied when observed.
+Source comments (untrusted content):
+[2026-09-11T07:26:00+00:00] Experimenting with different algorithms to improve model performance. Evaluating whether additional features are needed based on early results. Monitoring for overfitting and addressing it as it arises. Same workstream continued on the VM with the full available dataset. Still monitoring overfitting and iterating on algorithm choice. Here is the document with results from different algorithms.
+[^rewards_model_initial_evaluation.pdf] 

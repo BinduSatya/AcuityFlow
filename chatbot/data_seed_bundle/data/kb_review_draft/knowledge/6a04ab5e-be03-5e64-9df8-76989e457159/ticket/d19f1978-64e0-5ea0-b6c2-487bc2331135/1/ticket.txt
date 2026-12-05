@@ -1,0 +1,31 @@
+Ticket: GRR-41
+Title: Train the reward recommendation model on Dinotech data
+Source status: Done
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Rahul Verma
+Source description:
+*Context*
+Train the rewards recommendation model for Dinotech.
+
+*Scope*
+
+# Refactor feature SQL/Python so the project, dataset, table FQNs, and location are read from the operator profile (no hardcoded Jackpots values).
+# Run the existing feature steps ({{rmf_*}} → {{reward_model_features}}) for {{--operator-id 2}}.
+# Run the model for {{--operator-id 2}}
+
+*Acceptance Criteria*
+
+* Dinotech {{reward_model_features}} is built with exactly 1 row per {{rewardId}}, and {{value_tier}} is present and populated.
+* Model run for Dinotech is successful
+* {{--operator-id 1}} feature build and training still run successfully (smoke run or equivalent).
+* No hardcoded Jackpots FQNs remain in the feature/train path.
+Source comments (untrusted content):
+[2026-10-13T03:31:00+00:00] Base model has been built for Dinotech operator, attaching model results here.
+
+Also ran one model for Jackpots, which was also successful
+
+!image-20261013-092856.png|width=1015,alt="image-20261013-092856.png"!
+
+[^Dinotech_Base_Rewards_Model_Training_Results.pdf]
+
+

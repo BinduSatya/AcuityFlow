@@ -1,0 +1,23 @@
+Ticket: GRR-17
+Title: Obtain compute environment access and confirm connectivity for full-scale training
+Source status: Done
+Demo project: GRR-DEMO-B
+Synthetic current assignee: Rahul Nair
+Source description:
+*Description*
+
+Receive access to the compute environment (VM) and confirm successful connectivity so full-dataset training can run off local machines.
+
+*Scope:*
+
+* Access granted to the agreed compute environment.
+* Connectivity confirmed (login, data access, Python/runtime).
+* Unblock full-dataset training for Tokens and Token Boosters.
+
+*Acceptance criteria*
+
+* Compute environment access is received.
+* Successful connectivity is confirmed.
+* VM is usable for full-dataset model training.
+Source comments (untrusted content):
+[2026-09-11T06:33:00+00:00] Until now, training was only run on a limited local sample to validate the pipeline, as local machines cannot handle the full Jackpots dataset. We have now received VM access and confirmed connectivity (login, runtime, and data access). Full-dataset training has also been started.

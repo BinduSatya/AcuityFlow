@@ -1,0 +1,42 @@
+Ticket: GRR-58
+Title: Dinotech DNA value tier and operator rank ordinals in features
+Source status: Done
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Rahul Sharma
+Source description:
+*Context*
+Serving and analysis depend on {{value_tier}} and usable rank ordinals. Jackpots-specific rank mappings fail for Dinotech (e.g. Bronze). Value tier must be derived from Dinotech DNA {{ggr_90d}}, rather than Jackpots DNA.
+
+*Scope*
+Build player snapshots / final features so {{value_tier}} is populated as {{Platinum/Gold/Silver/Standard}} using DNA percentiles. Derive {{rankNameLatestOrdinal}} from the selected operator’s Ranks view using rank weight for active ranks, instead of a Jackpots-specific CASE mapping.
+
+*Acceptance Criteria*
+
+* {{value_tier}} exists and is populated in Dinotech {{reward_model_features}}, with nulls only when DNA data is genuinely unavailable and any default is documented.
+* {{rankNameLatestOrdinal}} is non-NULL for Dinotech’s dominant ranks (e.g. Bronze is not mass-NULL).
+* No Jackpots-specific DNA or rank mappings are used in the Dinotech feature path.
+Source comments (untrusted content):
+[2026-10-13T01:54:00+00:00] !image-20261013-075448.png|width=437,alt="image-20261013-075448.png"!
+
+!image-20261013-075501.png|width=437,alt="image-20261013-075501.png"!
+
+h3. Dinotech Value Tier and Rank Ordinals — Verification Complete
+
+Verified on {{rewards_recommendation_elmst}}.
+
+* {{value_tier}}*:* Sourced from Dinotech DNA using GGR 90-day percentiles. All four tiers — Platinum, Gold, Silver, and Standard — are populated, with no missing tier values.
+* {{rankNameLatestOrdinal}}*:* Sourced from the Dinotech Ranks view, with active ranks ordered by weight. No Jackpots-specific {{CASE}} mapping is used.
+* *Rank ordinal validation:* Named ranks have non-NULL ordinals, confirmed by joining {{rankNameLatest}} with {{rankNameLatestOrdinal}} across the feature and {{rmf_player_snapshots}} tables.
+
+*Verified rank mapping:*
+
+* Bronze → 1
+* Silver → 2
+* Gold → 3
+* Platinum → 4
+* Diamond → 5
+
+*Evidence:*
+
+# {{value_tier}} distribution in {{dinotech-450817.rewards_recommendation_elmst.reward_model_features}} confirms all four tiers are populated.
+# The {{rankNameLatest}} ↔ {{rankNameLatestOrdinal}} join confirms the expected ordinal mapping, with *zero NULL ordinals for named ranks*. Approximately 265 rows have NULL ordinals because the rank itself is missing.

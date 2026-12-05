@@ -1,0 +1,87 @@
+Ticket: GRR-44
+Title: Implement Model Run Tracking and Recommendation History Tables
+Source status: Done
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Rahul Sharma
+Source description:
+h3. Context
+
+Each recommendation model execution needs a stable {{run_id}} and a persistent, team-visible run history in GCP.
+
+Run-level metadata, metrics, and recommendation results should be stored separately from the existing serve table. This avoids creating a continuously growing flat {{player × rank × run}} warehouse while keeping the latest recommendations available to consumers through the existing serve table.
+
+*Acceptance Criteria*
+
+* The following tables exist with the agreed schemas:
+** {{model_runs}}
+** {{model_run_metrics}}
+** {{rewards_recommendations_results}}
+* {{operator_id}} is {{INT64}} across these tables and is aligned with {{operator_profiles}}.
+* {{model_runs}} captures run-level information, including:
+** {{run_id}}
+** {{operator_id}}
+** Run status
+** Start/end timestamps
+** Player/record counts
+* {{model_run_metrics}} supports nested metrics, including:
+** Rank-level distribution for ranks {{1...K}}
+** {{rank_mix}} structured by rank and reward type
+** Counts and percentages
+* {{rewards_recommendations_results}} supports:
+** Per-player recommendations
+** Recommendation rank
+** Reward type
+** Recommendation score
+** Other agreed recommendation metadata
+* Recommendation history is retained independently of the latest-serving table.
+* {{player_reward_recommendations}} remains a *latest-state serve table* and continues to use truncate-and-repopulate behavior rather than accumulating historical runs.
+Source comments (untrusted content):
+[2026-10-06T05:30:00+00:00] Recommendation runs now have a stable {{run_id}} and a persistent, team-visible run history in GCP. Run-level metadata, metrics, and results are stored separately from the latest-serve table so history is retained without adding past runs to the live serve table.
+
+*Control dataset:*
+{{jackpots-387223.rewards_recommendation_JP}}
+
+*Tables:*
+
+* {{model_runs}} — One row per recommendation run containing:
+** {{run_id}}
+** {{operator_id}}
+** Run status
+** {{started_at}} / {{finished_at}}
+** {{n_players}}
+** {{n_recs_per_player}}
+* {{model_run_metrics}} — One row per run with nested {{rank_mix}} metrics for ranks {{1...K}}, broken down by reward type with counts ({{n}}) and percentages ({{pct}}).
+* {{rewards_recommendations_results}} — Append-only per-player recommendation history containing:
+** Recommendation rank
+** {{recommendedReward}}
+** Recommendation scores ({{score}}, {{scoreP}}, {{scoreRaw}})
+** {{rgGate}}
+
+h3. Run management
+
+* {{operator_id}} is {{INT64}} across all three tables and matches {{operator_profiles.operator_id}}.
+* Each recommendation execution receives a stable {{run_id}}.
+* The pipeline:
+*# Inserts a {{model_runs}} record with status {{running}}.
+*# Executes the recommendation pipeline.
+*# Updates the run with {{success}} / {{failed}}, {{finished_at}}, and player counts.
+*# Appends metrics and recommendation results using {{WRITE_APPEND}}.
+
+h3. Latest-serve table
+
+{{player_reward_recommendations}} remains a *latest-state serve table*.
+
+* The job continues to use {{WRITE_TRUNCATE}} for the serve table.
+* Historical runs are *not* accumulated in the live serve table.
+* Consumers continue to receive the latest recommendations through the existing serve table.
+* Historical recommendation runs are retained independently in the control tables.
+
+The attached screenshots confirm these tables and include their schema details.
+
+!image-20261006-113133.png|width=421,alt="image-20261006-113133.png"!
+
+!image-20261006-113109.png|width=421,alt="image-20261006-113109.png"!
+
+!image-20261006-113039.png|width=421,alt="image-20261006-113039.png"!
+
+!image-20261006-113011.png|width=421,alt="image-20261006-113011.png"!

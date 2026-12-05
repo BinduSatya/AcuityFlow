@@ -1,0 +1,24 @@
+Ticket: GRR-30
+Title: Prepare the first model-ready dataset for initial training
+Source status: Done
+Demo project: GRR-DEMO-B
+Synthetic current assignee: Jordan Wells
+Source description:
+*Description*
+
+Prepare the first model-ready dataset for initial training, in parallel with finalizing the feature list.
+
+*Scope:*
+
+* Assemble cleaned, feature-engineered tables into a train-ready extract.
+* Apply preprocessing agreed from feature EDA.
+* Include labels for reward types that are already confirmed; document working labels where confirmation is still pending.
+* Support a limited local sample first (pipeline validation), then the full training dataset.
+
+*Acceptance criteria*
+
+* A first model-ready dataset (or sample extract) is available for training.
+* Schema, grain, and label columns are documented.
+Source comments (untrusted content):
+[2026-09-11T08:38:00+00:00] The first model-ready dataset was assembled from the cleaned, feature-engineered tables so initial training could start. Confirmed reward types were labelled with their agreed definitions, where confirmation was still pending, working labels were used and documented. Preprocessing from the feature EDA (scaling, encoding, imputation) was applied to this extract. A limited local sample was produced first to validate the training pipeline, with the full training dataset to follow. This work ran in parallel with feature-list finalization so training was not blocked.
+here is the [feature list|[URL REDACTED]] used for modelling.

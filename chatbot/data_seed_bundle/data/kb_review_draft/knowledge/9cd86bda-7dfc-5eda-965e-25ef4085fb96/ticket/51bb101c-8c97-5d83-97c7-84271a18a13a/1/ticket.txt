@@ -1,0 +1,53 @@
+Ticket: GRR-23
+Title: Conduct exploratory data analysis (EDA) on the Jackpots operator dataset
+Source status: Done
+Demo project: GRR-DEMO-B
+Synthetic current assignee: Unassigned
+Source description:
+Perform exploratory data analysis (EDA) on the Jackpots operator dataset to support feature identification and data-quality assessment for the rewards recommendation model.
+
+Scope:
+
+* Schema discovery: columns, types, null rates, uniqueness, and keys.
+* Player behaviour analysis: activity patterns, recency/frequency, engagement, and reward interaction patterns.
+* Data quality assessment: missingness, duplicates, outliers, inconsistent codes, delayed events, and coverage by date/player segment.
+
+*Acceptance criteria*
+
+* Schema discovery notes exist for the primary Jackpots tables in scope.
+* Player behaviour observations are documented.
+* A first list of candidate features is produced.
+* Data-quality issues are logged with likely impact on modelling.
+Source comments (untrusted content):
+[2026-09-11T09:54:00+00:00] h2. Jackpots Exploratory Data Analysis
+
+[^EDA.xlsx]
+
+* Performed an initial EDA on the Jackpots operator dataset to assess feature and reward-event data, evaluate data quality, and identify signals for the rewards recommendation model.
+* Reviewed the schema and profiling for the primary player-feature and reward-event tables, including:
+** Numerical features
+** Categorical features
+** Boolean indicators
+** Temporal fields
+** Identifier and key fields
+* Validated basic data characteristics: row counts, null rates, distinct values, uniqueness, duplicate counts, distributions, min/max values, and date coverage.
+* The player-feature dataset contains ~416K distinct players; the reward-event dataset contains ~1.01M reward-event records covering ~73.7K distinct players, showing the grain difference between player-level features and reward-level training data.
+* Reviewed player behavior and engagement fields: login activity, registration recency, deposit and withdrawal activity, GGR, lifecycle state, token activity, mission engagement, preferred games, player segments, and responsible gaming indicators.
+* Identified candidate feature groups for the recommendation models:
+** Player activity and recency/frequency measures
+** Monetary activity and GGR measures
+** Login, deposit, and withdrawal behaviour
+** Token, mission, and shop engagement
+** Player lifecycle and segmentation
+** Responsible gaming and recommendation-gate indicators
+** Reward history: type, trigger, activation, status, amount, and success indicators
+* Reviewed reward-event data to understand interaction patterns and target fields: reward type, trigger, activation method, status, amount, success, dates, and history.
+* Performed an initial data-quality assessment. Key observations include:
+** Several player activity and monetary fields have notable missingness.
+** Some categorical fields, such as preferred game and responsible gaming source, have very high null rates.
+** Certain boolean indicators are highly imbalanced with few positives.
+** Reward amount and history fields contain missing values that may require careful treatment during label construction and training.
+** Reward-level identifiers (playerId, missionId, missionBundleId) vary in completeness and uniqueness; consider this when defining event grain and joins.
+** Some numerical fields show large ranges and potential outliers, especially activity counts and monetary measures; these may need transformation, capping, or robust handling.
+* Reviewed temporal coverage: registration dates, login dates, deposit and withdrawal timestamps, reward creation and update timestamps, and expiry dates.
+* Documented initial player-behaviour observations, candidate feature groups, and data-quality considerations in the attached EDA workbook to guide feature engineering and model preparation.

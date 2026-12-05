@@ -1,0 +1,25 @@
+Ticket: GRR-51
+Title: Tipico Data EDA and label definitions
+Source status: Done
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Sam Patel
+Source description:
+h3. Context
+
+Tipico needs a readiness review before multi-tenant reward recommendations.  
+The review should compare Tipico BigQuery sources to the Jackpots/Dinotech pipeline.  
+It should cover datasets, location, SA, reward mix, and whether the current model, config, and feature assumptions can run as-is.  
+This ticket does not include implementation.
+
+h3. Acceptance criteria
+
+* A findings document is created.
+* The document covers:
+** infrastructure
+** reward mix
+** DN comparison
+** feature and gate blockers
+
+h3.
+Source comments (untrusted content):
+[2026-10-28T05:34:00+00:00] Completed the Tipico EDA and readiness assessment covering infrastructure, reward distribution, key metrics, and a comparison with Dinotech. Tipico has approximately *1.10M bonus grants (68%)* and *515K mini-game grants (32%)*, with *zero token transactions*. The analysis shows a *~1.3% bonus success rate*, *~78% mini-game success rate*, 100% NULL RG and demographic signals, non-informative ranks, and 100% NULL {{value_tier}} data. Attached the findings document as evidence[^Tipico_EDA_Findings.pdf]

@@ -1,0 +1,20 @@
+Ticket: GRR-81
+Title: Document reward recommendation controls and publish to Confluence
+Source status: Done
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Sam Patel
+Source description:
+*Context*
+Recommend behaviour is driven by operator-profile controls (gates, catalogue order, consecutive caps, ranking scores, value tiers). These rules lived mainly in code and run logs, so operators and the team needed a single Confluence reference for how routing and profile columns work.
+
+*Acceptance criteria*
+
+* Confluence page covers operator/player gates, catalogue rotation, {{recommended_catalogue_order}}, consecutive-cap allocation, and related {{operator_profiles}} columns
+* Includes worked examples / diagrams for gate routing and harmonic-weight selection
+* Page is published and discoverable for the team
+Source comments (untrusted content):
+[2026-11-19T00:50:00+00:00] Published Confluence page Reward Recommendation Controls documenting the full recommend control surface end-to-end: operator → player gates, catalogue rotation vs model path, {{reward_policy}} vs {{recommended_catalogue_order}}, consecutive-cap harmonic allocation (with worked example), and the related {{operator_profiles}} columns ({{train_classes}}, ranking scores, {{token_weightage}}, value-tier method/metric/cutoffs, {{bonus_high_value_gate}}).
+
+This gives operators and eng a single source of truth for how Tipico/Jackpots/Dinotech recommend runs decide catalogue vs model serving and how live controls should be edited.
+
+[Reward Recommendation Controls|[URL REDACTED]]
