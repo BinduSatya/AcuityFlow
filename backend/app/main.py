@@ -606,11 +606,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
         telemetry={"tracing": False, "metrics": False, "logs": False, "auto_configure": False},
     )
+    from .google_chat import chat_router
+
+    app.include_router(chat_router(config))
     if config.database_url:
         from .relational_files import router as native_files_router
         from .relational_github import native_github_router
         from .relational_github_outbound import native_github_outbound_router
         from .relational_github_poll import native_github_poll_router
+        from .relational_github_user import native_github_user_router
         from .relational_handover_routes import native_handover_router
         from .relational_identity_routes import native_identity_router
         from .relational_notifications import router as native_notifications_router
@@ -626,6 +630,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.include_router(native_github_router(config))
         app.include_router(native_github_poll_router(config))
         app.include_router(native_github_outbound_router(config))
+        app.include_router(native_github_user_router(config))
         app.include_router(native_notifications_router)
         app.include_router(native_reporting_router)
     failed_logins: dict[tuple[str, str], list[float]] = {}

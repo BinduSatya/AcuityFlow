@@ -203,6 +203,28 @@ def login(
         return session, csrf, require_actor(conn, session)
 
 
+def login_user_id(
+    pool: ConnectionPool, user_id: UUID, ttl_minutes: int
+) -> tuple[str, str, NativeActor]:
+    """Issue a native session for a GitHub identity already linked to an active user."""
+    with pool.connection() as conn:
+        user = conn.execute(
+            "SELECT id FROM people.users WHERE id=%s AND status='active' FOR UPDATE", (user_id,)
+        ).fetchone()
+        if not user:
+            raise HTTPException(403, "AcuityFlow account is inactive")
+        csrf = token()
+        session = _issue_token(
+            conn, user_id, "session", ttl_minutes * 60, details={"csrf_hash": token_digest(csrf)}
+        )
+        conn.execute(
+            "UPDATE people.users SET last_login_at=transaction_timestamp(), "
+            "updated_at=transaction_timestamp(), version=version+1 WHERE id=%s",
+            (user_id,),
+        )
+        return session, csrf, require_actor(conn, session)
+
+
 def logout(pool: ConnectionPool, session: str, csrf: str) -> None:
     with pool.connection() as conn:
         require_actor(conn, session, csrf_token=csrf)
