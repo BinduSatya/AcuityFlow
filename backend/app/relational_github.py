@@ -244,13 +244,14 @@ def native_github_router(settings: Settings) -> APIRouter:
                 for item in rows(
                     conn,
                     CONNECTION_DETAILS
-                    + """
+                    + """ AND EXISTS (SELECT FROM people.projects p
+                      WHERE p.id=l.project_id AND p.organisation_id=%s)
                     AND (%s OR EXISTS (SELECT FROM people.memberships m
                       WHERE m.project_id=l.project_id AND m.user_id=%s
                         AND tstzrange(m.valid_from,m.valid_to,'[)') @> transaction_timestamp()))
                     ORDER BY r.title,c.id LIMIT %s OFFSET %s
                 """,
-                    ("ADMIN" in actor.roles, actor.user_id, limit, offset),
+                    (actor.organisation_id, "ADMIN" in actor.roles, actor.user_id, limit, offset),
                 )
             ]
 

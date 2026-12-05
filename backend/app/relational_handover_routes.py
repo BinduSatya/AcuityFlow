@@ -42,10 +42,23 @@ def native_handover_router() -> APIRouter:
         with pool.connection() as conn:
             return rows(
                 conn,
-                """SELECT * FROM people.handovers
-                   WHERE %s OR %s IN (incoming_id, outgoing_id, requested_by)
+                """SELECT h.* FROM people.handovers h
+                   WHERE ((h.project_id IS NOT NULL AND EXISTS (
+                             SELECT 1 FROM people.projects p WHERE p.id=h.project_id
+                               AND p.organisation_id=%s))
+                       OR (h.unit_id IS NOT NULL AND EXISTS (
+                             SELECT 1 FROM people.org_units u WHERE u.id=h.unit_id
+                               AND u.organisation_id=%s)))
+                     AND (%s OR %s IN (incoming_id, outgoing_id, requested_by))
                    ORDER BY created_at DESC,id LIMIT %s OFFSET %s""",
-                ("ADMIN" in actor.roles, actor.user_id, limit, offset),
+                (
+                    actor.organisation_id,
+                    actor.organisation_id,
+                    "ADMIN" in actor.roles,
+                    actor.user_id,
+                    limit,
+                    offset,
+                ),
             )
 
     @router.get("/{handover_id}")

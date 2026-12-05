@@ -93,6 +93,7 @@ export function NativeEntries({ actor, project, members, manages, ownOnly = fals
         {!visible?.length && <Typography color="text.secondary">No work entries to display.</Typography>}
         {visible?.map(row => {
           const approve = row.state === 'submitted' && row.user_id !== actor.userId && can(actor, 'work.approve') && (row.project_id ? manages : actor.roles.includes('ADMIN'));
+          const cancelLeave = row.kind === 'leave' && row.user_id === actor.userId && ['submitted', 'approved'].includes(row.state);
           const name = members.find(member => member.user_id === row.user_id)?.display_name || (row.user_id === actor.userId ? actor.name : row.user_id);
           return <div className="data-row" key={row.id}><div>
             <Typography variant="subtitle2">{display(row.kind)} · {row.business_date}</Typography>
@@ -100,6 +101,7 @@ export function NativeEntries({ actor, project, members, manages, ownOnly = fals
             {row.notes && <Typography sx={{ whiteSpace: 'pre-wrap' }}>{row.notes}</Typography>}
           </div><Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems="center">
             <Status value={row.state} />
+            {cancelLeave && <Button size="small" disabled={change.isPending} onClick={() => change.mutate(() => write(`/work-entries/${row.id}/cancel`, 'PATCH', { version: row.version }))}>Cancel leave</Button>}
             {approve && ['approved', 'rejected'].map(state => <Button size="small" key={state} disabled={change.isPending} onClick={() => change.mutate(() => write(`/work-entries/${row.id}/decision`, 'PATCH', { state, version: row.version }))}>{state === 'approved' ? 'Approve' : 'Reject'}</Button>)}
           </Stack></div>;
         })}

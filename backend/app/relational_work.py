@@ -13,6 +13,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from pydantic import AwareDatetime, BaseModel, Field, StringConstraints
 
+from .native_sprint_snapshots import capacity_after_approved_leave, lock_snapshot
 from .relational_identity import NativeActor, lock_people, require_actor
 from .relational_identity_routes import SESSION_COOKIE, native_credentials, native_pool
 
@@ -119,6 +120,10 @@ class WorkEntryDecision(BaseModel):
     version: Version
 
 
+class WorkEntryCancel(BaseModel):
+    version: Version
+
+
 def rows(conn: Connection, sql: str, args: tuple = ()) -> list[dict]:
     with conn.cursor(row_factory=dict_row) as cur:
         return cur.execute(sql, args).fetchall()
@@ -184,6 +189,8 @@ def project_scope(conn, actor: NativeActor, project_id: UUID, *, manage=False) -
     project = required(
         row(conn, "SELECT * FROM people.projects WHERE id=%s", (project_id,)), "Project"
     )
+    if actor.organisation_id is None or project["organisation_id"] != actor.organisation_id:
+        raise HTTPException(404, "Project not found")
     if "ADMIN" in actor.roles:
         return project
     grant = row(
@@ -205,10 +212,10 @@ def list_units(
     return secured(
         request,
         "org.manage",
-        lambda conn, _: rows(
+        lambda conn, actor: rows(
             conn,
-            "SELECT * FROM people.org_units ORDER BY kind,code LIMIT %s OFFSET %s",
-            (limit, offset),
+            "SELECT * FROM people.org_units WHERE organisation_id=%s ORDER BY kind,code LIMIT %s OFFSET %s",
+            (actor.organisation_id, limit, offset),
         ),
     )
 
@@ -218,7 +225,9 @@ def create_unit(payload: UnitCreate, request: Request):
     def create(conn, actor):
         if payload.kind == "team":
             parent = row(
-                conn, "SELECT kind FROM people.org_units WHERE id=%s", (payload.parent_id,)
+                conn,
+                "SELECT kind FROM people.org_units WHERE id=%s AND organisation_id=%s",
+                (payload.parent_id, actor.organisation_id),
             )
             if not parent or parent["kind"] != "department":
                 raise HTTPException(422, "A team requires a department parent")
@@ -226,9 +235,9 @@ def create_unit(payload: UnitCreate, request: Request):
             raise HTTPException(422, "Only teams accept a parent")
         result = row(
             conn,
-            """INSERT INTO people.org_units (kind,code,name,parent_id,status)
-            VALUES (%s,%s,%s,%s,'active') RETURNING *""",
-            (payload.kind, payload.code, payload.name, payload.parent_id),
+            """INSERT INTO people.org_units (organisation_id,kind,code,name,parent_id,status)
+            VALUES (%s,%s,%s,%s,%s,'active') RETURNING *""",
+            (actor.organisation_id, payload.kind, payload.code, payload.name, payload.parent_id),
         )
         audit(conn, actor, "org_unit", "created", result)
         return result
@@ -242,18 +251,24 @@ def assign_department(payload: DepartmentAssignment, request: Request):
         required(
             row(
                 conn,
-                "SELECT id FROM people.org_units WHERE id=%s AND kind='department'",
-                (payload.department_id,),
+                "SELECT id FROM people.org_units WHERE id=%s AND kind='department' AND organisation_id=%s",
+                (payload.department_id, actor.organisation_id),
             ),
             "Department",
         )
         result = row(
             conn,
             """INSERT INTO people.memberships
-            (user_id,unit_id,unit_kind,role,valid_from,actor_id)
-            VALUES (%s,%s,'department','member',coalesce(%s,transaction_timestamp()),%s)
+            (organisation_id,user_id,unit_id,unit_kind,role,valid_from,actor_id)
+            VALUES (%s,%s,%s,'department','member',coalesce(%s,transaction_timestamp()),%s)
             RETURNING *""",
-            (payload.user_id, payload.department_id, payload.effective_at, actor.user_id),
+            (
+                actor.organisation_id,
+                payload.user_id,
+                payload.department_id,
+                payload.effective_at,
+                actor.user_id,
+            ),
         )
         audit(conn, actor, "membership", "department_assigned", result)
         return result
@@ -272,12 +287,12 @@ def list_projects(
             conn,
             """
         SELECT p.* FROM people.projects p
-        WHERE %s OR EXISTS (SELECT FROM people.memberships m
+        WHERE p.organisation_id=%s AND (%s OR EXISTS (SELECT FROM people.memberships m
            WHERE m.project_id=p.id AND m.user_id=%s
-             AND tstzrange(m.valid_from,m.valid_to,'[)') @> transaction_timestamp())
+             AND tstzrange(m.valid_from,m.valid_to,'[)') @> transaction_timestamp()))
         ORDER BY p.code LIMIT %s OFFSET %s
     """,
-            ("ADMIN" in actor.roles, actor.user_id, limit, offset),
+            (actor.organisation_id, "ADMIN" in actor.roles, actor.user_id, limit, offset),
         ),
     )
 
@@ -291,24 +306,30 @@ def create_project(payload: ProjectCreate, request: Request):
             raise HTTPException(422, "Invalid project timezone") from exc
         manager = row(
             conn,
-            """SELECT id FROM people.users WHERE id=%s AND lower(status)='active'
+            """SELECT id FROM people.users WHERE id=%s AND lower(status)='active' AND organisation_id=%s
             AND people.has_role(id,'MANAGER',transaction_timestamp())""",
-            (payload.manager_id,),
+            (payload.manager_id, actor.organisation_id),
         )
         if not manager:
             raise HTTPException(422, "Project manager must be an active Manager")
         project = row(
             conn,
-            """INSERT INTO people.projects (department_id,code,name,status,timezone)
-            VALUES (%s,%s,%s,'active',%s) RETURNING *""",
-            (payload.department_id, payload.code, payload.name, payload.timezone),
+            """INSERT INTO people.projects (organisation_id,department_id,code,name,status,timezone)
+            VALUES (%s,%s,%s,%s,'active',%s) RETURNING *""",
+            (
+                actor.organisation_id,
+                payload.department_id,
+                payload.code,
+                payload.name,
+                payload.timezone,
+            ),
         )
         membership = row(
             conn,
             """INSERT INTO people.memberships
-            (user_id,project_id,role,valid_from,actor_id)
-            VALUES (%s,%s,'manager',transaction_timestamp(),%s) RETURNING *""",
-            (payload.manager_id, project["id"], actor.user_id),
+            (organisation_id,user_id,project_id,role,valid_from,actor_id)
+            VALUES (%s,%s,%s,'manager',transaction_timestamp(),%s) RETURNING *""",
+            (actor.organisation_id, payload.manager_id, project["id"], actor.user_id),
         )
         audit(conn, actor, "project", "created", project)
         audit(conn, actor, "membership", "project_manager_assigned", membership)
@@ -324,17 +345,23 @@ def assign_project_member(project_id: UUID, payload: ProjectMember, request: Req
         required(
             row(
                 conn,
-                "SELECT id FROM people.users WHERE id=%s AND lower(status)='active'",
-                (payload.user_id,),
+                "SELECT id FROM people.users WHERE id=%s AND lower(status)='active' AND organisation_id=%s",
+                (payload.user_id, actor.organisation_id),
             ),
             "Active user",
         )
         membership = row(
             conn,
             """INSERT INTO people.memberships
-            (user_id,project_id,role,valid_from,actor_id)
-            VALUES (%s,%s,'member',coalesce(%s,transaction_timestamp()),%s) RETURNING *""",
-            (payload.user_id, project_id, payload.effective_at, actor.user_id),
+            (organisation_id,user_id,project_id,role,valid_from,actor_id)
+            VALUES (%s,%s,%s,'member',coalesce(%s,transaction_timestamp()),%s) RETURNING *""",
+            (
+                actor.organisation_id,
+                payload.user_id,
+                project_id,
+                payload.effective_at,
+                actor.user_id,
+            ),
         )
         audit(conn, actor, "membership", "project_member_assigned", membership)
         return membership
@@ -404,22 +431,59 @@ def transition_sprint(sprint_id: UUID, payload: SprintTransition, request: Reque
 
 
 def capture_sprint_snapshot(conn, sprint):
+    facts = row(
+        conn,
+        """SELECT (transaction_timestamp() AT TIME ZONE p.timezone)::date AS business_date,
+                  count(wi.id) FILTER (WHERE wi.status='done') AS completed_count,
+                  coalesce(sum(si.remaining_minutes) FILTER
+                    (WHERE wi.status NOT IN ('done','cancelled')),0)::integer AS remaining_minutes,
+                  coalesce((SELECT sum(minutes) FROM work.work_entries WHERE sprint_id=s.id
+                    AND kind='worklog' AND state='approved'),0)::integer AS logged_minutes,
+                  count(si.id)::integer AS item_count
+           FROM work.sprints s JOIN people.projects p ON p.id=s.project_id
+           LEFT JOIN work.sprint_items si ON si.sprint_id=s.id AND si.removed_at IS NULL
+           LEFT JOIN work.work_items wi ON wi.id=si.item_id
+           WHERE s.id=%s GROUP BY s.id,p.timezone""",
+        (sprint["id"],),
+    )
+    if not facts:
+        return
+    business_date = facts["business_date"]
+    completed = facts["completed_count"]
+    remaining = facts["remaining_minutes"]
+    logged = facts["logged_minutes"]
+    item_count = facts["item_count"]
+    lock_snapshot(conn, sprint["id"], business_date)
+    capacity = capacity_after_approved_leave(
+        conn,
+        {
+            "id": sprint["id"],
+            "start_date": sprint["start_date"],
+            "end_date": sprint["end_date"],
+        },
+    )
+    prior = row(
+        conn,
+        """SELECT revision FROM work.sprint_snapshots
+           WHERE sprint_id=%s AND business_date=%s AND scope='project' AND user_id IS NULL
+           ORDER BY revision DESC LIMIT 1""",
+        (sprint["id"], business_date),
+    )
     conn.execute(
         """INSERT INTO work.sprint_snapshots
-        (sprint_id,business_date,scope,revision,completed_count,remaining_minutes,logged_minutes,capacity_minutes,metrics)
-        SELECT s.id,(transaction_timestamp() AT TIME ZONE p.timezone)::date,'project',1,
-            count(wi.id) FILTER (WHERE wi.status='done'),
-            coalesce(sum(si.remaining_minutes) FILTER (WHERE wi.status NOT IN ('done','cancelled')),0),
-            coalesce((SELECT sum(minutes) FROM work.work_entries WHERE sprint_id=s.id
-                AND kind='worklog' AND state='approved'),0),
-            coalesce((SELECT sum(minutes) FROM work.work_entries WHERE sprint_id=s.id
-                AND kind='allocation' AND state='approved'),0),
-            jsonb_build_object('item_count',count(si.id))
-        FROM work.sprints s JOIN people.projects p ON p.id=s.project_id
-        LEFT JOIN work.sprint_items si ON si.sprint_id=s.id AND si.removed_at IS NULL
-        LEFT JOIN work.work_items wi ON wi.id=si.item_id
-        WHERE s.id=%s GROUP BY s.id,p.timezone""",
-        (sprint["id"],),
+           (sprint_id,business_date,scope,revision,completed_count,remaining_minutes,
+            logged_minutes,capacity_minutes,metrics)
+           VALUES (%s,%s,'project',%s,%s,%s,%s,%s,%s)""",
+        (
+            sprint["id"],
+            business_date,
+            (prior["revision"] + 1) if prior else 1,
+            int(completed or 0),
+            int(remaining or 0),
+            int(logged or 0),
+            capacity,
+            Jsonb({"item_count": int(item_count or 0)}),
+        ),
     )
 
 
@@ -664,6 +728,33 @@ def decide_work_entry(entry_id: UUID, payload: WorkEntryDecision, request: Reque
     return secured(request, "work.approve", decide)
 
 
+@router.patch("/work-entries/{entry_id}/cancel")
+def cancel_leave(entry_id: UUID, payload: WorkEntryCancel, request: Request):
+    """Let an employee cancel their own pending or approved leave entry."""
+
+    def cancel(conn, actor):
+        entry = required(
+            row(conn, "SELECT * FROM work.work_entries WHERE id=%s FOR UPDATE", (entry_id,)),
+            "Work entry",
+        )
+        if entry["user_id"] != actor.user_id or entry["kind"] != "leave":
+            raise HTTPException(404, "Leave entry not found")
+        if entry["version"] != payload.version:
+            raise HTTPException(409, "Work entry version changed")
+        if entry["state"] not in {"submitted", "approved"}:
+            raise HTTPException(409, "Only pending or approved leave can be cancelled")
+        result = row(
+            conn,
+            """UPDATE work.work_entries SET state='cancelled',updated_at=now(),version=version+1
+               WHERE id=%s RETURNING *""",
+            (entry_id,),
+        )
+        audit(conn, actor, "work_entry", "cancelled", result, entry)
+        return result
+
+    return secured(request, "work.write", cancel)
+
+
 @router.get("/work-items/{item_id}")
 def get_work_item(item_id: UUID, request: Request):
     def load(conn, actor):
@@ -764,12 +855,15 @@ def list_work_entries(
         return rows(
             conn,
             """SELECT e.* FROM work.work_entries e
-            WHERE (%s::uuid IS NULL OR e.project_id=%s)
+            WHERE EXISTS (SELECT 1 FROM people.users tenant_user
+                            WHERE tenant_user.id=e.user_id AND tenant_user.organisation_id=%s)
+               AND (%s::uuid IS NULL OR e.project_id=%s)
                AND (e.user_id=%s OR %s OR EXISTS (SELECT 1 FROM people.memberships m
                  WHERE m.user_id=%s AND m.project_id=e.project_id AND m.role='manager'
                    AND tstzrange(m.valid_from,m.valid_to,'[)') @> now()))
             ORDER BY e.business_date DESC,e.id LIMIT %s OFFSET %s""",
             (
+                actor.organisation_id,
                 project_id,
                 project_id,
                 actor.user_id,
@@ -908,12 +1002,15 @@ def list_evidence(
             conn,
             """SELECT e.id,e.source_kind,e.source_id,e.source_revision,e.employee_id,
             e.project_id,e.occurred_at,e.content FROM intelligence.evidence e
-            WHERE (%s::uuid IS NULL OR e.project_id=%s) AND (%s::uuid IS NULL OR e.employee_id=%s)
+            WHERE EXISTS (SELECT 1 FROM people.users tenant_user
+                            WHERE tenant_user.id=e.employee_id AND tenant_user.organisation_id=%s)
+              AND (%s::uuid IS NULL OR e.project_id=%s) AND (%s::uuid IS NULL OR e.employee_id=%s)
               AND (e.employee_id=%s OR %s OR (e.manager_id=%s AND EXISTS (SELECT 1
                     FROM people.memberships m WHERE m.user_id=%s AND m.project_id=e.project_id
                       AND m.role='manager' AND tstzrange(m.valid_from,m.valid_to,'[)') @> now())))
             ORDER BY e.occurred_at DESC,e.id LIMIT %s OFFSET %s""",
             (
+                actor.organisation_id,
                 project_id,
                 project_id,
                 employee_id,
@@ -943,8 +1040,8 @@ def transfer_department(payload: DepartmentAssignment, request: Request):
         required(
             row(
                 conn,
-                "SELECT id FROM people.org_units WHERE id=%s AND kind='department'",
-                (payload.department_id,),
+                "SELECT id FROM people.org_units WHERE id=%s AND kind='department' AND organisation_id=%s",
+                (payload.department_id, actor.organisation_id),
             ),
             "Department",
         )
@@ -952,10 +1049,10 @@ def transfer_department(payload: DepartmentAssignment, request: Request):
             row(
                 conn,
                 """SELECT * FROM people.memberships
-                WHERE user_id=%s AND unit_kind='department' AND role='member'
+                WHERE organisation_id=%s AND user_id=%s AND unit_kind='department' AND role='member'
                   AND valid_from<%s AND tstzrange(valid_from,valid_to,'[)') @> %s
                 FOR UPDATE""",
-                (payload.user_id, effective, effective),
+                (actor.organisation_id, payload.user_id, effective, effective),
             ),
             "Existing department membership",
         )
@@ -970,9 +1067,10 @@ def transfer_department(payload: DepartmentAssignment, request: Request):
         replacement = row(
             conn,
             """INSERT INTO people.memberships
-            (user_id,unit_id,unit_kind,role,valid_from,valid_to,actor_id)
-            VALUES (%s,%s,'department','member',%s,%s,%s) RETURNING *""",
+            (organisation_id,user_id,unit_id,unit_kind,role,valid_from,valid_to,actor_id)
+            VALUES (%s,%s,%s,'department','member',%s,%s,%s) RETURNING *""",
             (
+                actor.organisation_id,
                 payload.user_id,
                 payload.department_id,
                 effective,

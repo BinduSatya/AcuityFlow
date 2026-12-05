@@ -31,30 +31,42 @@ def _active_membership(
     )
 
 
-def _check_scope(conn: Connection, project_id: UUID | None, unit_id: UUID | None) -> UUID:
+def _check_scope(
+    conn: Connection, actor: NativeActor, project_id: UUID | None, unit_id: UUID | None
+) -> UUID:
     if project_id:
         project = required(
             row(
                 conn,
-                "SELECT department_id FROM people.projects WHERE id = %s AND status = 'active' FOR UPDATE",
+                "SELECT department_id,organisation_id FROM people.projects WHERE id = %s AND status = 'active' FOR UPDATE",
                 (project_id,),
             ),
             "Active project",
         )
+        if project["organisation_id"] != actor.organisation_id:
+            raise HTTPException(404, "Active project not found")
         return project["department_id"]
     department = required(
         row(
             conn,
-            "SELECT id FROM people.org_units WHERE id = %s AND kind = 'department' AND status = 'active' FOR UPDATE",
+            "SELECT id,organisation_id FROM people.org_units WHERE id = %s AND kind = 'department' AND status = 'active' FOR UPDATE",
             (unit_id,),
         ),
         "Active department",
     )
+    if department["organisation_id"] != actor.organisation_id:
+        raise HTTPException(404, "Active department not found")
     return department["id"]
 
 
 def _check_people(
-    conn: Connection, outgoing: UUID, incoming: UUID, department: UUID, *, emergency: bool
+    conn: Connection,
+    actor: NativeActor,
+    outgoing: UUID,
+    incoming: UUID,
+    department: UUID,
+    *,
+    emergency: bool,
 ) -> None:
     if outgoing == incoming:
         raise HTTPException(422, "Replacement must differ from the outgoing holder")
@@ -64,9 +76,9 @@ def _check_people(
         SELECT id, status,
                people.has_role(id, 'MANAGER', transaction_timestamp()) AS is_manager,
                people.has_role(id, 'ADMIN', transaction_timestamp()) AS is_admin
-        FROM people.users WHERE id = ANY(%s) ORDER BY id FOR UPDATE
+        FROM people.users WHERE id = ANY(%s) AND organisation_id=%s ORDER BY id FOR UPDATE
         """,
-        ([outgoing, incoming],),
+        ([outgoing, incoming], actor.organisation_id),
     )
     by_id = {person["id"]: person for person in people}
     replacement = by_id.get(incoming)
@@ -115,12 +127,13 @@ def _assign_membership(
         conn,
         """
         INSERT INTO people.memberships
-            (user_id, unit_id, unit_kind, project_id, role, actor_id, valid_from,
+            (organisation_id,user_id, unit_id, unit_kind, project_id, role, actor_id, valid_from,
              emergency_handover_id)
-        VALUES (%s, %s, %s, %s, %s, %s, transaction_timestamp(), %s)
+        VALUES (%s,%s, %s, %s, %s, %s, %s, transaction_timestamp(), %s)
         RETURNING id, user_id, project_id, unit_id, role, valid_from, version
         """,
         (
+            actor.organisation_id,
             user_id,
             unit_id,
             "department" if unit_id else None,
@@ -187,6 +200,7 @@ def get_handover(conn: Connection, actor: NativeActor, handover_id: UUID) -> dic
     handover = required(
         row(conn, "SELECT * FROM people.handovers WHERE id = %s", (handover_id,)), "Handover"
     )
+    _check_scope(conn, actor, handover["project_id"], handover["unit_id"])
     if "ADMIN" not in actor.roles and actor.user_id not in {
         handover["incoming_id"],
         handover["outgoing_id"],
@@ -247,7 +261,7 @@ def request_handover(
     reason: str,
     emergency: bool,
 ) -> dict:
-    department = _check_scope(conn, project_id, unit_id)
+    department = _check_scope(conn, actor, project_id, unit_id)
     active = required(
         _active_membership(conn, project_id=project_id, unit_id=unit_id, responsibility=True),
         "Current holder",
@@ -255,7 +269,7 @@ def request_handover(
     outgoing = active["user_id"]
     if "ADMIN" not in actor.roles and actor.user_id != outgoing:
         raise HTTPException(404, "Current holder not found")
-    _check_people(conn, outgoing, incoming_id, department, emergency=emergency)
+    _check_people(conn, actor, outgoing, incoming_id, department, emergency=emergency)
     pending = row(
         conn,
         """
@@ -341,14 +355,14 @@ def resolve_handover(
         if actor.user_id != handover["incoming_id"]:
             raise HTTPException(403, "Only the incoming manager may accept")
         project_id, unit_id = handover["project_id"], handover["unit_id"]
-        department = _check_scope(conn, project_id, unit_id)
+        department = _check_scope(conn, actor, project_id, unit_id)
         active = required(
             _active_membership(conn, project_id=project_id, unit_id=unit_id, responsibility=True),
             "Current holder",
         )
         if active["user_id"] != handover["outgoing_id"]:
             raise HTTPException(409, "Current holder has changed")
-        _check_people(conn, active["user_id"], actor.user_id, department, emergency=False)
+        _check_people(conn, actor, active["user_id"], actor.user_id, department, emergency=False)
         if _pending_feedback(conn, handover):
             raise HTTPException(
                 409, "Required feedback must be submitted before accepting handover"

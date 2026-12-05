@@ -32,6 +32,16 @@ docker compose run --rm --no-deps migrate python -m scripts.bootstrap_admin \
   --name "Company Admin" --operator "Deploy operator"
 ```
 
+Each native account belongs to one organisation. To provision another organisation
+in the same database, run the same bootstrap command with a new email, employee
+number, and `--organisation-slug` / `--organisation-name`. Bootstrap copies the
+system roles and permission grants into that organisation. Email addresses remain
+unique across the database; cross-organisation membership for one account is not
+supported yet. Core identity, project, role and review records have database
+organisation keys and cross-organisation foreign-key checks. Other project-owned
+records rely on scoped API queries through their project or user; row-level
+security is not enabled, so this is not yet full AF-068 tenant isolation.
+
 ### Google Workspace email
 
 Set `GOOGLE_APP_PASSWORD` in the deployment environment to enable Gmail SMTP over STARTTLS on port 587. The default `GOOGLE_MAIL_SENDER` is `rishendra.tiruveedhula@bizacuity.com`. If you override it, use the Google Workspace mailbox that issued the app password. Google requires 2-Step Verification and must allow app passwords for the account. Keep the secret in the environment or a deployment secret store. [Google App Passwords](https://support.google.com/accounts/answer/185833)

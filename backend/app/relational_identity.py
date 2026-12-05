@@ -1,4 +1,4 @@
-"""Single-company identity, sessions and effective permissions in PostgreSQL."""
+"""Organisation-scoped identity, sessions and effective permissions in PostgreSQL."""
 
 import hmac
 import re
@@ -27,6 +27,7 @@ class NativeActor:
     name: str
     roles: tuple[str, ...]
     permissions: tuple[str, ...]
+    organisation_id: UUID | None = None
 
     def require(self, permission: str, *, role: str | None = None) -> None:
         if permission not in self.permissions or (role is not None and role not in self.roles):
@@ -39,6 +40,7 @@ class NativeActor:
             "name": self.name,
             "roles": self.roles,
             "permissions": self.permissions,
+            "organisationId": self.organisation_id,
         }
 
 
@@ -60,7 +62,8 @@ def require_actor(
     row = conn.execute(
         """
         WITH authenticated_user AS (
-            SELECT u.id, u.email, u.display_name, t.details->>'csrf_hash' AS csrf_hash
+            SELECT u.id, u.email, u.display_name, t.details->>'csrf_hash' AS csrf_hash,
+                   u.organisation_id
             FROM people.auth_tokens t JOIN people.users u ON u.id = t.user_id
             WHERE t.token_hash = %s AND t.kind = 'session' AND t.revoked_at IS NULL
               AND t.expires_at > transaction_timestamp() AND u.status = 'active'
@@ -68,7 +71,8 @@ def require_actor(
             SELECT r.id, r.code
             FROM people.user_roles ur JOIN people.roles r ON r.id = ur.role_id
             JOIN authenticated_user u ON u.id = ur.user_id
-            WHERE r.is_active AND tstzrange(ur.valid_from, ur.valid_to, '[)') @>
+            WHERE r.organisation_id=u.organisation_id AND r.is_active
+              AND tstzrange(ur.valid_from, ur.valid_to, '[)') @>
                 transaction_timestamp()
         )
         SELECT id, email, display_name, csrf_hash,
@@ -78,19 +82,19 @@ def require_actor(
                 JOIN people.role_permissions rp ON rp.role_id = r.id
                 JOIN people.permissions p ON p.id = rp.permission_id
                 ORDER BY p.code
-            )
+            ), organisation_id
         FROM authenticated_user
         """,
         (token_digest(session_token),),
     ).fetchone()
     if row is None:
         raise HTTPException(401, "Session expired")
-    user_id, email, name, csrf_hash, roles, permissions = row
+    user_id, email, name, csrf_hash, roles, permissions, organisation_id = row
     if csrf_token is not None and (
         not csrf_hash or not hmac.compare_digest(csrf_hash, token_digest(csrf_token))
     ):
         raise HTTPException(403, "CSRF rejected")
-    return NativeActor(user_id, email, name, tuple(roles), tuple(permissions))
+    return NativeActor(user_id, email, name, tuple(roles), tuple(permissions), organisation_id)
 
 
 def lock_people(conn: Connection) -> None:
@@ -267,10 +271,10 @@ def issue_invitation(
         admin.require("rbac.manage", role="ADMIN")
         row = conn.execute(
             """
-            INSERT INTO people.users (employee_no, email, display_name, status)
-            VALUES (%s, %s, %s, 'invited') ON CONFLICT DO NOTHING RETURNING id
+            INSERT INTO people.users (organisation_id, employee_no, email, display_name, status)
+            VALUES (%s, %s, %s, %s, 'invited') ON CONFLICT DO NOTHING RETURNING id
             """,
-            (employee_no, email, display_name),
+            (admin.organisation_id, employee_no, email, display_name),
         ).fetchone()
         if row is None:
             raise HTTPException(409, "Email address or employee number is already in use")
@@ -298,8 +302,8 @@ def issue_password_reset(
         admin = require_actor(conn, session, csrf_token=csrf)
         admin.require("rbac.manage", role="ADMIN")
         account = conn.execute(
-            "SELECT email FROM people.users WHERE id = %s AND status = 'active' FOR UPDATE",
-            (user_id,),
+            "SELECT email FROM people.users WHERE id = %s AND organisation_id=%s AND status = 'active' FOR UPDATE",
+            (user_id, admin.organisation_id),
         ).fetchone()
         if account is None:
             raise HTTPException(404, "Active account not found")
@@ -371,8 +375,14 @@ def consume_credential(pool: ConnectionPool, plaintext: str, password: str, kind
 def grant_role_in_transaction(
     conn: Connection, user_id: UUID, role_code: str, assigned_by: UUID | None, reason: str
 ) -> UUID:
+    user_org = conn.execute(
+        "SELECT organisation_id FROM people.users WHERE id=%s", (user_id,)
+    ).fetchone()
+    if user_org is None:
+        raise HTTPException(404, "Account not found")
     role = conn.execute(
-        "SELECT id FROM people.roles WHERE code = %s AND is_active", (role_code,)
+        "SELECT id FROM people.roles WHERE organisation_id=%s AND code=%s AND is_active",
+        (user_org[0], role_code),
     ).fetchone()
     if role is None:
         raise HTTPException(404, "Active role not found")
@@ -380,10 +390,10 @@ def grant_role_in_transaction(
     try:
         row = conn.execute(
             """
-            INSERT INTO people.user_roles (user_id, role_id, assigned_by)
-            VALUES (%s, %s, %s) RETURNING id
+            INSERT INTO people.user_roles (organisation_id,user_id, role_id, assigned_by)
+            VALUES (%s,%s, %s, %s) RETURNING id
             """,
-            (user_id, role_id, assigned_by),
+            (user_org[0], user_id, role_id, assigned_by),
         ).fetchone()
     except errors.ExclusionViolation as exc:
         raise HTTPException(409, "Role overlaps an existing assignment") from exc
@@ -415,7 +425,10 @@ def change_assignment(
         admin.require("rbac.manage", role="ADMIN")
         if user_id == admin.user_id:
             raise HTTPException(403, "Administrators cannot change their own roles")
-        if not conn.execute("SELECT 1 FROM people.users WHERE id = %s", (user_id,)).fetchone():
+        if not conn.execute(
+            "SELECT 1 FROM people.users WHERE id = %s AND organisation_id=%s",
+            (user_id, admin.organisation_id),
+        ).fetchone():
             raise HTTPException(404, "Account not found")
         if not revoke:
             return grant_role_in_transaction(conn, user_id, role_code, admin.user_id, reason)
@@ -423,11 +436,11 @@ def change_assignment(
             """
             UPDATE people.user_roles ur SET valid_to = transaction_timestamp()
             FROM people.roles r
-            WHERE ur.user_id = %s AND ur.role_id = r.id AND r.code = %s
+            WHERE ur.user_id = %s AND ur.role_id = r.id AND r.organisation_id=%s AND r.code = %s
               AND tstzrange(ur.valid_from, ur.valid_to, '[)') @> transaction_timestamp()
             RETURNING ur.id
             """,
-            (user_id, role_code),
+            (user_id, admin.organisation_id, role_code),
         ).fetchone()
         if row is None:
             raise HTTPException(404, "Current role assignment not found")
@@ -457,8 +470,9 @@ def list_roles(pool: ConnectionPool, actor: NativeActor) -> list[dict]:
                 JOIN people.permissions p ON p.id = rp.permission_id
                 WHERE rp.role_id = r.id ORDER BY p.code
             )
-            FROM people.roles r ORDER BY r.code
-            """
+            FROM people.roles r WHERE r.organisation_id=%s ORDER BY r.code
+            """,
+            (actor.organisation_id,),
         ).fetchall()
     return [
         {
@@ -479,9 +493,10 @@ def list_accounts(pool: ConnectionPool, actor: NativeActor, limit: int, offset: 
         rows = conn.execute(
             """
             SELECT id, employee_no, display_name, email, status, version
-            FROM people.users ORDER BY employee_no, id LIMIT %s OFFSET %s
+            FROM people.users WHERE organisation_id=%s
+            ORDER BY employee_no, id LIMIT %s OFFSET %s
             """,
-            (limit, offset),
+            (actor.organisation_id, limit, offset),
         ).fetchall()
     return [
         {
@@ -504,10 +519,10 @@ def create_role(
         admin.require("rbac.manage", role="ADMIN")
         row = conn.execute(
             """
-            INSERT INTO people.roles (code, name) VALUES (%s, %s)
-            ON CONFLICT (code) DO NOTHING RETURNING id
+            INSERT INTO people.roles (organisation_id,code, name) VALUES (%s,%s, %s)
+            ON CONFLICT (organisation_id,code) DO NOTHING RETURNING id
             """,
-            (code, name),
+            (admin.organisation_id, code, name),
         ).fetchone()
         if row is None:
             raise HTTPException(409, "Role code already exists")
@@ -539,8 +554,8 @@ def change_role_permissions(
         admin = require_actor(conn, session, csrf_token=csrf)
         admin.require("rbac.manage", role="ADMIN")
         role = conn.execute(
-            "SELECT id, is_system, is_active, version FROM people.roles WHERE code = %s FOR UPDATE",
-            (role_code,),
+            "SELECT id, is_system, is_active, version FROM people.roles WHERE organisation_id=%s AND code = %s FOR UPDATE",
+            (admin.organisation_id, role_code),
         ).fetchone()
         if role is None:
             raise HTTPException(404, "Role not found")
@@ -570,8 +585,8 @@ def change_role_permissions(
         )
         for code in sorted(desired.keys() - previous.keys()):
             conn.execute(
-                "INSERT INTO people.role_permissions (role_id, permission_id, granted_by) VALUES (%s, %s, %s)",
-                (role_id, desired[code], admin.user_id),
+                "INSERT INTO people.role_permissions (organisation_id,role_id, permission_id, granted_by) VALUES (%s,%s, %s, %s)",
+                (admin.organisation_id, role_id, desired[code], admin.user_id),
             )
         conn.execute(
             """
@@ -605,22 +620,59 @@ def bootstrap_admin(
     display_name: str,
     password_hash: str,
     operator: str,
+    organisation_slug: str = "default",
+    organisation_name: str | None = None,
 ) -> UUID:
     lock_people(conn)
+    if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", organisation_slug):
+        raise ValueError("Organisation slug must use lowercase letters, numbers, and hyphens")
+    organisation = conn.execute(
+        "SELECT id, name FROM people.organisations WHERE slug=%s FOR UPDATE",
+        (organisation_slug,),
+    ).fetchone()
+    if organisation is None:
+        if organisation_slug == "default":
+            raise ValueError("Default organisation is missing; apply the latest migrations")
+        organisation_id = conn.execute(
+            "INSERT INTO people.organisations (slug,name) VALUES (%s,%s) RETURNING id",
+            (organisation_slug, organisation_name or organisation_slug.replace("-", " ").title()),
+        ).fetchone()[0]
+        default_org = UUID("00000000-0000-4000-8000-000000000001")
+        roles = conn.execute(
+            """INSERT INTO people.roles
+                (organisation_id,code,name,description,is_system,is_active)
+                SELECT %s,code,name,description,is_system,is_active FROM people.roles
+                WHERE organisation_id=%s AND is_system RETURNING id,code""",
+            (organisation_id, default_org),
+        ).fetchall()
+        for role_id, code in roles:
+            conn.execute(
+                """INSERT INTO people.role_permissions (organisation_id,role_id,permission_id)
+                   SELECT %s,%s,rp.permission_id FROM people.role_permissions rp
+                   JOIN people.roles source ON source.id=rp.role_id
+                   WHERE source.organisation_id=%s AND source.code=%s""",
+                (organisation_id, role_id, default_org, code),
+            )
+    else:
+        organisation_id = organisation[0]
+        if organisation_name is not None and organisation_name != organisation[1]:
+            raise ValueError("Organisation slug already exists with a different name")
     if conn.execute(
         """
         SELECT 1 FROM people.user_roles ur JOIN people.roles r ON r.id = ur.role_id
-        WHERE r.code = 'ADMIN' LIMIT 1
-        """
+        JOIN people.users u ON u.id=ur.user_id
+        WHERE r.code = 'ADMIN' AND r.organisation_id=%s AND u.organisation_id=%s LIMIT 1
+        """,
+        (organisation_id, organisation_id),
     ).fetchone():
         raise ValueError("An Admin has already been created")
     row = conn.execute(
         """
-        INSERT INTO people.users (email, employee_no, display_name, password_hash, status)
-        VALUES (%s, %s, %s, %s, 'active')
+        INSERT INTO people.users (organisation_id,email, employee_no, display_name, password_hash, status)
+        VALUES (%s,%s, %s, %s, %s, 'active')
         ON CONFLICT DO NOTHING RETURNING id
         """,
-        (normalized_email(email), employee_no, display_name, password_hash),
+        (organisation_id, normalized_email(email), employee_no, display_name, password_hash),
     ).fetchone()
     if row is None:
         raise ValueError("Email address or employee number is already in use")
@@ -653,7 +705,8 @@ def change_account_status(
         if user_id == admin.user_id:
             raise HTTPException(403, "Administrators cannot change their own account status")
         account = conn.execute(
-            "SELECT status, version FROM people.users WHERE id = %s FOR UPDATE", (user_id,)
+            "SELECT status, version FROM people.users WHERE id = %s AND organisation_id=%s FOR UPDATE",
+            (user_id, admin.organisation_id),
         ).fetchone()
         if account is None:
             raise HTTPException(404, "Account not found")
@@ -667,11 +720,11 @@ def change_account_status(
             and conn.execute(
                 """
             SELECT 1 FROM people.memberships
-            WHERE user_id = %s AND role IN ('manager', 'lead')
+            WHERE organisation_id=%s AND user_id = %s AND role IN ('manager', 'lead')
               AND (valid_to IS NULL OR valid_to > transaction_timestamp())
             LIMIT 1
             """,
-                (user_id,),
+                (admin.organisation_id, user_id),
             ).fetchone()
         ):
             raise HTTPException(409, "Transfer this account's responsibilities before disabling it")
