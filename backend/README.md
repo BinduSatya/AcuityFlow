@@ -32,6 +32,23 @@ docker compose run --rm --no-deps migrate python -m scripts.bootstrap_admin \
   --name "Company Admin" --operator "Deploy operator"
 ```
 
+### Google Chat notifications
+
+Use the public HTTPS hostname that routes to the FastAPI service. In Google Cloud Console under Google Chat API → Configuration → Triggers, select **Use a common HTTP endpoint URL for all triggers** and enter:
+
+```text
+https://<public-backend-host>/api/v2/integrations/google-chat/events
+```
+
+1. Set `GOOGLE_CHAT_ENDPOINT_URL` on the API to that exact URL. Save the Google Chat configuration and copy the service account email shown in **Connection settings** to `GOOGLE_CHAT_INVOKER_EMAIL`. This endpoint handles Google Workspace add-on Chat events and verifies a Google ID token with that URL as its audience. [Verify requests from Google Chat](https://developers.google.com/workspace/chat/verify-requests-from-chat)
+2. Create a service account for outbound Chat API calls in the same Google Cloud project as the Chat app. Inject its JSON key as `GOOGLE_CHAT_SERVICE_ACCOUNT_JSON` into the worker through your deployment secrets. The worker uses the `chat.bot` scope. [Authenticate as a Google Chat app](https://developers.google.com/workspace/chat/authenticate-authorize-chat-app)
+3. Give recipients access to the Chat app. Each recipient opens a DM with it and sends a message. The app replies with their numeric Google Chat user ID. Set `GOOGLE_CHAT_USERS` on the worker to a JSON object mapping each employee or manager's AcuityFlow account email to their verified Google Chat ID, for example `{"employee@example.com":"123456789","manager@example.com":"987654321"}`. Workspace-wide installation can also provision the DM, and administrators can look up IDs in the Workspace Directory. Recreate the API and worker containers after changing the mapping so both pick up the new environment. [Find a direct message space](https://developers.google.com/workspace/chat/find-direct-message-in-spaces)
+4. Apply migrations with `alembic upgrade head` and run the standalone `python -m app.worker` process alongside the API. Docker Compose runs both steps and reads the Google Chat settings from the root environment. Set `FRONTEND_ORIGIN` to the app URL so notification links open the workspace. When deploying the API and worker separately, give both processes the same `GOOGLE_CHAT_USERS` mapping.
+
+Mapped employees can ask **“What are my current tickets?”** or **“my tickets”** in a direct message. AcuityFlow returns up to ten of their open assignments, ordered by due date, with status and a link to each ticket.
+
+The worker sends one DM per new ticket assignment. It also reminds the current assignees of unfinished tickets in an active sprint within `GOOGLE_CHAT_SPRINT_DAYS` calendar days of the end date, or earlier if a ticket's planned due date exceeds the sprint end. It uses the project's time zone. During the final `GOOGLE_CHAT_REVIEW_HOURS` before an active review cycle deadline, it reminds each assigned manager whose feedback is still pending. The defaults are 2 days and 48 hours. The worker retries delivery failures and records successful sends in PostgreSQL. To smoke-test delivery, assign an open ticket to a mapped employee and check their DM after the next worker run.
+
 Log in at `POST /api/v2/auth/login`. On native writes, send the `af_native_csrf` cookie value in `X-CSRF-Token`. An Admin creates a department, invites a Manager, assigns the Manager to the department, and creates a project with that Manager as the initial responsible person. The invitation response contains the one-time token for the operator to share privately. Restricted routes recheck the current role grant, capability, and resource scope.
 
 Create a project check-in policy through `PUT /api/v2/projects/{project_id}/checkin-policy`. Use `{"revision":0,"enabled":true,"local_time":"17:00"}` for its first revision. The worker creates deduplicated in-app reminders after the project-local cutoff. Members can read and mark their own notifications through `/api/v2/notifications`.
@@ -52,9 +69,27 @@ Authorized review images and generated files use private S3 objects with recorde
 
 To accept native GitHub issue webhooks, set a dedicated `GITHUB_WEBHOOK_SECRET`, connect a repository to a project via `POST /api/v2/integrations/github/connections`, then configure the GitHub issues webhook at the returned connection's `/webhook` path. Signed payloads are archived before acknowledgment. The worker applies current provider revisions and records conflicts for a scoped Admin decision. Set `GITHUB_TOKEN` for GitHub API polling and outbound writes. Use a repository-scoped token with Issues read permission for polling and Issues write permission for outbound sync. Creating a GitHub issue requires a token that identifies its GitHub user so the worker can verify the author when reconciling an uncertain response. GitHub OAuth application credentials serve a different purpose. Set the token in the backend environment for both the API and worker.
 
+For native per-user GitHub connection and login, configure the GitHub App's user authorization with `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_TOKEN_ENCRYPTION_KEY`, and `GITHUB_CALLBACK_URL=https://YOUR_FRONTEND_ORIGIN/api/v2/auth/github/callback` on the API. Register that exact callback in the GitHub App. Migration `0012_github_users` creates the encrypted native credential table. Admins, Managers, and Employees can connect from the native GitHub page after accepting an AcuityFlow invitation, then use GitHub login on later visits. Direct issue and PR actions use each user's GitHub token; project polling and outbound work-item sync use the backend App installation token or `GITHUB_TOKEN`. See the [native user flow](../README.md#github-onboarding-and-work-flow-apiv2).
+
 Enable polling on the connection to run the initial import and incremental reconciliation every six hours. An Admin can also queue a run with `POST /api/v2/integrations/github/connections/{connection_id}/sync`. Use `{"full":true}` for a full scan. Inspect the run at `GET /api/v2/integrations/github/connections/{connection_id}/sync/{run_id}`. Archived responses use the configured private bucket.
 
 Enable writes on the connection separately. To publish a native issue or push changes to a linked issue, use `POST /api/v2/integrations/github/connections/{connection_id}/work-items/{item_id}/sync` with the current work item `version`. The worker checks current authorization and compares GitHub and local values against the last agreed version. Use the returned job ID to inspect status at `GET /api/v2/integrations/github/connections/{connection_id}/outbound/{job_id}`. A normal local save updates AcuityFlow. An explicit sync submits a GitHub job.
+
+### Populate the native demo
+
+The current frontend uses `/api/v2` and PostgreSQL. The commands below populate the **local Compose database only**. The hosted Vercel frontend uses its separately configured backend, which must be seeded on its host with the migration login. To populate a disposable development database with two projects, two offline repository records, and ten accounts, start Compose and run the native seed using the migration login:
+
+```powershell
+docker compose up --build -d --wait
+docker compose run --rm --no-deps migrate python -m scripts.seed_native_demo --apply
+docker compose run --rm --no-deps migrate python -m scripts.seed_native_demo
+```
+
+The first command with `--apply` prompts for one shared demo password (at least 12 characters). You can instead pass it through `DEMO_PASSWORD` in the container environment. The password is never stored in the seed file or printed by the command. For the current local walkthrough, the shared password is `AcuityFlowDemo!2026`. See [the native demo accounts](../docs/native-demo.md) for all ten emails. The three roles are one Admin, two Managers, and seven Employees.
+
+Nova Commerce has Priya and four Employees; Atlas Operations has Daniel and three Employees. Each has an active and a completed sprint, nine varied tickets, work entries, evidence, reviews, notifications, and an offline repository. The repository records are sample data only: polling and outbound writes are disabled, and the seed has no GitHub credential or live webhook data. This does not populate the separate legacy `/api/v1` JSON runtime.
+
+The command inserts all rows in one transaction. A marker makes a second `--apply` leave subsequent demo edits intact. If the demo account prefix or project codes already exist without the marker, the command stops instead of merging with them. The read-only command prints the current demo counts. Use this only with a database where adding demo users and projects is appropriate.
 
 ### Schema and verification
 
