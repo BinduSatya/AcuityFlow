@@ -416,40 +416,64 @@ def review_progress(review, submissions, actor):
     return result
 
 
+def visible_review_progress(
+    conn,
+    actor,
+    *,
+    limit: int | None,
+    offset: int = 0,
+    kind: str | None = None,
+    period_start: date | None = None,
+    period_stop: date | None = None,
+    own: bool = False,
+):
+    feedback_access = "review.feedback" in actor.permissions and bool(
+        {"MANAGER", "ADMIN"}.intersection(actor.roles)
+    )
+    reviews = rows(
+        conn,
+        f"""SELECT {REVIEW_COLUMNS} {REVIEW_SOURCE}
+                WHERE c.organisation_id=%s AND ((%s AND r.admin_id=%s) OR r.employee_id=%s OR (%s AND EXISTS
+                  (SELECT 1 FROM review.review_submissions f WHERE f.review_id=r.id
+                   AND f.kind='feedback' AND f.assignee_id=%s)))
+                AND c.kind=coalesce(%s, c.kind)
+                AND c.period_end >= coalesce(%s, c.period_end)
+                AND c.period_end <= coalesce(%s, c.period_end)
+                AND (NOT %s OR r.employee_id=%s)
+                ORDER BY c.period_end DESC,r.id LIMIT %s OFFSET %s""",
+        (
+            actor.organisation_id,
+            "ADMIN" in actor.roles,
+            actor.user_id,
+            actor.user_id,
+            feedback_access,
+            actor.user_id,
+            kind,
+            period_start,
+            period_stop,
+            own,
+            actor.user_id,
+            limit,
+            offset,
+        ),
+    )
+    if not reviews:
+        return []
+    submissions = {review["id"]: [] for review in reviews}
+    for item in review_submissions(conn, list(submissions)):
+        submissions[item["review_id"]].append(item)
+    return [review_progress(review, submissions[review["id"]], actor) for review in reviews]
+
+
 @router.get("/reviews")
 def list_reviews(
     request: Request, limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)
 ):
-    def load(conn, actor):
-        feedback_access = "review.feedback" in actor.permissions and bool(
-            {"MANAGER", "ADMIN"}.intersection(actor.roles)
-        )
-        reviews = rows(
-            conn,
-            f"""SELECT {REVIEW_COLUMNS} {REVIEW_SOURCE}
-                WHERE c.organisation_id=%s AND ((%s AND r.admin_id=%s) OR r.employee_id=%s OR (%s AND EXISTS
-                  (SELECT 1 FROM review.review_submissions f WHERE f.review_id=r.id
-                   AND f.kind='feedback' AND f.assignee_id=%s)))
-                ORDER BY c.period_end DESC,r.id LIMIT %s OFFSET %s""",
-            (
-                actor.organisation_id,
-                "ADMIN" in actor.roles,
-                actor.user_id,
-                actor.user_id,
-                feedback_access,
-                actor.user_id,
-                limit,
-                offset,
-            ),
-        )
-        if not reviews:
-            return []
-        submissions = {review["id"]: [] for review in reviews}
-        for item in review_submissions(conn, list(submissions)):
-            submissions[item["review_id"]].append(item)
-        return [review_progress(review, submissions[review["id"]], actor) for review in reviews]
-
-    return secured(request, "review.read", load)
+    return secured(
+        request,
+        "review.read",
+        lambda conn, actor: visible_review_progress(conn, actor, limit=limit, offset=offset),
+    )
 
 
 @router.get("/reviews/{review_id}")

@@ -1,5 +1,6 @@
 import { Alert, Button, Checkbox, FormControlLabel, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { write } from '../api/client';
 import { type Actor, type Membership, type Project, type Sprint, type WorkItem, businessDate, can, display, EmptyState, Feedback, Panel, Segmented, Status, statusTone, tone, type Tone, useChange, useList, useRecord } from './native';
 import AccessTimeRoundedIcon from '@mui/icons-material/AccessTimeRounded';
@@ -51,8 +52,9 @@ function CheckinPolicy({ project }: { project: Project }) {
   </Feedback></div></details>;
 }
 
-function EntryForm({ project, manages, members }: { project?: Project; manages: boolean; members: Membership[] }) {
-  const [kind, setKind] = useState(project ? 'worklog' : 'leave');
+function EntryForm({ project, manages, members, initialKind }: { project?: Project; manages: boolean; members: Membership[]; initialKind?: string }) {
+  const allowedKinds = project ? ['worklog', 'checkin', 'leave', 'attendance'] : ['leave', 'attendance'];
+  const [kind, setKind] = useState(initialKind && allowedKinds.includes(initialKind) ? initialKind : project ? 'worklog' : 'leave');
   const [date, setDate] = useState(businessDate(project?.timezone));
   const [minutes, setMinutes] = useState('60');
   const [notes, setNotes] = useState('');
@@ -70,6 +72,8 @@ function EntryForm({ project, manages, members }: { project?: Project; manages: 
   const items = useList<WorkItem>(`/projects/${project?.id}/work-items`, !!project);
   const sprints = useList<Sprint>(`/projects/${project?.id}/sprints`, !!project);
   const projectScoped = !!project && !(kind === 'leave' && companyLeave);
+  const optionLoading = !!project && ((kind === 'worklog' && (items.isPending || sprints.isPending)) || (kind === 'allocation' && sprints.isPending));
+  const optionError = kind === 'worklog' ? items.error || sprints.error : kind === 'allocation' ? sprints.error : null;
 
   return <Panel title="New entry" subtitle="Choose what you want to record, fill in the details and submit for approval." icon={EditNoteRoundedIcon} collapsible>
     {change.error && <Alert severity="error">{change.error.message}</Alert>}
@@ -100,14 +104,14 @@ function EntryForm({ project, manages, members }: { project?: Project; manages: 
         <MenuItem value="planned">Planned leave</MenuItem><MenuItem value="unplanned">Unplanned leave</MenuItem>
       </TextField>}
       {kind === 'leave' && project && <FormControlLabel label="Company-wide leave" control={<Checkbox checked={companyLeave} onChange={event => setCompanyLeave(event.target.checked)} />} />}
-      {projectScoped && ['worklog', 'allocation'].includes(kind) && <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+      {projectScoped && ['worklog', 'allocation'].includes(kind) && <Feedback error={optionError} loading={optionLoading} variant="entries" onRetry={() => { void items.refetch(); void sprints.refetch(); }}><Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
         <TextField select label="Sprint" value={sprint} onChange={event => setSprint(event.target.value)} required={kind === 'allocation'} sx={{ minWidth: 175 }}>
           <MenuItem value="">Select a sprint</MenuItem>{sprints.data?.filter(row => row.state !== 'closed').map(row => <MenuItem key={row.id} value={row.id}>{row.name}</MenuItem>)}
         </TextField>
         {kind === 'worklog' && <TextField select label="Work item" value={item} onChange={event => setItem(event.target.value)} sx={{ minWidth: 175 }}>
           <MenuItem value="">Select an item</MenuItem>{items.data?.map(row => <MenuItem key={row.id} value={row.id}>{row.title}</MenuItem>)}
         </TextField>}
-      </Stack>}
+      </Stack></Feedback>}
       {kind === 'checkin' && <>
         <TextField label="Completed work" multiline value={completed} onChange={event => setCompleted(event.target.value)} />
         <TextField label="Planned work" multiline value={planned} onChange={event => setPlanned(event.target.value)} />
@@ -125,7 +129,7 @@ function EntryForm({ project, manages, members }: { project?: Project; manages: 
         </TextField>
       </Stack>}
       <TextField label={kind === 'checkin' ? 'Check-in notes' : 'Notes'} multiline minRows={2} value={notes} onChange={event => setNotes(event.target.value)} />
-      <Button type="submit" variant="contained" disabled={change.isPending || (kind === 'allocation' && !sprint)} sx={{ alignSelf: 'flex-start' }}>Submit entry</Button>
+      <Button type="submit" variant="contained" disabled={change.isPending || optionLoading || !!optionError || (kind === 'allocation' && !sprint)} sx={{ alignSelf: 'flex-start' }}>Submit entry</Button>
     </Stack>
   </Panel>;
 }
@@ -218,13 +222,15 @@ function EntryActions({ entry, canApprove, canCorrect, canEditLeave }: { entry: 
 }
 
 export function NativeEntries({ actor, project, members, manages, ownOnly = false }: { actor: Actor; project?: Project; members: Membership[]; manages: boolean; ownOnly?: boolean }) {
+  const location = useLocation();
+  const requestedKind = new URLSearchParams(location.search).get('kind') || '';
   const records = useList<Entry>('/work-entries');
   const leaveChange = useChange();
   const [stateFilter, setStateFilter] = useState('all');
   const visible = records.data?.filter(row => (!ownOnly || row.user_id === actor.userId) && (!project || !row.project_id || row.project_id === project.id));
   const filtered = visible?.filter(row => stateFilter === 'all' || row.state === stateFilter);
   return <Stack spacing={3}>
-    {can(actor, 'work.write') && <EntryForm key={project?.id || 'company'} project={project} manages={manages} members={members} />}
+    {can(actor, 'work.write') && <EntryForm key={`${project?.id || 'company'}-${requestedKind}`} project={project} manages={manages} members={members} initialKind={requestedKind} />}
     {project && manages && <Panel title="Project settings" subtitle="Check-in reminders and business calendars" icon={SettingsOutlinedIcon} collapsible defaultOpen={false}>
       <CheckinPolicy project={project} />
       <details className="disclosure"><summary><CalendarMonthOutlinedIcon fontSize="small" />Project calendar</summary><div style={{ padding: '4px 16px 16px' }}><CalendarForm project={project} company={false} /></div></details>
@@ -234,28 +240,34 @@ export function NativeEntries({ actor, project, members, manages, ownOnly = fals
       action={<Segmented label="Filter by state" value={stateFilter} onChange={setStateFilter} options={['all', 'submitted', 'approved', 'rejected'].map(value => ({
         value, label: value === 'all' ? 'All' : display(value), count: value === 'all' ? visible?.length : visible?.filter(row => row.state === value).length,
       }))} />}>
-      <Feedback error={records.error} loading={records.isPending}>
+      <Feedback error={records.error} loading={records.isPending} variant="entries" onRetry={() => { void records.refetch(); }}>
         {!filtered?.length && <EmptyState icon={WorkHistoryOutlinedIcon} title={stateFilter === 'all' ? 'No work entries yet' : `No ${stateFilter} entries`}>Entries you and your team submit will appear here.</EmptyState>}
-        <div className="list">{filtered?.map(row => {
+        {!!filtered?.length && <div className="table-scroll" role="region" aria-label="Work entry history" tabIndex={0}><table className="workspace-table entries-table">
+          <thead><tr><th scope="col">Business date</th><th scope="col">Type</th><th scope="col">Contributor</th><th scope="col">Summary</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
+          <tbody>{filtered.map(row => {
           const approve = row.state === 'submitted' && row.user_id !== actor.userId && can(actor, 'work.approve') && (row.project_id ? manages : actor.roles.includes('ADMIN'));
           const cancelLeave = row.kind === 'leave' && row.user_id === actor.userId && ['submitted', 'approved'].includes(row.state);
           const name = members.find(member => member.user_id === row.user_id)?.display_name || (row.user_id === actor.userId ? actor.name : row.user_id);
           const meta = metaFor(row.kind);
-          return <div className="list-row align-top" key={row.id}>
-            <span className="row-icon" style={tone(meta.tone)}><meta.icon /></span>
-            <div className="grow">
-              <Stack direction="row" justifyContent="space-between" gap={1} flexWrap="wrap">
-                <div><div className="title">{meta.label} · {row.business_date}</div>
-                  <div className="sub">{name}{row.minutes != null && ` · ${row.minutes} min`}</div></div>
-                <Stack direction="row" gap={1} alignItems="center"><Status value={row.state} />
-                  {cancelLeave && <Button size="small" color="warning" disabled={leaveChange.isPending} onClick={() => leaveChange.mutate(() => write(`/work-entries/${row.id}/cancel`, 'PATCH', { version: row.version }))}>Cancel leave</Button>}</Stack>
-              </Stack>
-              {Object.entries(row.details || {}).filter(([,value]) => value).map(([key,value]) => <Typography variant="body2" key={key} sx={{ mt: .5 }}><strong>{display(key)}:</strong> {value}</Typography>)}
-              {row.notes && <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', mt: .5 }}>{row.notes}</Typography>}
-            <EntryActions key={row.version} entry={row} canEditLeave={row.kind === 'leave' && ['submitted','approved','rejected'].includes(row.state) && (row.user_id === actor.userId || (row.project_id ? manages : actor.roles.includes('ADMIN')))} canApprove={approve} canCorrect={row.kind === 'worklog' && row.state === 'rejected' && row.user_id === actor.userId && can(actor,'work.write')} />
-            </div>
-          </div>;
-        })}</div>
+          return <tr key={row.id}>
+            <td className="num">{row.business_date}</td>
+            <td><span className="entry-type"><span className="row-icon" style={tone(meta.tone)} aria-hidden="true"><meta.icon /></span>{meta.label}</span></td>
+            <td>{name}</td>
+            <td>{row.minutes != null ? `${row.minutes} min` : meta.label}
+              {(row.notes || Object.values(row.details || {}).some(Boolean)) && <details className="entry-inline-detail"><summary>View details</summary>
+                {Object.entries(row.details || {}).filter(([, value]) => value).map(([key, value]) => <Typography variant="body2" key={key}><strong>{display(key)}:</strong> {value}</Typography>)}
+                {row.notes && <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{row.notes}</Typography>}
+              </details>}
+            </td>
+            <td><Status value={row.state} /></td>
+            <td><Stack spacing={1} alignItems="flex-start">
+              {cancelLeave && <Button size="small" color="warning" disabled={leaveChange.isPending} onClick={() => leaveChange.mutate(() => write(`/work-entries/${row.id}/cancel`, 'PATCH', { version: row.version }))}>Cancel leave</Button>}
+              <details className="entry-inline-detail"><summary>{approve ? 'Review entry' : 'Actions & history'}</summary>
+                <EntryActions key={row.version} entry={row} canEditLeave={row.kind === 'leave' && ['submitted','approved','rejected'].includes(row.state) && (row.user_id === actor.userId || (row.project_id ? manages : actor.roles.includes('ADMIN')))} canApprove={approve} canCorrect={row.kind === 'worklog' && row.state === 'rejected' && row.user_id === actor.userId && can(actor,'work.write')} />
+              </details>
+            </Stack></td>
+          </tr>;
+        })}</tbody></table></div>}
       </Feedback>
     </Panel>
   </Stack>;
@@ -272,8 +284,8 @@ export function NativeNotifications() {
   return <Panel title="Inbox" subtitle="Reminders and updates sent to you" icon={NotificationsNoneOutlinedIcon} badge={unread.length ? `${unread.length} new` : undefined}
     action={<Segmented label="Inbox filter" value={filter} onChange={setFilter} options={[{ value: 'unread', label: 'Unread', count: unread.length }, { value: 'all', label: 'All', count: notifications.data?.length }]} />}>
     {change.error && <Alert severity="error">{change.error.message}</Alert>}
-    <Feedback error={notifications.error} loading={notifications.isPending}>
-      {!shown.length && <EmptyState icon={MarkEmailReadOutlinedIcon} title={filter === 'unread' ? 'Inbox zero' : 'No notifications yet'}>{filter === 'unread' ? 'You have read everything.' : 'Notifications will appear here.'}</EmptyState>}
+    <Feedback error={notifications.error} loading={notifications.isPending} variant="entries" onRetry={() => { void notifications.refetch(); }}>
+      {!shown.length && <EmptyState icon={MarkEmailReadOutlinedIcon} title={filter === 'unread' ? 'No unread notifications' : 'No notifications yet'}>{filter === 'unread' ? 'New notifications will appear here.' : 'Notifications will appear here.'}</EmptyState>}
       <div className="list">{shown.map(row => <div className="list-row align-top" key={row.id}>
         <span className="row-icon" style={tone(row.read_at ? 'slate' : 'indigo')}><NotificationsNoneOutlinedIcon /></span>
         <div className="grow">
@@ -299,19 +311,24 @@ export function NativeEvidence({ project }: { project?: Project }) {
   const kinds = [...new Set(records.data?.map(record => record.content.kind || record.source_kind) || [])];
   const shown = (records.data || []).filter(record => kind === 'all' || (record.content.kind || record.source_kind) === kind).sort((a, b) => day(b).localeCompare(day(a)));
   const totalMinutes = shown.reduce((sum, record) => sum + (record.content.minutes || 0), 0);
-  return <Panel title="Approved work evidence" subtitle={`${shown.length} records${totalMinutes ? ` · ${Math.round(totalMinutes / 6) / 10} h logged` : ''}, newest first`} icon={FactCheckOutlinedIcon}
+  return <Panel title="Approved work evidence" subtitle={records.isPending ? 'Loading approved work evidence' : records.error ? 'Evidence unavailable' : `${shown.length} records${totalMinutes ? ` · ${Math.round(totalMinutes / 6) / 10} h logged` : ''}, newest first`} icon={FactCheckOutlinedIcon}
     action={kinds.length > 1 ? <Segmented label="Record type" value={kind} onChange={setKind} options={[{ value: 'all', label: 'All' }, ...kinds.map(value => ({ value, label: metaFor(value).label }))]} /> : undefined}>
-    <Feedback error={records.error} loading={records.isPending}>
+    <Feedback error={records.error} loading={records.isPending} variant="evidence" onRetry={() => { void records.refetch(); }}>
       {!shown.length && <EmptyState icon={FactCheckOutlinedIcon} title="No evidence records yet">Approved worklogs and other entries are recorded here as an audit trail.</EmptyState>}
       {!!shown.length && <div className="timeline">{shown.map((record, index) => {
         const meta = metaFor(record.content.kind || record.source_kind);
         return <div key={record.id}>
           {(index === 0 || day(shown[index - 1]) !== day(record)) && <div className="timeline-day">{day(record)}</div>}
-          <div className="list-row">
-            <span className="row-icon" style={tone(meta.tone)}><meta.icon /></span>
-            <span className="grow"><div className="title">{meta.label}</div><div className="sub">{record.content.minutes != null ? `${record.content.minutes} min` : display(record.source_kind)}</div></span>
-            <span className="pill num">rev {record.source_revision}</span>
-          </div>
+          <details className="evidence-record">
+            <summary><span className="row-icon" style={tone(meta.tone)}><meta.icon /></span>
+              <span className="grow"><strong className="title">{meta.label}</strong><span className="sub">{record.content.minutes != null ? `${record.content.minutes} min` : display(record.source_kind)}</span></span>
+              <span className="pill num">rev {record.source_revision}</span></summary>
+            <div className="evidence-record-detail">
+              <div><strong>Source</strong><span>{display(record.source_kind)} · {record.source_id}</span></div>
+              <div><strong>Recorded</strong><span>{new Intl.DateTimeFormat(undefined, { day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }).format(new Date(record.occurred_at))}</span></div>
+              {record.content.business_date && <div><strong>Business date</strong><span>{record.content.business_date}</span></div>}
+            </div>
+          </details>
         </div>;
       })}</div>}
     </Feedback>

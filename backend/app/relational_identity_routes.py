@@ -135,6 +135,10 @@ def native_identity_router(settings: Settings) -> APIRouter:
         session, csrf, actor = identity.login(
             pool, payload.email, payload.password.get_secret_value(), settings.session_ttl_minutes
         )
+        from .canonical_github_sync import queue_sync
+
+        with pool.connection() as conn:
+            queue_sync(conn, actor.user_id)
         response.headers["Cache-Control"] = "no-store"
         response.set_cookie(
             SESSION_COOKIE,

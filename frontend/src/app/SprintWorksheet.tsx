@@ -116,6 +116,22 @@ function MemberSheet({ sprintId, sheet }: { sprintId: string; sheet: WorkSheet }
   </Stack>;
 }
 
+function CapacityBars({ members }: { members: SheetMember[] }) {
+  if (!members.length) return <Typography variant="body2" color="text.secondary">No member capacity is available for this sprint.</Typography>;
+  const max = Math.max(1, ...members.flatMap(member => [member.available_minutes, member.estimated_minutes]));
+  return <div className="capacity-chart" aria-label="Available capacity compared with estimated work by member">
+    <div className="capacity-chart-legend"><span className="capacity-key available" />Available hours <span className="capacity-key estimated" />Estimated hours</div>
+    {members.map(member => <div className="capacity-row" key={member.user_id}>
+      <strong>{member.display_name}</strong>
+      <div className="capacity-bars" role="img" aria-label={`${member.display_name}: ${hours(member.available_minutes)} available hours, ${hours(member.estimated_minutes)} estimated hours${member.estimated_minutes > member.available_minutes ? ', over capacity' : ''}`}>
+        <span className="capacity-bar available" style={{ width: `${member.available_minutes / max * 100}%` }} />
+        <span className="capacity-bar estimated" style={{ width: `${member.estimated_minutes / max * 100}%` }} />
+      </div>
+      <span className={member.estimated_minutes > member.available_minutes ? 'capacity-over' : ''}>{hours(member.estimated_minutes)} / {hours(member.available_minutes)} h{member.estimated_minutes > member.available_minutes ? ' · over' : ''}</span>
+    </div>)}
+  </div>;
+}
+
 function CategorySheet({ categories }: { categories: SheetCategory[] }) {
   const shown = categories.filter(c => c.total || c.category === 'Total');
   const row = (label: string, pick: (c: SheetCategory) => React.ReactNode) => [label, ...shown.map(pick)];
@@ -127,13 +143,15 @@ function CategorySheet({ categories }: { categories: SheetCategory[] }) {
 }
 
 const SERIES = [
-  { key: 'ideal_minutes', label: 'Ideal remaining', color: 'var(--tone-amber)', dash: '6 4' },
-  { key: 'actual_remaining_minutes', label: 'Actual remaining', color: 'var(--af-brand)', dash: undefined },
+  { key: 'ideal_minutes', label: 'Ideal capacity remaining', color: 'var(--tone-amber)', dash: '6 4' },
+  { key: 'actual_remaining_minutes', label: 'Actual capacity remaining', color: 'var(--af-brand)', dash: undefined },
 ] as const;
 
-/** Ideal remaining hours against available hours minus hours actually burned. */
+/** Existing API series represents available capacity minus hours burned, not estimated work remaining. */
 export function BurndownChart({ rows }: { rows: BurndownDay[] }) {
   const [hover, setHover] = useState<number | null>(null);
+  const [visible, setVisible] = useState<Record<string, boolean>>({ ideal_minutes: true, actual_remaining_minutes: true });
+  const displayed = SERIES.filter(series => visible[series.key]);
   const width = 640, height = 220, left = 44, right = 120, top = 16, bottom = 28;
   const max = Math.max(60, ...rows.flatMap(r => SERIES.map(s => r[s.key] ?? 0)));
   const x = (i: number) => left + i * (width - left - right) / Math.max(1, rows.length - 1);
@@ -142,14 +160,14 @@ export function BurndownChart({ rows }: { rows: BurndownDay[] }) {
   if (!rows.length) return <Typography>No sprint days to chart yet.</Typography>;
   const point = hover == null ? null : rows[hover];
   return <Stack gap={1}>
-    <Stack direction="row" gap={2} role="list" aria-label="Legend">
-      {SERIES.map(s => <Stack key={s.key} direction="row" gap={0.75} alignItems="center" role="listitem">
+    <Stack direction="row" gap={2} role="group" aria-label="Chart series">
+      {SERIES.map(s => <button key={s.key} className="chart-legend-button" aria-pressed={visible[s.key]} onClick={() => setVisible(previous => ({ ...previous, [s.key]: !previous[s.key] }))}>
         <svg width="24" height="8" aria-hidden="true"><line x1="0" y1="4" x2="24" y2="4" stroke={s.color} strokeWidth="2" strokeDasharray={s.dash} /></svg>
         <Typography variant="body2">{s.label}</Typography>
-      </Stack>)}
+      </button>)}
     </Stack>
     <div className="burndown-chart" style={{ position: 'relative' }}>
-      <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Burndown: ideal remaining hours and actual remaining hours by sprint day" style={{ height: 240 }}
+      <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Capacity remaining by sprint day; use the date control below for exact values" style={{ height: 240 }}
         onMouseLeave={() => setHover(null)}
         onMouseMove={event => {
           const box = event.currentTarget.getBoundingClientRect();
@@ -163,7 +181,7 @@ export function BurndownChart({ rows }: { rows: BurndownDay[] }) {
           <text x={left - 6} y={y(t) + 4} textAnchor="end" fontSize="11" fill="var(--af-secondary)">{Math.round(t / 60)} h</text>
         </g>)}
         {[0, rows.length - 1].map(i => <text key={i} x={x(i)} y={height - 8} textAnchor={i ? 'end' : 'start'} fontSize="11" fill="var(--af-secondary)">{rows[i].business_date}</text>)}
-        {SERIES.map(s => {
+        {displayed.map(s => {
           const points = rows.flatMap((r, i) => r[s.key] == null ? [] : [[x(i), y(r[s.key] as number), i] as const]);
           const last = points.at(-1);
           return <g key={s.key}>
@@ -177,16 +195,19 @@ export function BurndownChart({ rows }: { rows: BurndownDay[] }) {
         })}
         {point && hover != null && <g pointerEvents="none">
           <line x1={x(hover)} x2={x(hover)} y1={top} y2={height - bottom} stroke="var(--af-secondary)" strokeWidth="1" />
-          {SERIES.map(s => point[s.key] == null ? null : <circle key={s.key} cx={x(hover)} cy={y(point[s.key] as number)} r="4" fill={s.color} stroke="var(--af-surface)" strokeWidth="2" />)}
+          {displayed.map(s => point[s.key] == null ? null : <circle key={s.key} cx={x(hover)} cy={y(point[s.key] as number)} r="4" fill={s.color} stroke="var(--af-surface)" strokeWidth="2" />)}
         </g>}
       </svg>
       {point && hover != null && <div role="status" style={{ position: 'absolute', top: 8, left: `${Math.min(70, x(hover) / width * 100)}%`, background: 'var(--af-surface)', border: '1px solid var(--af-border)', borderRadius: 10, padding: '8px 12px', fontSize: 12, lineHeight: 1.6, pointerEvents: 'none', boxShadow: 'var(--af-shadow-lift)' }}>
         <strong>{point.business_date}</strong>{!point.working_day && ' (non-working)'}<br />
-        Ideal remaining: {hours(point.ideal_minutes)} h<br />
-        Actual remaining: {hours(point.actual_remaining_minutes)} h<br />
+        Ideal capacity remaining: {hours(point.ideal_minutes)} h<br />
+        Actual capacity remaining: {hours(point.actual_remaining_minutes)} h<br />
         Burned to date: {hours(point.burned_minutes)} h
       </div>}
     </div>
+    <label className="chart-date-control">Inspect date: <strong>{rows[hover ?? 0].business_date}</strong>
+      <input type="range" min={0} max={rows.length - 1} value={hover ?? 0} onChange={event => setHover(Number(event.target.value))} aria-label="Inspect sprint date" aria-valuetext={`${rows[hover ?? 0].business_date}, ideal capacity ${hours(rows[hover ?? 0].ideal_minutes)} hours, actual capacity ${hours(rows[hover ?? 0].actual_remaining_minutes)} hours`} />
+    </label>
   </Stack>;
 }
 
@@ -205,11 +226,12 @@ function TicketSheet({ rows, members }: { rows: SheetRow[]; members: SheetMember
 
 export function SprintWorksheet({ sprintId, version, sheet, days: series }: { sprintId: string; version: number; sheet: WorkSheet; days: BurndownDay[] }) {
   return <Stack gap={2.5}>
-    <Panel title="Burndown" icon={ShowChartRoundedIcon}
-      subtitle={`Starts at ${hours(sheet.available_minutes)} h available and falls evenly over working days. Hover the chart for daily values.`}>
+    <Panel title="Capacity consumption" icon={ShowChartRoundedIcon}
+      subtitle={`The existing series starts at ${hours(sheet.available_minutes)} h available capacity and subtracts burned hours. It does not represent remaining ticket estimates. Inspect dates with the control below.`}>
       <BurndownChart rows={series} />
     </Panel>
-    <Panel title="Team capacity" subtitle="Working days, bandwidth and leave per member" icon={GroupsOutlinedIcon} badge={`${hours(sheet.available_minutes)} h`} collapsible defaultOpen={false}>
+    <Panel title="Team capacity" subtitle="Available hours versus estimated ticket hours, followed by working-day and leave details" icon={GroupsOutlinedIcon} badge={`${hours(sheet.available_minutes)} h`} collapsible>
+      <CapacityBars members={sheet.members} />
       <SheetHeader key={`${version}-${sheet.header_editable}`} sprintId={sprintId} version={version} config={sheet.config} editable={sheet.header_editable} />
       <MemberSheet sprintId={sprintId} sheet={sheet} />
     </Panel>

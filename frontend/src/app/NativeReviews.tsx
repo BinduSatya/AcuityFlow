@@ -13,7 +13,7 @@ function reviewName(summary: ReviewSummary, actor: Actor) {
 }
 
 function deadlineText(value?: string) {
-  return value && new Date(value).toLocaleString();
+  return value && new Intl.DateTimeFormat(undefined, { day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }).format(new Date(value));
 }
 
 function reviewStage(stage: string) {
@@ -21,6 +21,8 @@ function reviewStage(stage: string) {
 }
 
 function LatestStages({ review }: { review: NativeReview }) {
+  const stages = ['self', 'feedback', 'formal', 'acknowledgment', 'completed'];
+  const currentIndex = stages.indexOf(review.stage);
   return <Panel title={review.employee_name || review.name}>
     <Typography variant="body2">{review.name} · {review.period_start} to {review.period_end}</Typography>
     <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center">
@@ -28,6 +30,9 @@ function LatestStages({ review }: { review: NativeReview }) {
       {review.stage && <Typography variant="subtitle2">{reviewStage(review.stage)}</Typography>}
       {review.overdue && <Status value="overdue" />}
     </Stack>
+    {currentIndex >= 0 && <ol className="review-stage-track" aria-label="Review stages">{stages.map((stage, index) => <li key={stage} className={index < currentIndex ? 'complete' : index === currentIndex ? 'current' : ''} aria-current={index === currentIndex ? 'step' : undefined}>
+      <span className="stage-number">{index + 1}</span><span>{stageLabels[stage]}</span>
+    </li>)}</ol>}
     <Stack direction="row" gap={2} flexWrap="wrap">
       <Typography variant="body2">Self-review due {deadlineText(review.self_deadline || review.deadline)}</Typography>
       <Typography variant="body2">Feedback due {deadlineText(review.feedback_deadline || review.deadline)}</Typography>
@@ -140,7 +145,7 @@ export default function NativeReviews({ actor }: { actor: Actor }) {
 
   return <Stack spacing={2}>
     <Panel title="Review progress">
-      <Feedback error={reviews.error} loading={reviews.isPending}>
+      <Feedback error={reviews.error} loading={reviews.isPending} variant="reviews" onRetry={() => { void reviews.refetch(); }}>
         <Stack direction="row" gap={2} flexWrap="wrap">
           <TextField select label="Review cycle" size="small" value={cycle} onChange={event => { setCycle(event.target.value); setSearch({}); }} sx={{ minWidth: 170 }}>
             <MenuItem value="">All cycles</MenuItem>{cycles.map(([id, name]) => <MenuItem key={id} value={id}>{name}</MenuItem>)}

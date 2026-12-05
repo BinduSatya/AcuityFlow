@@ -1,4 +1,4 @@
-import { Alert, Box, CircularProgress, Collapse } from '@mui/material';
+import { Alert, Button, Collapse } from '@mui/material';
 import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded';
 import InboxOutlinedIcon from '@mui/icons-material/InboxOutlined';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -56,11 +56,26 @@ export function useChange() {
   return useMutation({ mutationFn: (change: () => Promise<unknown>) => change(), onSuccess: () => queries.invalidateQueries() });
 }
 
-export function Feedback({ error, loading, children }: { error?: Error | null; loading?: boolean; children?: ReactNode }) {
-  if (loading) return <Box sx={{ display: 'grid', placeItems: 'center', py: 4 }}><CircularProgress size={26} aria-label="Loading" /></Box>;
+export type SkeletonVariant = 'overview' | 'work' | 'sprint' | 'repositories' | 'entries' | 'reviews' | 'evidence' | 'integrations' | 'section';
+
+export function SkeletonScreen({ variant = 'section' }: { variant?: SkeletonVariant }) {
+  const rows = variant === 'sprint' ? 4 : variant === 'entries' || variant === 'work' || variant === 'evidence' ? 6 : 3;
+  const tiles = variant === 'overview' || variant === 'sprint' ? 4 : variant === 'reviews' ? 3 : 0;
+  return <div className={`page-skeleton skeleton-${variant}`} aria-busy="true">
+    <span className="visually-hidden" role="status">Loading {variant === 'section' ? 'content' : variant}…</span>
+    <div aria-hidden="true" className="skeleton-line skeleton-heading" />
+    {variant !== 'section' && <div aria-hidden="true" className="skeleton-line skeleton-toolbar" />}
+    {tiles > 0 && <div className="skeleton-grid" aria-hidden="true">{Array.from({ length: tiles }, (_, index) => <div key={index} className="skeleton-block" />)}</div>}
+    {variant === 'sprint' && <div aria-hidden="true" className="skeleton-block skeleton-chart" />}
+    <div className="skeleton-rows" aria-hidden="true">{Array.from({ length: rows }, (_, index) => <div key={index} className="skeleton-line skeleton-row" />)}</div>
+  </div>;
+}
+
+export function Feedback({ error, loading, children, variant = 'section', onRetry }: { error?: Error | null; loading?: boolean; children?: ReactNode; variant?: SkeletonVariant; onRetry?: () => void }) {
+  if (loading) return <SkeletonScreen variant={variant} />;
   if (error instanceof ApiError && error.status === 403) return <Alert severity="warning">You do not have access to this resource.</Alert>;
   if (error instanceof ApiError && error.status === 409) return <Alert severity="warning">This record changed. Reload the latest version before trying again.</Alert>;
-  if (error) return <Alert severity="error">{error.message}</Alert>;
+  if (error) return <Alert severity="error" action={onRetry && <Button color="inherit" size="small" onClick={onRetry}>Retry</Button>}>{error.message}</Alert>;
   return <>{children}</>;
 }
 
@@ -99,7 +114,7 @@ export const tone = (value: Tone) => ({ '--tone': `var(--tone-${value})` }) as C
 
 export const statusTone: Record<string, Tone> = {
   open: 'sky', in_progress: 'indigo', blocked: 'rose', done: 'emerald', cancelled: 'slate',
-  planned: 'sky', active: 'emerald', closed: 'slate', submitted: 'amber', approved: 'emerald', rejected: 'rose', draft: 'amber',
+  planned: 'sky', active: 'emerald', closed: 'slate', submitted: 'amber', approved: 'emerald', rejected: 'rose', draft: 'slate',
 };
 
 export function StatCard({ label, value, detail, icon: IconComponent, color = 'indigo', to, onClick, selected }: {

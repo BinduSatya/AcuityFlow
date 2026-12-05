@@ -19,14 +19,15 @@ export function MyWork({ actor, project }: { actor: Actor; project?: Project }) 
   const open = items.data?.filter(item => item.status !== 'done' && item.status !== 'cancelled') || [];
   const count = (state: string) => ownEntries.filter(row => row.state === state).length;
   return <Stack spacing={3}>
+    {entries.error && <Feedback error={entries.error} onRetry={() => { void entries.refetch(); }} />}
     <div className="metric-grid">
-      <StatCard label="Assigned to you" value={project ? open.length : '—'} detail="Open items in this project" icon={AssignmentIndOutlinedIcon} color="indigo" />
-      <StatCard label="Awaiting approval" value={count('submitted')} detail="Entries you submitted" icon={HourglassEmptyRoundedIcon} color="amber" />
-      <StatCard label="Approved" value={count('approved')} detail="Entries in this scope" icon={CheckCircleOutlineRoundedIcon} color="emerald" />
-      <StatCard label="Rejected" value={count('rejected')} detail="Need a correction" icon={HighlightOffRoundedIcon} color="rose" />
+      <StatCard label="Assigned to you" value={project && !items.isPending && !items.error ? open.length : '—'} detail="Open items in this project" icon={AssignmentIndOutlinedIcon} color="indigo" />
+      <StatCard label="Awaiting approval" value={!entries.isPending && !entries.error ? count('submitted') : '—'} detail="Entries you submitted" icon={HourglassEmptyRoundedIcon} color="amber" />
+      <StatCard label="Approved" value={!entries.isPending && !entries.error ? count('approved') : '—'} detail="Entries in this scope" icon={CheckCircleOutlineRoundedIcon} color="emerald" />
+      <StatCard label="Rejected" value={!entries.isPending && !entries.error ? count('rejected') : '—'} detail="Need a correction" icon={HighlightOffRoundedIcon} color="rose" />
     </div>
     {project && <Panel title="Assigned work" subtitle={`Open items assigned to you in ${project.name}`} icon={AssignmentIndOutlinedIcon} badge={open.length}>
-      <Feedback error={items.error} loading={items.isPending}>
+      <Feedback error={items.error} loading={items.isPending} variant="work" onRetry={() => { void items.refetch(); }}>
         {open.length ? <div className="list">{open.slice(0, 8).map(item => <Link className="list-row" key={item.id} to={`/work-items/${item.id}`}>
           <span className="dot" style={tone(statusTone[item.status] || 'slate')} />
           <span className="grow"><div className="title">{item.title}</div><div className="sub">{[display(item.kind), item.priority && `${display(item.priority)} priority`, item.due_date && `Due ${item.due_date}`].filter(Boolean).join(' · ')}</div></span>
@@ -46,9 +47,9 @@ export function ActionCenter({ actor, project, manages }: { actor: Actor; projec
     (row.project_id ? row.project_id === project?.id && manages : actor.roles.includes('ADMIN'))) || [];
   const kinds = [...new Set(pending.map(row => row.kind))];
   return <Stack spacing={3}>
-    {can(actor, 'work.approve') && <Panel title="Pending entry approvals" subtitle="Entries from your team waiting for your decision" icon={FactCheckOutlinedIcon} badge={pending.length}
+    {can(actor, 'work.approve') && <Panel title="Pending entry approvals" subtitle="Entries from your team waiting for your decision" icon={FactCheckOutlinedIcon} badge={entries.isPending || entries.error ? '—' : pending.length}
       action={pending.length ? <Button component={Link} to="/work-entries" variant="contained" endIcon={<ArrowForwardRoundedIcon />}>Review entries</Button> : undefined}>
-      <Feedback error={entries.error} loading={entries.isPending}>
+      <Feedback error={entries.error} loading={entries.isPending} variant="entries" onRetry={() => { void entries.refetch(); }}>
         {pending.length ? <Stack direction="row" gap={1} flexWrap="wrap">
           {kinds.map(kind => <span key={kind} className="pill tone" style={tone('amber')}>{pending.filter(row => row.kind === kind).length} × {display(kind)}</span>)}
         </Stack> : <EmptyState icon={TaskAltRoundedIcon} title="No approvals waiting">Submitted entries in this scope will show up here.</EmptyState>}

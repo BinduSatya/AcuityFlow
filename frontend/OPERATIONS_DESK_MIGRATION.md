@@ -1,5 +1,7 @@
 # Operations Desk migration notes
 
+> Historical audit of the earlier teal/rail pass. The current design contract and contributor guide are in `MIDNIGHT_SAPPHIRE_IMPLEMENTATION.md`; the rail and teal palette described below have been superseded.
+
 ## Verified frontend baseline
 
 - Stack: React 19, Vite 7, MUI 7, React Router 7 (`HashRouter`), TanStack Query 5. No chart package or end-to-end browser test runner is declared.

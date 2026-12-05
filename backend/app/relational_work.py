@@ -329,6 +329,13 @@ def assign_department(payload: DepartmentAssignment, request: Request):
     return secured(request, "org.manage", assign, role="ADMIN", people=True)
 
 
+VISIBLE_PROJECTS = """
+    p.organisation_id=%s AND (%s OR EXISTS (SELECT FROM people.memberships m
+       WHERE m.project_id=p.id AND m.user_id=%s
+         AND tstzrange(m.valid_from,m.valid_to,'[)') @> transaction_timestamp()))
+"""
+
+
 @router.get("/projects")
 def list_projects(
     request: Request, limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)
@@ -338,13 +345,8 @@ def list_projects(
         "work.read",
         lambda conn, actor: rows(
             conn,
-            """
-        SELECT p.* FROM people.projects p
-        WHERE p.organisation_id=%s AND (%s OR EXISTS (SELECT FROM people.memberships m
-           WHERE m.project_id=p.id AND m.user_id=%s
-             AND tstzrange(m.valid_from,m.valid_to,'[)') @> transaction_timestamp()))
-        ORDER BY p.code LIMIT %s OFFSET %s
-    """,
+            f"SELECT p.* FROM people.projects p WHERE {VISIBLE_PROJECTS} "
+            "ORDER BY p.code LIMIT %s OFFSET %s",
             (actor.organisation_id, "ADMIN" in actor.roles, actor.user_id, limit, offset),
         ),
     )
