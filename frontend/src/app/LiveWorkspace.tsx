@@ -28,7 +28,11 @@ const NativeRepositories = lazy(() => import('./NativeRepositories'));
 
 function SignIn({ onSignedIn }: { onSignedIn: (actor: Actor) => void }) {
   const location = useLocation();
-  const [mode, setMode] = useState(location.pathname === '/invitation' ? 'invite' : 'login');
+  const [mode, setMode] = useState(() => {
+    if (location.pathname === '/invitation') return 'invite';
+    if (location.pathname === '/password-reset') return 'reset';
+    return 'login';
+  });
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [token, setToken] = useState('');
@@ -195,6 +199,6 @@ export default function LiveWorkspace() {
   if (session.error && (!(session.error instanceof ApiError) || session.error.status !== 401)) {
     return <Stack component="main" sx={{ maxWidth: 560, m: 'auto', p: 4 }} spacing={2}><Alert severity="error">{session.error.message}</Alert><Button onClick={() => session.refetch()}>Try again</Button></Stack>;
   }
-  if (!session.data) return <SignIn onSignedIn={actor => { queries.removeQueries({ predicate: query => query.queryKey[0] !== '/me' }); queries.setQueryData(['/me'], actor); if (location.hash.includes('invitation')) navigate('/overview'); }} />;
+  if (!session.data) return <SignIn onSignedIn={actor => { queries.removeQueries({ predicate: query => query.queryKey[0] !== '/me' }); queries.setQueryData(['/me'], actor); if (location.hash.includes('invitation') || location.hash.includes('password-reset')) navigate('/overview'); }} />;
   return <Workspace actor={session.data} logout={async () => { await write('/auth/logout', 'POST'); queries.setQueryData(['/me'], null); queries.removeQueries({ predicate: query => query.queryKey[0] !== '/me' }); navigate('/overview'); }} />;
 }

@@ -11,7 +11,16 @@ from typing import Literal
 from urllib.parse import urlencode
 from uuid import uuid4
 
-from fastapi import Cookie, Depends, FastAPI, Header, HTTPException, Request, Response
+from fastapi import (
+    BackgroundTasks,
+    Cookie,
+    Depends,
+    FastAPI,
+    Header,
+    HTTPException,
+    Request,
+    Response,
+)
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
@@ -76,6 +85,7 @@ from .github_user_service import (
     user_token,
     validate_encryption_key,
 )
+from .identity_mail import deliver_credential
 from .identity_service import (
     accept_invitation,
     complete_password_reset,
@@ -88,6 +98,8 @@ from .identity_service import (
     verify_signup,
 )
 from .jobs_service import run_job, submit_checkin
+from .legacy_daily_delivery import deliver_daily_emails
+from .mail import mail_enabled
 from .object_storage import build_s3_storage, stored_file_response
 from .projects_service import create_manual_project
 from .retention_service import run_retention
@@ -153,7 +165,6 @@ from .sprint_service import (
 from .sprint_snapshots_service import burndown_series, capture_snapshot
 from .store import JsonStore, Store, open_store
 from .store_s3 import S3JsonStore
-from .worker import run_scheduler
 from .ticket_ops import (
     add_comment,
     add_dependency,
@@ -162,6 +173,7 @@ from .ticket_ops import (
     list_dependencies,
     remove_dependency,
 )
+from .worker import run_scheduler
 
 
 class LoginIn(BaseModel):
@@ -606,6 +618,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
         telemetry={"tracing": False, "metrics": False, "logs": False, "auto_configure": False},
     )
+    app.state.settings = config
     from .google_chat import chat_router
 
     app.include_router(chat_router(config))
@@ -703,8 +716,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             conn.execute("SELECT 1 FROM people.roles LIMIT 1")
         return {"status": "ready", "schemaVersion": "relational"}
 
+    def send_verification(issued: dict) -> None:
+        delivery = deliver_credential(
+            config, recipient=issued["email"], token=issued["demoToken"], kind="verify"
+        )
+        if delivery != "EMAIL_SENT":
+            raise HTTPException(503, "Verification email could not be sent. Try again shortly.")
+        issued.update(delivery=delivery, demoToken=None)
+
     @app.post("/api/v1/auth/signup", status_code=201)
-    def signup_route(payload: SignupIn, request: Request, db: Store = Depends(store)):
+    def signup_route(
+        payload: SignupIn, request: Request, response: Response, db: Store = Depends(store)
+    ):
         host = request.client.host if request.client else "local"
         current = monotonic()
         with login_lock:
@@ -714,7 +737,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if len(recent) >= 3:
                 raise HTTPException(429, "Too many signup requests; retry later")
             signup_requests[host] = [*recent, current]
-        return signup_organisation(db, payload.name, payload.email, payload.organisation_name)
+        response.headers["Cache-Control"] = "no-store"
+        return signup_organisation(
+            db,
+            payload.name,
+            payload.email,
+            payload.organisation_name,
+            deliver_verification=send_verification if mail_enabled(config) else None,
+        )
 
     @app.post("/api/v1/auth/verify-email")
     def verify_email_route(payload: SignupVerify, db: Store = Depends(store)):
@@ -861,7 +891,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/v1/auth/password-reset/request")
     def password_reset_request(
-        payload: PasswordResetRequest, request: Request, db: Store = Depends(store)
+        payload: PasswordResetRequest,
+        request: Request,
+        response: Response,
+        background: BackgroundTasks,
+        db: Store = Depends(store),
     ):
         key = (request.client.host if request.client else "local", payload.email.strip().casefold())
         current = monotonic()
@@ -870,7 +904,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if len(recent) >= 3:
                 raise HTTPException(429, "Too many reset requests; retry later")
             reset_requests[key] = [*recent, current]
-        return request_password_reset(db, payload.email)
+        response.headers["Cache-Control"] = "no-store"
+        issued = request_password_reset(db, payload.email)
+        if mail_enabled(config):
+            if issued["demoToken"]:
+                background.add_task(
+                    deliver_credential,
+                    config,
+                    recipient=key[1],
+                    token=issued["demoToken"],
+                    kind="legacy-reset",
+                )
+            issued.update(delivery="EMAIL_REQUEST_ACCEPTED", demoToken=None)
+        return issued
 
     @app.post("/api/v1/auth/password-reset/complete")
     def password_reset_complete(payload: PasswordResetComplete, db: Store = Depends(store)):
@@ -883,19 +929,41 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/v1/invitations", status_code=201)
     def invitation_issue(
-        payload: InvitationIssue, principal: dict = Depends(actor), db: Store = Depends(store)
+        payload: InvitationIssue,
+        response: Response,
+        principal: dict = Depends(actor),
+        db: Store = Depends(store),
     ):
-        return issue_invitation(db, principal, payload.employee_id, payload.role)
+        response.headers["Cache-Control"] = "no-store"
+        issued = issue_invitation(db, principal, payload.employee_id, payload.role)
+        issued["delivery"] = deliver_credential(
+            config, recipient=issued["email"], token=issued["demoToken"], kind="legacy-invite"
+        )
+        return issued
 
     @app.post("/api/v1/invitations/bulk", status_code=201)
     def invitation_bulk_issue(
         payload: BulkInvitationIssue,
+        response: Response,
+        background: BackgroundTasks,
         principal: dict = Depends(actor),
         db: Store = Depends(store),
     ):
-        return issue_bulk_invitations(
+        response.headers["Cache-Control"] = "no-store"
+        issued = issue_bulk_invitations(
             db, principal, [entry.model_dump() for entry in payload.invitations]
         )
+        if mail_enabled(config):
+            for invitation in issued:
+                background.add_task(
+                    deliver_credential,
+                    config,
+                    recipient=invitation["email"],
+                    token=invitation["demoToken"],
+                    kind="legacy-invite",
+                )
+                invitation["delivery"] = "EMAIL_REQUEST_ACCEPTED"
+        return issued
 
     @app.get("/api/v1/invitations/{invite_token}")
     def invitation_inspect(invite_token: str, db: Store = Depends(store)):
@@ -2039,15 +2107,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/v1/jobs/run-now")
     def job_run(payload: JobRunIn, principal: dict = Depends(actor), db: Store = Depends(store)):
-        return run_job(
-            db, principal, payload.project_id, payload.job_type, payload.local_date, business_now()
+        result = run_job(
+            db,
+            principal,
+            payload.project_id,
+            payload.job_type,
+            payload.local_date,
+            business_now(),
+            settings=config,
         )
+        deliver_daily_emails(db, config, principal["organisationId"])
+        return result
 
     @app.post("/api/v1/jobs/run-due")
     def jobs_run_due(principal: dict = Depends(actor), db: Store = Depends(store)):
         if principal["role"] != "ADMIN":
             raise HTTPException(403, "Admin scheduler access required")
-        return run_due(db, business_now(), principal["organisationId"])
+        return run_due(db, business_now(), principal["organisationId"], settings=config)
 
     @app.post("/api/v1/retention/run-now")
     def retention_run_now(principal: dict = Depends(actor), db: Store = Depends(store)):
@@ -2231,8 +2307,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/notifications")
     def notifications(principal: dict = Depends(actor), db: Store = Depends(store)):
         tables = db.snapshot()["tables"]
+        previews: dict[str, list[dict[str, str]]] = {}
+        for attempt in tables["delivery_attempts"]:
+            if (
+                attempt["channel"] == "EMAIL"
+                and attempt["status"] == "PREVIEW"
+                and attempt["organisation_id"] == principal["organisationId"]
+                and attempt["notification_id"]
+            ):
+                previews.setdefault(attempt["notification_id"], []).append(
+                    {"subject": attempt["subject"], "text_body": attempt["text_body"]}
+                )
         return [
-            row
+            {**row, **({"email_previews": previews[row["id"]]} if row["id"] in previews else {})}
             for row in tables["notifications"]
             if row["organisation_id"] == principal["organisationId"]
             and row["recipient_id"] == principal["employeeId"]

@@ -49,3 +49,9 @@ On a new feature branch, reconcile the full PRD and workbooks against Rishendra 
 - [complete] 14. Migrate the existing frontend to native v2.
 - [complete] 15. Implement GitHub polling and outbound issue sync.
 - [complete] 16. Verify the frontend and durable sync paths.
+
+## Google Workspace email delivery
+
+- [x] Read the mail requirements and delegate SMTP, identity and daily workflow integration.
+- [x] Add durable email jobs and connect review lifecycle events.
+- [x] Verify delivery behavior with mocked SMTP, PostgreSQL role checks and repository tests.

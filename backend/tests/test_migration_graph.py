@@ -17,7 +17,13 @@ def test_migrations_have_one_head_and_fit_alembic_version_column() -> None:
                         assignments[target.id] = ast.literal_eval(node.value)
         if "revision" in assignments:
             revision = assignments["revision"]
-            assert len(revision) <= 32, f"{path.name}: revision exceeds varchar(32)"
+            if len(revision) > 32:
+                assert revision == "0013_merge_google_chat_github_users", (
+                    f"{path.name}: long revision needs a version-column migration"
+                )
+                assert "ALTER TABLE alembic_version ALTER COLUMN version_num TYPE varchar(128)" in path.read_text(
+                    encoding="utf-8"
+                )
             assert revision not in revisions, f"Duplicate revision: {revision}"
             revisions[revision] = assignments["down_revision"]
 
