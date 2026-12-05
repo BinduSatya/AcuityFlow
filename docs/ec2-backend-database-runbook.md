@@ -222,6 +222,7 @@ Copy backups off EC2 and test a restore into a **separate** database before rely
 | --- | --- |
 | Public HTTPS fails | Confirm EC2 IP, `sslip.io` DNS resolution, security-group ports 80/443, `sudo systemctl status caddy`, and `/etc/caddy/Caddyfile`. |
 | `/ready` fails on EC2 | Run Compose `ps -a` and `logs --tail 100 api db migrate`; migration must exit 0 before API starts. |
+| GitHub `/api/v2/auth/github/start` returns `GitHub credential encryption is not configured` | Confirm `GITHUB_TOKEN_ENCRYPTION_KEY` is a valid Fernet key in EC2 `backend/.env`, confirm `compose.yaml` passes it to the API, then recreate the API container using both environment files. Also pass `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and the `/api/v2/auth/github/callback` URL. Keep the existing encryption key if users have already linked GitHub accounts. |
 | Vercel `/api/v2/ready` returns 404 | Set `ACUITY_API_ORIGIN=https://16-176-130-42.sslip.io` in the **Vercel frontend project** and redeploy; confirm the deployed frontend includes `frontend/vercel.mjs`. |
 | DBeaver tunnel fails | Confirm the EC2 IP, SSH user `ubuntu`, key `acuityflow-ec2-key.pem`, and port 22. The GitHub Actions deploy key is not the DBeaver key. |
 | DBeaver says authentication failed | Use PostgreSQL user `acuity_admin` and `ACUITY_POSTGRES_PASSWORD` from the root `.env`, not `admin@example.test` or `DEMO_PASSWORD`. |

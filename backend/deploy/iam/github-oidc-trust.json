@@ -1,0 +1,21 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Effect": "Allow",
+    "Principal": {
+      "Federated": "arn:aws:iam::945379027186:oidc-provider/token.actions.githubusercontent.com"
+    },
+    "Action": "sts:AssumeRoleWithWebIdentity",
+    "Condition": {
+      "StringEquals": {
+        "token.actions.githubusercontent.com:aud": "sts.amazonaws.com"
+      },
+      "StringLike": {
+        "token.actions.githubusercontent.com:sub": [
+          "repo:BinduSatya@109725199/AcuityFlow@1480381464:ref:refs/heads/main",
+          "repo:BinduSatya@109725199/AcuityFlow@1480381464:ref:refs/heads/feat/*"
+        ]
+      }
+    }
+  }]
+}
