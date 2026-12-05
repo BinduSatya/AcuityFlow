@@ -23,7 +23,7 @@ aws ecr get-login-password --region "$AWS_REGION" |
 
 compose=(sudo env "ACUITY_BACKEND_IMAGE=$image" docker compose --env-file backend/.env --env-file .env)
 "${compose[@]}" config --quiet
-"${compose[@]}" pull migrate api worker
+"${compose[@]}" pull --quiet migrate api worker
 if ! "${compose[@]}" up --no-build -d db migrate api; then
     "${compose[@]}" ps -a || true
     "${compose[@]}" logs --no-color --tail 80 db migrate api worker || true
