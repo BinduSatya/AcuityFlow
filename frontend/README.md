@@ -25,6 +25,8 @@ Sign in as an Admin, create or select a project, open **GitHub** in the sidebar,
 
 ## Deploy to Vercel
 
+Connect the Vercel project to the personal GitHub repository `BinduSatya/AcuityFlow` and track its `main` branch for production. Push frontend changes to `personal/main` to deploy this site. The company repository's backend workflow does not deploy the frontend; publish frontend changes to the personal repository when the site needs an update. On a Vercel Hobby project, keep the production commit authored by the GitHub account connected to the Vercel project, since Hobby deployment permissions are tied to that account.
+
 Set the project root directory to `frontend` and `ACUITY_API_ORIGIN` to the backend's public HTTPS origin. The programmatic Vercel configuration rewrites `/api/v2/*` to that origin. Configure `FRONTEND_ORIGIN` on the backend to match the exact frontend origin and enable `COOKIE_SECURE` for HTTPS.
 
 The browser communicates through the frontend origin, so it can read the native CSRF cookie and send the session cookie on API requests. Review images and export downloads go through the authenticated native API.
