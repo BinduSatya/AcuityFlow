@@ -1,13 +1,13 @@
-"""Merge Google Chat delivery and native GitHub user migrations."""
+"""Preserve the company merge revision after the already-applied short merge."""
 
 from alembic import op
 
 revision = "0013_merge_google_chat_github_users"
-down_revision = ("0012_google_chat", "0012_github_users")
+down_revision = "0013_merge_chat_github"
 
 
 def upgrade() -> None:
-    # Alembic uses varchar(32) by default, and this revision ID is longer.
+    # Widen the version column before Alembic records this longer revision ID.
     op.execute("ALTER TABLE alembic_version ALTER COLUMN version_num TYPE varchar(128)")
 
 
