@@ -12,7 +12,11 @@ done
 compose=(sudo docker compose --env-file backend/.env --env-file .env)
 "${compose[@]}" config --quiet
 
-if ! "${compose[@]}" up --build -d --wait --wait-timeout 180; then
+# Run the new image's migration command before updating API and worker containers.
+if ! "${compose[@]}" build migrate \
+    || ! "${compose[@]}" up -d --wait --wait-timeout 180 db \
+    || ! "${compose[@]}" run --rm --no-deps migrate \
+    || ! "${compose[@]}" up --no-build -d --wait --wait-timeout 180; then
     "${compose[@]}" ps -a || true
     "${compose[@]}" logs --no-color --tail 80 db migrate api worker || true
     exit 1

@@ -5,6 +5,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query, Request
 
+from .relational_sprint_operations import latest_snapshot, worksheet_data
 from .relational_work import project_scope, required, row, rows, secured
 
 router = APIRouter(prefix="/api/v2", tags=["Relational sprint reporting"])
@@ -29,9 +30,23 @@ def sprint_dashboard(
 ):
     def load(conn, actor):
         sprint = required(
-            row(conn, "SELECT project_id FROM work.sprints WHERE id = %s", (sprint_id,)), "Sprint"
+            row(conn, "SELECT * FROM work.sprints WHERE id = %s", (sprint_id,)), "Sprint"
         )
-        project_scope(conn, actor, sprint["project_id"])
+        project = project_scope(conn, actor, sprint["project_id"])
+        if view == "reviewers":
+            actor.require("review.read")
+        latest = latest_snapshot(conn, sprint_id) if sprint["state"] == "closed" else None
+        has_metrics = latest and "items" in latest["metrics"]
+        if (has_metrics or sprint["state"] != "closed") and view != "burndown":
+            sheet = worksheet_data(conn, actor, sprint, project)
+            if view == "overview":
+                metadata = row(
+                    conn, "SELECT * FROM work.v_sprint_overview WHERE sprint_id=%s", (sprint_id,)
+                )
+                values = [metadata | sheet["summary"]]
+            else:
+                values = sheet[view]
+            return values[offset : offset + limit]
         table, order = VIEWS[view]
         source = f"work.{table}"
         filters = "sprint_id = %s"

@@ -48,6 +48,7 @@ export function Overview({ project, actor }: { project: Project; actor: Actor })
 }
 
 type WorkDetail = WorkItem & {
+  retro_sprint_id: string | null; retro_entry_key: string | null;
   assignments: { id: string; user_id: string; display_name: string; active: boolean; valid_from: string; valid_to: string | null }[];
   links: { id: string; related_id: string; related_title: string; kind: string }[];
   comments: { id: string; body: string; author_id: string | null; author_name: string | null; posted_at: string }[];
@@ -134,6 +135,8 @@ function ItemDetails({ item, actor, manages, members, items }: { item: WorkDetai
       <Stack direction="row" spacing={1} alignItems="center"><Status value={item.status} /><Typography>{display(item.kind)}</Typography></Stack>
       {item.archived_at && <Alert severity="info">Archived {new Date(item.archived_at).toLocaleString()}</Alert>}
       {item.blocked_by_ids.length > 0 && <Alert severity="warning">Waiting on {item.blocked_by_ids.length} dependencies</Alert>}
+      {item.retro_sprint_id && <Link to={`/sprints?sprint=${item.retro_sprint_id}${item.retro_entry_key ? `#${item.retro_entry_key}` : ''}`}>Open originating retrospective</Link>}
+      {can(actor,'report.read') && <TicketEffort id={item.id} />}
       {item.description && <Typography sx={{ whiteSpace: 'pre-wrap' }}>{item.description}</Typography>}
       {item.requirements && <Typography sx={{ whiteSpace: 'pre-wrap' }}>Requirements: {item.requirements}</Typography>}
       {item.acceptance_criteria && <Typography sx={{ whiteSpace: 'pre-wrap' }}>Acceptance criteria: {item.acceptance_criteria}</Typography>}
@@ -190,6 +193,14 @@ function ItemDetails({ item, actor, manages, members, items }: { item: WorkDetai
     <ItemFiles prefix={prefix} editable={editable} />
     <ItemHistory prefix={prefix} />
   </Stack>;
+}
+
+function TicketEffort({ id }: { id: string }) {
+  const effort = useRecord<{ approved_minutes: number; members: { user_id: string; display_name: string; minutes: number }[] }>(`/work-items/${id}/effort`);
+  return <Feedback error={effort.error} loading={effort.isPending}>{effort.data && <Stack>
+    <Typography variant="body2">Approved worklogs ? {effort.data.approved_minutes} min</Typography>
+    {effort.data.members.map(member => <Typography variant="caption" key={member.user_id}>{member.display_name} ? {member.minutes} min</Typography>)}
+  </Stack>}</Feedback>;
 }
 
 function RemainingEffort({ item, editable }: { item: WorkItem; editable: boolean }) {

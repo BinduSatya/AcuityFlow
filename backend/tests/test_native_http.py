@@ -185,6 +185,188 @@ def verify_ticket_management(manager, employee, outsider, project_path, sprint_p
     )
 
 
+def verify_sprint_operations(manager, employee, project_path, source_path):
+    monday = datetime.now(UTC).date()
+    monday += timedelta(days=(7 - monday.weekday()) % 7)
+    start = monday.isoformat()
+    tuesday = (monday + timedelta(days=1)).isoformat()
+    next_week = (monday + timedelta(days=7)).isoformat()
+    collection = project_path + "/sprints"
+    config = {
+        "name": "Operations sprint",
+        "start_date": start,
+        "end_date": tuesday,
+        "goal": "Verify scope",
+    }
+    call(manager, "POST", collection, 422, json={**config, "start_date": next_week})
+    sprint = call(manager, "POST", collection, 201, json=config)
+    target = call(
+        manager,
+        "POST",
+        collection,
+        201,
+        json={"name": "Carry destination", "start_date": next_week, "end_date": next_week},
+    )
+    path = f"/sprints/{sprint['id']}"
+    target_path = f"/sprints/{target['id']}"
+    sprint = call(
+        manager, "PUT", path + "/configuration", json={**config, "version": sprint["version"]}
+    )
+    call(
+        manager,
+        "POST",
+        project_path + "/work-calendar",
+        201,
+        json={
+            "effective_date": start,
+            "weekdays": [1, 2, 3, 4, 5],
+            "daily_minutes": 420,
+            "holidays": [tuesday],
+        },
+    )
+    planned = call(manager, "GET", path + "/worksheet")
+    assert planned["working_days"] == 1 and planned["summary"]["capacity_minutes"] > 0
+    item = call(
+        employee, "POST", project_path + "/work-items", 201, json={"title": "Operations ticket"}
+    )
+    first = call(
+        manager, "POST", path + "/items", 201, json={"item_id": item["id"], "initial_minutes": 60}
+    )
+    sprint = call(manager, "PATCH", path, json={"state": "active", "version": sprint["version"]})
+    call(manager, "PATCH", target_path, 409, json={"state": "active", "version": target["version"]})
+    first = call(
+        manager,
+        "POST",
+        path + f"/items/{first['id']}/estimate",
+        json={"version": first["version"], "estimate_minutes": 90},
+    )
+    assert first["initial_minutes"] == 60
+    request = {
+        "kind": "worklog",
+        "business_date": start,
+        "project_id": sprint["project_id"],
+        "sprint_id": sprint["id"],
+        "item_id": item["id"],
+        "minutes": 20,
+    }
+    entry = call(employee, "POST", "/work-entries", 201, json=request)
+    entry_path = f"/work-entries/{entry['id']}"
+    call(manager, "PATCH", entry_path + "/decision", 422, json={"state": "rejected", "version": 1})
+    rejected = call(
+        manager,
+        "PATCH",
+        entry_path + "/decision",
+        json={"state": "rejected", "version": 1, "reason": "Correct the duration"},
+    )
+    corrected = call(
+        employee,
+        "POST",
+        entry_path + "/resubmit",
+        json={
+            "version": rejected["version"],
+            "business_date": start,
+            "minutes": 25,
+            "notes": "Corrected effort",
+        },
+    )
+    call(
+        manager,
+        "PATCH",
+        entry_path + "/decision",
+        json={"state": "approved", "version": corrected["version"]},
+    )
+    assert [event["event_type"] for event in call(employee, "GET", entry_path + "/history")] == [
+        "approved",
+        "resubmitted",
+        "rejected",
+        "submitted",
+    ]
+    call(
+        employee,
+        "POST",
+        "/work-entries",
+        201,
+        json={
+            "kind": "attendance",
+            "business_date": start,
+            "project_id": sprint["project_id"],
+            "attendance": "remote",
+        },
+    )
+    call(manager, "PATCH", path, json={"state": "closed", "version": sprint["version"]})
+    frozen = call(employee, "GET", path + "/worksheet")
+    assert (
+        frozen["summary"]["logged_minutes"] == 25 and frozen["tickets"][0]["actual_minutes"] == 25
+    )
+    assert (
+        frozen["summary"]["baseline_minutes"] == 60 and frozen["summary"]["estimate_minutes"] == 90
+    )
+    carried = call(
+        manager,
+        "POST",
+        path + f"/items/{first['id']}/carry",
+        json={"version": first["version"], "destination_id": target["id"]},
+    )
+    assert carried["predecessor_id"] == first["id"] and carried["entry_kind"] == "carried"
+    call(
+        employee,
+        "PATCH",
+        f"/work-items/{item['id']}",
+        json={"version": item["version"], "title": "Renamed later"},
+    )
+    assert call(employee, "GET", path + "/worksheet")["tickets"][0]["title"] == "Operations ticket"
+    old = call(manager, "GET", path + "/snapshots")[0]
+    revised = call(
+        manager,
+        "POST",
+        path + "/snapshot-corrections",
+        201,
+        json={
+            "snapshot_id": old["id"],
+            "reason": "Review approved effort",
+            "completed_count": 0,
+            "remaining_minutes": 60,
+            "logged_minutes": 26,
+            "capacity_minutes": old["capacity_minutes"],
+        },
+    )
+    assert revised["revision"] == old["revision"] + 1
+    assert call(employee, "GET", path + "/worksheet")["summary"]["logged_minutes"] == 26
+    assert any(v["id"] == old["id"] for v in call(manager, "GET", path + "/snapshots"))
+
+    retro_path = source_path + "/retrospective"
+    retro = call(
+        employee,
+        "POST",
+        retro_path + "/entries",
+        201,
+        json={"kind": "blocker", "text": "Slow handover"},
+    )
+    note = next(v for v in retro["entries"] if v.get("text") == "Slow handover")
+    note_path = retro_path + f"/entries/{note['id']}"
+    retro = call(
+        employee,
+        "PATCH",
+        note_path,
+        json={"version": retro["version"], "text": "Slow test handover"},
+    )
+    assert any(v.get("edited_at") for v in retro["entries"])
+    action = call(
+        manager,
+        "POST",
+        note_path + "/action",
+        201,
+        json={
+            "title": "Improve handover",
+            "due_date": tuesday,
+            "owner_id": note["author_id"],
+        },
+    )
+    assert action["retro_entry_key"] == note["id"]
+    history = call(employee, "GET", project_path + "/retrospective-actions")
+    assert any(v["id"] == action["id"] and v["owners"] for v in history)
+
+
 def test_native_work_review_and_private_files():
     tag = uuid4().hex[:10]
     password = os.environ["ACF_NATIVE_TEST_PASSWORD"]
@@ -337,6 +519,7 @@ def test_native_work_review_and_private_files():
             },
         )
         assert retro["work_items"][0]["kind"] == "action"
+        verify_sprint_operations(manager, employee, project_path, sprint_path)
 
         template = call(
             admin,
