@@ -4,6 +4,8 @@ from datetime import date, datetime
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
+from psycopg.types.json import Jsonb
+
 
 def lock_snapshot(conn, sprint_id, business_date: date) -> None:
     """Serialize project/day snapshot writes without granting the worker row updates."""
@@ -147,6 +149,46 @@ def capture_daily_sprint_snapshots(conn, when: datetime) -> int:
             capacity_minutes,
             {"item_count": int(item_count or 0)},
         )
+        from .relational_work import rows
+        from .sprint_github_effort import attach_github_facts
+
+        tickets = rows(
+            conn,
+            """
+            SELECT i.id AS item_id,i.status,si.remaining_minutes,true AS included,
+                ARRAY(SELECT a.user_id FROM work.work_assignments a WHERE a.item_id=i.id
+                      AND tstzrange(a.valid_from,a.valid_to,'[)') @> %s) AS assignee_ids
+            FROM work.sprint_items si JOIN work.work_items i ON i.id=si.item_id
+            WHERE si.sprint_id=%s AND si.removed_at IS NULL
+        """,
+            (when, sprint_id),
+        )
+        original = {ticket["item_id"]: ticket["remaining_minutes"] for ticket in tickets}
+        attach_github_facts(conn, project_id, tickets)
+        github = [ticket for ticket in tickets if "github_effort" in ticket]
+        if github:
+            from fastapi.encoders import jsonable_encoder
+
+            logged = conn.execute(
+                """
+                SELECT coalesce(sum(minutes),0) FROM work.work_entries WHERE sprint_id=%s
+                AND kind='worklog' AND state='approved' AND business_date<=%s AND item_id=ANY(%s)
+            """,
+                (sprint_id, business_date, [ticket["item_id"] for ticket in github]),
+            ).fetchone()[0]
+            remaining_delta = sum(
+                ticket["remaining_minutes"] - original[ticket["item_id"]]
+                for ticket in github
+                if ticket["status"] not in {"done", "cancelled"}
+            )
+            values = (
+                values[0],
+                values[1] + remaining_delta,
+                values[2] - int(logged) + sum(ticket["actual_minutes"] for ticket in github),
+                values[3],
+                values[4]
+                | {"github_ticket_count": len(github), "items": jsonable_encoder(tickets)},
+            )
         prior = conn.execute(
             """SELECT id, revision, completed_count, remaining_minutes, logged_minutes,
                       capacity_minutes, metrics
@@ -163,7 +205,7 @@ def capture_daily_sprint_snapshots(conn, when: datetime) -> int:
                (sprint_id,business_date,scope,revision,completed_count,remaining_minutes,
                 logged_minutes,capacity_minutes,metrics)
                VALUES (%s,%s,'project',%s,%s,%s,%s,%s,%s)""",
-            (sprint_id, business_date, revision, *values),
+            (sprint_id, business_date, revision, *values[:4], Jsonb(values[4])),
         )
         captured += 1
     return captured

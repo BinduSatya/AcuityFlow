@@ -101,6 +101,8 @@ services:
     restart: unless-stopped
     stop_grace_period: 60s
     environment:
+      SPRINT_TEAMS_WEBHOOKS: ${SPRINT_TEAMS_WEBHOOKS:-}
+      SPRINT_SUMMARY_HOUR: ${SPRINT_SUMMARY_HOUR:-19}
       <<: *runtime
       PGUSER: acuity_worker
       PGPASSWORD: ${ACUITY_WORKER_PASSWORD:?Set ACUITY_WORKER_PASSWORD}

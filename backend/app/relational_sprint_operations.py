@@ -1,4 +1,4 @@
-"""Sprint scope, audited corrections, and worksheet metrics."""
+﻿"""Sprint scope, audited corrections, and worksheet metrics."""
 
 from typing import Literal
 from uuid import UUID
@@ -22,6 +22,7 @@ from .relational_work import (
     rows,
     scoped_item,
     secured,
+    sprint_rules,
 )
 
 
@@ -67,7 +68,7 @@ def live_scope(conn, sprint_id):
         """
         SELECT si.*,si.id AS sprint_item_id,si.removed_at IS NULL AS included,
             coalesce(si.estimate_minutes,si.initial_minutes) AS current_estimate_minutes,
-            i.title,i.kind,i.status,i.category_id,i.priority,i.severity,i.retro_id,
+            i.title,i.kind,i.status,i.category_id,i.priority,i.severity,i.retro_id,i.due_date,i.updated_at AS ticket_updated_at,
             ARRAY(SELECT a.user_id FROM work.work_assignments a WHERE a.item_id=i.id
                 AND tstzrange(a.valid_from,a.valid_to,'[)') @> now() ORDER BY a.user_id) AS assignee_ids,
             i.status='blocked' OR EXISTS (
@@ -142,6 +143,7 @@ def metrics(conn, sprint, project):
         conn, project, sprint["start_date"], sprint["end_date"]
     )
     members = capacity(conn, project, sprint, calendar)
+    rules = sprint["capacity_rules"]
     effort = effort_rows(conn, sprint)
     by_ticket = {}
     categories = {}
@@ -178,6 +180,15 @@ def metrics(conn, sprint, project):
         item["actual_by_user"] = by_ticket.get(item["item_id"], {})
         item["actual_minutes"] = sum(item["actual_by_user"].values())
         item["category"] = names.get(item["category_id"], "Uncategorized")
+    from .sprint_github_effort import attach_github_facts
+
+    attach_github_facts(conn, project["id"], scope)
+    for item in scope:
+        if "github_effort" in item:
+            local_minutes = sum(by_ticket.get(item["item_id"], {}).values())
+            category(item["category_id"])["actual_minutes"] += (
+                item["actual_minutes"] - local_minutes
+            )
         if item["included"]:
             values = category(item["category_id"])
             values["item_count"] += 1
@@ -186,6 +197,9 @@ def metrics(conn, sprint, project):
             values["estimate_minutes"] += item["current_estimate_minutes"]
             if item["status"] not in {"done", "cancelled"}:
                 values["remaining_minutes"] += item["remaining_minutes"]
+    from .sprint_sheet import build_sheet
+
+    sheet = build_sheet(conn, sprint, project, calendar, members, scope)
     return {
         "item_count": len(included),
         "items": scope,
@@ -195,8 +209,10 @@ def metrics(conn, sprint, project):
         "unresolved_count": sum(i["status"] not in {"done", "cancelled"} for i in included),
         "cancelled_count": sum(i["status"] == "cancelled" for i in included),
         "remaining_minutes": sum(v["remaining_minutes"] for v in categories.values()),
-        "logged_minutes": sum(v["minutes"] for v in effort),
-        "capacity_minutes": sum(v["available_minutes"] for v in members),
+        "logged_minutes": sum(v["actual_minutes"] for v in categories.values()),
+        "capacity_minutes": sheet["available_minutes"],
+        "capacity_rules": rules,
+        "sheet": sheet,
         "estimate_minutes": sum(i["current_estimate_minutes"] for i in included),
         "blocked_count": sum(
             i["blocked"] and i["status"] not in {"done", "cancelled"} for i in included
@@ -257,7 +273,14 @@ def configure(sprint_id: UUID, payload: SprintConfiguration, request: Request):
                 payload.name,
                 payload.start_date,
                 payload.end_date,
-                Jsonb(sprint["capacity_rules"] | {"goal": payload.goal}),
+                Jsonb(
+                    {
+                        k: v
+                        for k, v in sprint["capacity_rules"].items()
+                        if k not in {"working_days", "holidays", "activity_days"}
+                    }
+                    | sprint_rules(payload)
+                ),
                 sprint_id,
             ),
         )
@@ -275,10 +298,16 @@ def list_scope(
     offset: int = Query(0, ge=0),
 ):
     def load(conn, actor):
-        sprint, _ = get_sprint(conn, actor, sprint_id)
+        sprint, project = get_sprint(conn, actor, sprint_id)
+        from .sprint_github_effort import attach_github_facts
+
+        values = scope_at(conn, sprint)
+        if sprint["state"] != "closed":
+            attach_github_facts(conn, project["id"], values)
+        values = visible_tickets(values, actor, manages_project(conn, actor, project["id"]))
         return [
             {k: v for k, v in item.items() if k not in {"actual_by_user", "actual_minutes"}}
-            for item in scope_at(conn, sprint)[offset : offset + limit]
+            for item in values[offset : offset + limit]
         ]
 
     return secured(request, "work.read", load)
@@ -433,8 +462,8 @@ def correct(sprint_id: UUID, payload: Correction, request: Request):
     return secured(request, "project.manage", revise)
 
 
-def burndown(conn, sprint, calendar, timezone):
-    history = rows(
+def burndown_history(conn, sprint):
+    return rows(
         conn,
         """
         SELECT b.*,s.metrics FROM work.v_sprint_burndown_series b JOIN work.sprint_snapshots s
@@ -442,10 +471,22 @@ def burndown(conn, sprint, calendar, timezone):
     """,
         (sprint["id"],),
     )
+
+
+def burndown(conn, sprint, calendar, timezone, total_minutes, live=None, burned_of=None):
+    """Ideal remaining hours against hours actually burned, one row per sprint day.
+
+    The ideal line starts from the worksheet's available hours (bandwidth, dev days and
+    leave already applied) and falls evenly across working days. Burned hours come from
+    daily snapshots of GitHub title effort, with today's live value when it is available.
+    """
+    from .sprint_sheet import ideal_series
+
+    history = burndown_history(conn, sprint)
     today = row(conn, "SELECT (now() AT TIME ZONE %s)::date AS day", (timezone,))["day"]
-    planned = (sprint["planning_baseline"] or {}).get("estimate_minutes")
-    working = sum(value > 0 for value in calendar.values())
-    elapsed = index = 0
+    ideal = ideal_series(calendar, total_minutes) if total_minutes is not None else {}
+    burned_of = burned_of or (lambda snapshot: snapshot["logged_minutes"])
+    index = 0
     latest = None
     result = []
     for day in days(sprint["start_date"], sprint["end_date"]):
@@ -453,16 +494,23 @@ def burndown(conn, sprint, calendar, timezone):
             latest = history[index]
             index += 1
         actual = latest if day <= today else None
-        working_day = calendar[day.isoformat()] > 0
-        elapsed += working_day
+        burned = burned_of(actual) if actual else None
+        if day == today and live is not None:
+            burned = live["burned_minutes"]
         result.append(
             {
                 "business_date": day,
-                "working_day": working_day,
-                "ideal_minutes": round(planned * (working - elapsed) / working)
-                if working and planned is not None
+                "working_day": calendar[day.isoformat()] > 0,
+                "ideal_minutes": ideal.get(day.isoformat()),
+                "burned_minutes": burned,
+                "actual_remaining_minutes": max(0, total_minutes - burned)
+                if burned is not None and total_minutes is not None
                 else None,
-                "remaining_minutes": actual["remaining_minutes"] if actual else None,
+                "remaining_minutes": live["remaining_minutes"]
+                if day == today and live is not None
+                else actual["remaining_minutes"]
+                if actual
+                else None,
                 "snapshot_date": actual["business_date"] if actual else None,
                 "added_count": actual["metrics"].get("added_count") if actual else None,
                 "removed_count": actual["metrics"].get("removed_count") if actual else None,
@@ -519,6 +567,68 @@ def carried_out(conn, sprint_id):
     )["count"]
 
 
+def own_burned(actor):
+    """Burned minutes of the actor's own tickets in a snapshot, when it recorded tickets."""
+
+    def burned(snapshot):
+        items = snapshot["metrics"].get("items")
+        if items is None:
+            return None
+        return sum(v.get("actual_minutes") or 0 for v in visible_tickets(items, actor, False))
+
+    return burned
+
+
+def manages_project(conn, actor, project_id):
+    return "ADMIN" in actor.roles or (
+        "MANAGER" in actor.roles
+        and bool(
+            row(
+                conn,
+                """
+            SELECT 1 FROM people.memberships WHERE project_id=%s AND user_id=%s AND role='manager'
+              AND tstzrange(valid_from,valid_to,'[)') @> now()
+        """,
+                (project_id, actor.user_id),
+            )
+        )
+    )
+
+
+def visible_tickets(items, actor, manages):
+    if manages:
+        return items
+    owner = str(actor.user_id)
+    result = []
+    for item in items:
+        if not any(
+            str(user) == owner
+            for user in (item.get("assignee_ids") or []) + item.get("github_owner_ids", [])
+        ):
+            continue
+        own = {k: v for k, v in item.get("actual_by_user", {}).items() if k == owner}
+        visible = item | {
+            "assignee_ids": [actor.user_id],
+            "actual_by_user": own,
+            "actual_minutes": sum(own.values()),
+            # Never expose co-assignees to an employee, with or without title effort.
+            "github_owner_ids": [actor.user_id],
+            "github_assignees": [],
+        }
+        if "github_effort" in item:
+            effort = [v for v in item["github_effort"] if str(v["user_id"]) == owner]
+            visible.update(
+                github_effort=effort,
+                github_assignees=[v["login"] for v in effort if v["login"]],
+                current_estimate_minutes=sum(v["estimated_minutes"] for v in effort),
+                remaining_minutes=sum(
+                    max(0, v["estimated_minutes"] - v["burned_minutes"]) for v in effort
+                ),
+            )
+        result.append(visible)
+    return result
+
+
 def worksheet_data(conn, actor, sprint, project):
     sprint_id = sprint["id"]
     snapshot = latest_snapshot(conn, sprint_id) if sprint["state"] == "closed" else None
@@ -534,19 +644,11 @@ def worksheet_data(conn, actor, sprint, project):
         """,
             (sprint_id,),
         )
-    manager = "ADMIN" in actor.roles or (
-        "MANAGER" in actor.roles
-        and row(
-            conn,
-            """SELECT 1 FROM people.memberships
-        WHERE project_id=%s AND user_id=%s AND role='manager'
-          AND tstzrange(valid_from,valid_to,'[)') @> now()""",
-            (project["id"], actor.user_id),
-        )
-    )
+    manager = manages_project(conn, actor, project["id"])
     visible = [v for v in members if manager or str(v["user_id"]) == str(actor.user_id)]
     users = {str(v["user_id"]) for v in visible}
     items = details["items"] if "items" in details else scope_at(conn, sprint, snapshot)
+    items = visible_tickets(items, actor, manager)
     tickets = [
         {
             **v,
@@ -583,14 +685,83 @@ def worksheet_data(conn, actor, sprint, project):
         """,
             (sprint_id,),
         )
+    from .sprint_sheet import (
+        build_sheet,
+        category_summary,
+        header_editable,
+        local_today,
+        ticket_rows,
+    )
+
+    all_items = details["items"] if "items" in details else scope_at(conn, sprint, snapshot)
+    sheet = details.get("sheet") or build_sheet(conn, sprint, project, calendar, members, all_items)
+    names = {str(v["user_id"]): v["display_name"] for v in members}
+    ended = sprint["state"] == "closed" or local_today(conn, project) > sprint["end_date"]
+    sheet_rows = ticket_rows(tickets, names, ended)
+    sheet_members = [v for v in sheet["members"] if str(v["user_id"]) in users]
+    total = sum(v["available_minutes"] for v in sheet_members)
+    report_summary = summary(sprint, snapshot, details) | {"carried_out": carry_out}
+    live = None if snapshot else {
+        "burned_minutes": sum(v["burned_minutes"] or 0 for v in sheet_rows),
+        "remaining_minutes": sum(
+            v.get("remaining_minutes") or 0
+            for v in tickets
+            if v["included"] and v["status"] not in {"done", "cancelled"}
+        ),
+    }
+    daily = burndown(
+        conn,
+        sprint,
+        calendar,
+        project["timezone"],
+        total,
+        live,
+        None if manager else own_burned(actor),
+    )
+    worksheet_sheet = {
+        "config": sheet["config"],
+        "members": sheet_members,
+        "available_minutes": total,
+        "estimated_minutes": sum(v["estimated_minutes"] or 0 for v in sheet_rows),
+        "burned_minutes": sum(v["burned_minutes"] or 0 for v in sheet_rows),
+        "rows": sheet_rows,
+        "categories": category_summary(sheet_rows),
+        "header_editable": manager and sprint["state"] != "closed"
+        and header_editable(conn, sprint, project),
+        "can_edit_bandwidth": manager and sprint["state"] != "closed",
+        "can_edit_leave": sprint["state"] != "closed",
+    }
+    if not manager:
+        assigned = [v for v in tickets if v["included"]]
+        complete = sum(v["status"] == "done" for v in assigned)
+        report_summary = {
+            "item_count": len(assigned),
+            "completed_count": complete,
+            "completion_percent": round(100 * complete / len(assigned), 1) if assigned else None,
+            "blocked_count": sum(
+                v.get("blocked", False) and v["status"] not in {"done", "cancelled"}
+                for v in assigned
+            ),
+            "remaining_minutes": sum(
+                v.get("remaining_minutes") or 0
+                for v in assigned
+                if v["status"] not in {"done", "cancelled"}
+            ),
+            "estimate_minutes": sum(v["current_estimate_minutes"] for v in assigned),
+            "logged_minutes": sum(v.get("actual_minutes") or 0 for v in assigned),
+            "capacity_minutes": total,
+        }
+        categories = []
     return {
-        "summary": summary(sprint, snapshot, details) | {"carried_out": carry_out},
+        "sheet": worksheet_sheet,
+        "summary": report_summary,
         "tickets": tickets,
         "capacity": visible,
         "categories": categories,
         "reviewers": reviewers,
-        "days": burndown(conn, sprint, calendar, project["timezone"]),
+        "days": daily,
         "working_days": sum(value > 0 for value in calendar.values()),
+        "capacity_rules": details.get("capacity_rules", sprint["capacity_rules"]),
     }
 
 
@@ -612,6 +783,8 @@ def comparisons(
 ):
     def load(conn, actor):
         project_scope(conn, actor, project_id)
+        if not manages_project(conn, actor, project_id):
+            return []
         sprints = rows(
             conn,
             """SELECT * FROM work.sprints WHERE project_id=%s AND state='closed'
@@ -633,3 +806,4 @@ def comparisons(
         return result
 
     return secured(request, "report.read", load)
+

@@ -34,9 +34,7 @@ class Resubmit(BaseModel):
 
 
 class RetroEntry(BaseModel):
-    kind: Literal[
-        "positive", "improvement", "blocker", "unclosed", "bug", "previous_bug", "comment"
-    ]
+    kind: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,39}$")]
     text: Text
     item_id: UUID | None = None
 
@@ -50,6 +48,161 @@ class ConvertAction(BaseModel):
     title: Name
     due_date: date | None = None
     owner_id: UUID | None = None
+
+
+# Columns of the team's retro sheet; managers and admins can add, rename or remove them.
+DEFAULT_RETRO_FIELDS = {
+    "positive": "What went well?",
+    "blocker": "Challenges/blockers",
+    "unclosed": "Review unclosed tickets",
+    "bug": "Bugs identified (platform bugs)",
+    "previous_bug": "Review bugs from previous sprint tickets",
+    "improvement": "What could we improve?",
+}
+
+
+class RetroFields(BaseModel):
+    version: Version
+    fields: dict[str, Name] = Field(min_length=1, max_length=16)
+
+
+def retro_fields(retro):
+    """Configured fields in their saved order; jsonb does not keep object key order."""
+    config = next((v for v in retro["entries"] if v["kind"] == "field_configuration"), None)
+    if not config:
+        return DEFAULT_RETRO_FIELDS
+    order = [k for k in config.get("order", []) if k in config["fields"]]
+    return {k: config["fields"][k] for k in order + sorted(set(config["fields"]) - set(order))}
+
+
+@router.put("/sprints/{sprint_id}/retrospective/fields")
+def configure_retro_fields(sprint_id: UUID, payload: RetroFields, request: Request):
+    def save(conn, actor):
+        import re
+
+        _, retro = load_retro(conn, actor, sprint_id, manage=True)
+        if payload.version != retro["version"]:
+            raise HTTPException(409, "Retrospective version changed")
+        if any(
+            not re.fullmatch(r"[a-z][a-z0-9_]{0,39}", key)
+            or key in {"field_configuration", "action", "observation"}
+            for key in payload.fields
+        ):
+            raise HTTPException(422, "Use unique field keys with letters, numbers, or underscores")
+        entries = [v for v in retro["entries"] if v["kind"] != "field_configuration"]
+        entries.append(
+            {
+                "id": str(uuid4()),
+                "kind": "field_configuration",
+                "fields": payload.fields,
+                "order": list(payload.fields),
+            }
+        )
+        return save_entries(conn, actor, retro, entries, "fields_configured")
+
+    return secured(request, "project.manage", save)
+
+
+@router.get("/sprints/{sprint_id}/retrospective/suggestions")
+def suggest_retro_entries(sprint_id: UUID, request: Request):
+    """Suggestions per retro field from the sprint tickets the reader may see."""
+
+    def suggest(conn, actor):
+        from datetime import UTC, datetime
+
+        from .relational_sprint_operations import manages_project, scope_at, visible_tickets
+        from .retro_suggestions import suggest as provide
+        from .sprint_progress import describe
+
+        sprint, retro = load_retro(conn, actor, sprint_id)
+        manager = manages_project(conn, actor, sprint["project_id"])
+        names = {
+            str(v["user_id"]): v["display_name"]
+            for v in rows(
+                conn,
+                """SELECT DISTINCT m.user_id,u.display_name FROM people.memberships m
+                JOIN people.users u ON u.id=m.user_id WHERE m.project_id=%s""",
+                (sprint["project_id"],),
+            )
+        }
+        now = datetime.now(UTC)
+
+        def described(target):
+            items = [v for v in scope_at(conn, target) if v.get("included", True)]
+            return [
+                describe(v, names, now, target["end_date"], target["state"] == "closed")
+                for v in visible_tickets(items, actor, manager)
+            ]
+
+        previous = row(
+            conn,
+            """SELECT * FROM work.sprints WHERE project_id=%s AND state='closed' AND end_date<%s
+            ORDER BY end_date DESC,id LIMIT 1""",
+            (sprint["project_id"], sprint["start_date"]),
+        )
+        fields = retro_fields(retro)
+        return provide(
+            {
+                "fields": fields,
+                "tickets": described(sprint),
+                "previous_tickets": described(previous) if previous else [],
+                "existing": [v.get("text", "") for v in retro["entries"] if v.get("text")],
+            }
+        )
+
+    return secured(request, "work.read", suggest)
+
+
+class LeaveEdit(BaseModel):
+    version: Version
+    business_date: date
+    minutes: int = Field(ge=1, le=1440)
+    leave_kind: Literal["planned", "unplanned"]
+
+
+@router.patch("/work-entries/{entry_id}/leave")
+def edit_leave(entry_id: UUID, payload: LeaveEdit, request: Request):
+    def change(conn, actor):
+        entry = required(
+            row(
+                conn,
+                "SELECT * FROM work.work_entries WHERE id=%s AND kind='leave' FOR UPDATE",
+                (entry_id,),
+            ),
+            "Leave",
+        )
+        if entry["user_id"] != actor.user_id and "ADMIN" not in actor.roles:
+            if not entry["project_id"]:
+                raise HTTPException(404, "Leave not found")
+            project_scope(conn, actor, entry["project_id"], manage=True)
+        if entry["version"] != payload.version:
+            raise HTTPException(409, "Leave version changed")
+        validate_entry_scope(
+            conn,
+            actor,
+            entry["project_id"],
+            entry["sprint_id"],
+            None,
+            payload.business_date,
+            entry["user_id"],
+        )
+        result = row(
+            conn,
+            """
+            UPDATE work.work_entries SET minutes=%s,business_date=%s,state='submitted',approved_by=NULL,
+                details=%s,version=version+1,updated_at=now() WHERE id=%s RETURNING *
+        """,
+            (
+                payload.minutes,
+                payload.business_date,
+                Jsonb(entry["details"] | {"leave_kind": payload.leave_kind}),
+                entry_id,
+            ),
+        )
+        audit(conn, actor, "work_entry", "leave_updated", result, entry)
+        return result
+
+    return secured(request, "work.write", change)
 
 
 @router.get("/work-entries/{entry_id}/history")
@@ -185,6 +338,8 @@ def save_entries(conn, actor, retro, entries, event):
 def append_entry(sprint_id: UUID, payload: RetroEntry, request: Request):
     def add(conn, actor):
         sprint, retro = load_retro(conn, actor, sprint_id)
+        if payload.kind not in retro_fields(retro):
+            raise HTTPException(422, "Choose a configured retrospective field")
         if payload.item_id and not row(
             conn,
             "SELECT id FROM work.work_items WHERE id=%s AND project_id=%s",

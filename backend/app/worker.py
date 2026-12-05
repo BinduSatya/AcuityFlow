@@ -135,7 +135,6 @@ async def main() -> None:
     from .native_sprint_snapshots import capture_daily_sprint_snapshots
     from .object_storage import build_s3_storage
     from .postgres_store import PostgresStore
-    from .relational_mail import deliver_email
     from .relational_notifications import send_due_checkin_reminders, send_due_daily_reports
 
     config = Settings()
@@ -166,6 +165,9 @@ async def main() -> None:
                             capture_daily_sprint_snapshots(connection, now)
                             send_due_checkin_reminders(connection, now, settings=config)
                             send_due_daily_reports(connection, now, settings=config)
+                            from .sprint_delivery import enqueue_sprint_summaries
+
+                            enqueue_sprint_summaries(connection, now, config)
                 case "native_google_chat" if config.google_chat_enabled or mail_enabled(config):
                     send_google_chat_notifications(store.pool, config)
                 case "native_google_chat":
@@ -193,8 +195,10 @@ async def main() -> None:
                     raise PermanentJobError("UNKNOWN_SCHEDULED_TASK")
 
         handlers = {"scheduled": scheduled}
-        if mail_enabled(config):
-            handlers["delivery"] = lambda job: deliver_email(config, job)
+        if mail_enabled(config) or config.sprint_teams_webhooks:
+            from .sprint_delivery import deliver_notification
+
+            handlers["delivery"] = lambda job: deliver_notification(config, job)
         if object_storage is not None:
 
             def webhook(job: "ClaimedJob") -> None:
