@@ -1,12 +1,12 @@
-import { Alert, Button, Collapse, InputAdornment, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Button, Collapse, Drawer, InputAdornment, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 import { lazy, Suspense, useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ApiError, api, download, write } from '../api/client';
 import { type Actor, type Membership, type Project, type Sprint, type WorkItem, type WorkStatus, businessDate, can, display, sprintElapsed, Avatar, EmptyState, Feedback, Panel, Segmented, StatCard, Status, statusTone, tone, useChange, useList, useRecord } from './native';
 import AccountTreeOutlinedIcon from '@mui/icons-material/AccountTreeOutlined';
 import AddRoundedIcon from '@mui/icons-material/AddRounded';
-import ArrowBackRoundedIcon from '@mui/icons-material/ArrowBackRounded';
+import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import AttachFileRoundedIcon from '@mui/icons-material/AttachFileRounded';
 import ChatBubbleOutlineRoundedIcon from '@mui/icons-material/ChatBubbleOutlineRounded';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
@@ -51,12 +51,7 @@ export type WorkItemsMode = 'board' | 'list';
 
 export function workItemsUrl(mode: WorkItemsMode, itemId?: string) {
   const path = itemId ? `/work-items/${itemId}` : '/work-items';
-  return mode === 'list' ? `${path}?view=list` : path;
-}
-
-function greeting() {
-  const hour = new Date().getHours();
-  return hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+  return mode === 'board' ? `${path}?view=board` : path;
 }
 
 export function Overview({ project, actor }: { project: Project; actor: Actor }) {
@@ -75,7 +70,6 @@ export function Overview({ project, actor }: { project: Project; actor: Actor })
   const lists = { blocked, overdue, mine };
   const shown = lists[focus];
   const elapsed = active && sprintElapsed(active, today);
-  const firstName = actor.name.split(' ')[0];
   const breakdown = states.map(status => ({ status, count: items.filter(item => item.status === status).length }));
 
   return <Stack spacing={3}>
@@ -83,7 +77,7 @@ export function Overview({ project, actor }: { project: Project; actor: Actor })
       <div className="hero-grid">
         <div>
           <span className="hero-kicker"><span className="pulse" />{project.name} · {new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</span>
-          <h2 id="overview-title">{greeting()}, {firstName}.</h2>
+          <h2 id="overview-title">{project.name} overview</h2>
           <p>{work.isPending ? 'Loading your project snapshot…' : blocked.length || overdue.length
             ? `${blocked.length} blocked and ${overdue.length} overdue ${blocked.length + overdue.length === 1 ? 'item needs' : 'items need'} attention. You have ${mine.length} open ${mine.length === 1 ? 'item' : 'items'} assigned.`
             : `Nothing is blocked or overdue. You have ${mine.length} open ${mine.length === 1 ? 'item' : 'items'} assigned.`}</p>
@@ -112,12 +106,12 @@ export function Overview({ project, actor }: { project: Project; actor: Actor })
       </div>
     </section>
 
-    <Feedback error={work.error || sprints.error} loading={work.isPending || sprints.isPending}>
+    <Feedback error={work.error || sprints.error} loading={work.isPending || sprints.isPending} variant="overview" onRetry={() => { void work.refetch(); void sprints.refetch(); }}>
       <div className="metric-grid">
         <StatCard label="Total work items" value={items.length} detail={`${done} completed`} icon={Inventory2OutlinedIcon} color="indigo" to="/work-items?view=list" />
-        <StatCard label="In progress" value={items.filter(item => item.status === 'in_progress').length} detail="Being worked on now" icon={AutorenewRoundedIcon} color="cyan" to="/work-items" />
-        <StatCard label="Blocked" value={blocked.length} detail="Waiting on something" icon={BlockRoundedIcon} color="rose" onClick={() => setFocus('blocked')} selected={focus === 'blocked'} />
-        <StatCard label="Overdue" value={overdue.length} detail="Past their due date" icon={EventBusyOutlinedIcon} color="amber" onClick={() => setFocus('overdue')} selected={focus === 'overdue'} />
+        <StatCard label="In progress" value={items.filter(item => item.status === 'in_progress').length} detail="Being worked on now" icon={AutorenewRoundedIcon} color="cyan" to="/work-items?status=in_progress" />
+        <StatCard label="Blocked" value={blocked.length} detail="Waiting on something" icon={BlockRoundedIcon} color="rose" to="/work-items?blocked=1" />
+        <StatCard label="Overdue" value={overdue.length} detail="Past their due date" icon={EventBusyOutlinedIcon} color="amber" to="/work-items?overdue=1" />
         <StatCard label="Unassigned" value={live.filter(item => !item.assignee_ids.length).length} detail="Open items with no owner" icon={PersonOffOutlinedIcon} color="slate" />
       </div>
 
@@ -140,7 +134,7 @@ export function Overview({ project, actor }: { project: Project; actor: Actor })
             <div className="stacked-bar" role="img" aria-label={breakdown.map(row => `${display(row.status)} ${row.count}`).join(', ')}>
               {breakdown.filter(row => row.count).map(row => <span key={row.status} style={{ ...tone(statusTone[row.status]), flex: row.count }} />)}
             </div>
-            <div className="legend">{breakdown.map(row => <span key={row.status}><span className="dot" style={tone(statusTone[row.status])} />{display(row.status)} <b>{row.count}</b></span>)}</div>
+            <div className="legend">{breakdown.map(row => <Link key={row.status} to={`/work-items?status=${row.status}`} aria-label={`Show ${row.count} ${display(row.status).toLowerCase()} work items`}><span className="dot" style={tone(statusTone[row.status])} />{display(row.status)} <b>{row.count}</b></Link>)}</div>
           </Panel>
           <Panel title="Jump to" icon={ExploreOutlinedIcon}>
             <div className="list">{[
@@ -403,9 +397,9 @@ function ItemHistory({ prefix }: { prefix: string }) {
   </Panel>;
 }
 
-function TicketBoard({ items, actor, manages, itemMeta, refresh }: {
+function TicketBoard({ items, actor, manages, itemMeta, refresh, itemUrl }: {
   items: WorkItem[]; actor: Actor; manages: boolean;
-  itemMeta: (item: WorkItem) => ReactNode; refresh: () => Promise<unknown>;
+  itemMeta: (item: WorkItem) => ReactNode; refresh: () => Promise<unknown>; itemUrl: (id: string) => string;
 }) {
   const change = useChange();
   const [draggedId, setDraggedId] = useState<string | null>(null);
@@ -521,7 +515,7 @@ function TicketBoard({ items, actor, manages, itemMeta, refresh }: {
               }}
               onDragEnd={() => setDraggedId(null)}>
               <div className="board-ticket-heading">
-                <Link className="board-ticket-title" to={workItemsUrl('board', item.id)} draggable={false}>{item.title}</Link>
+                <Link className="board-ticket-title" to={itemUrl(item.id)} draggable={false}>{item.title}</Link>
                 {movable && <span className="board-ticket-grip" aria-hidden="true"
                   onPointerDown={startTouchDrag}
                   onPointerMove={event => trackTouchDrag(event, item)}
@@ -548,6 +542,27 @@ export function WorkItems({ actor, project, manages, members, mode, itemId }: {
   const categories = useRecord<Category[]>('/work-item-categories');
   const selected = useRecord<WorkDetail>(`/work-items/${itemId}`, !!itemId);
   const navigate = useNavigate();
+  const location = useLocation();
+  const routeParams = new URLSearchParams(location.search);
+  useEffect(() => {
+    if (routeParams.get('create') === '1' && can(actor, 'work.write')) setCreating(mode);
+  }, [location.search, mode, actor]);
+  const routeFor = (id?: string) => {
+    const params = new URLSearchParams(location.search);
+    if (id) params.delete('create');
+    if (mode === 'board') params.set('view', 'board'); else params.delete('view');
+    const path = id ? `/work-items/${id}` : '/work-items';
+    return params.size ? `${path}?${params}` : path;
+  };
+  const statusFilter = states.includes(routeParams.get('status') as WorkStatus) ? routeParams.get('status') || '' : '';
+  const blockedOnly = routeParams.get('blocked') === '1';
+  const overdueOnly = routeParams.get('overdue') === '1';
+  const today = businessDate(project.timezone);
+  const setRouteFilter = (key: string, value: string) => {
+    const params = new URLSearchParams(location.search);
+    if (value) params.set(key, value); else params.delete(key);
+    navigate({ pathname: location.pathname, search: params.toString() ? `?${params}` : '' }, { replace: true });
+  };
   const [search, setSearch] = useState('');
   const [creating, setCreating] = useState<WorkItemsMode | null>(null);
   const [assignee, setAssignee] = useState('');
@@ -556,16 +571,21 @@ export function WorkItems({ actor, project, manages, members, mode, itemId }: {
   const [category, setCategory] = useState('');
   const [sort, setSort] = useState('recent');
   const [showFilters, setShowFilters] = useState(false);
-  const activeFilters = [assignee, priority, severity, category].filter(Boolean).length;
+  const activeFilters = [assignee, priority, severity, category, statusFilter, blockedOnly ? 'blocked' : '', overdueOnly ? 'overdue' : ''].filter(Boolean).length;
   const items = records.data || [];
   const shown = items.filter(item =>
     (mode !== 'board' || item.kind === 'ticket') &&
     item.title.toLocaleLowerCase().includes(search.toLocaleLowerCase()) &&
     (!assignee || (assignee === 'unassigned' ? !item.assignee_ids.length : item.assignee_ids.includes(assignee))) &&
+    (!statusFilter || item.status === statusFilter) && (!blockedOnly || (item.status !== 'done' && item.status !== 'cancelled' && (item.status === 'blocked' || item.blocked_by_ids.length > 0))) &&
+    (!overdueOnly || (!!item.due_date && item.due_date < today && !['done', 'cancelled'].includes(item.status))) &&
     (!priority || item.priority === priority) && (!severity || item.severity === severity) &&
     (!category || item.category_id === category));
   if (sort === 'priority') shown.sort((a, b) => priorities.indexOf(b.priority || '') - priorities.indexOf(a.priority || ''));
   if (sort === 'severity') shown.sort((a, b) => severities.indexOf(b.severity || '') - severities.indexOf(a.severity || ''));
+  if (sort === 'title') shown.sort((a, b) => a.title.localeCompare(b.title));
+  if (sort === 'status') shown.sort((a, b) => states.indexOf(a.status) - states.indexOf(b.status));
+  if (sort === 'due') shown.sort((a, b) => (a.due_date || '9999-12-31').localeCompare(b.due_date || '9999-12-31'));
   const itemMeta = (item: WorkItem) => {
     const names = item.assignee_ids.map(id => members.find(member => member.user_id === id)?.display_name || id);
     return <>
@@ -576,13 +596,6 @@ export function WorkItems({ actor, project, manages, members, mode, itemId }: {
       {item.blocked_by_ids.length > 0 && <span className="pill tone" style={tone('rose')}>Blocked by {item.blocked_by_ids.length}</span>}
     </>;
   };
-  if (itemId) return <Stack spacing={2}>
-    <Button component={Link} to={workItemsUrl(mode)} startIcon={<ArrowBackRoundedIcon />} sx={{ alignSelf: 'flex-start' }}>Back to {mode === 'board' ? 'board' : 'list'}</Button>
-    <Feedback error={selected.error} loading={selected.isPending}>
-      {selected.data && <ItemDetails key={selected.data.id} item={selected.data} actor={actor} manages={manages} members={members} items={items} mode={mode} />}
-    </Feedback>
-  </Stack>;
-
   return <Stack spacing={2.5}>
     <div className="toolbar">
       <TextField size="small" placeholder="Search work items" value={search} onChange={event => setSearch(event.target.value)} sx={{ minWidth: 240, flex: '1 1 240px', maxWidth: 380 }}
@@ -591,15 +604,20 @@ export function WorkItems({ actor, project, manages, members, mode, itemId }: {
         Filters{activeFilters ? ` (${activeFilters})` : ''}
       </Button>
       <TextField select size="small" label="Sort by" value={sort} onChange={event => setSort(event.target.value)} sx={{ minWidth: 150 }}>
-        <MenuItem value="recent">Newest first</MenuItem><MenuItem value="priority">Priority</MenuItem><MenuItem value="severity">Severity</MenuItem>
+        <MenuItem value="recent">Newest first</MenuItem><MenuItem value="title">Title</MenuItem><MenuItem value="status">Status</MenuItem><MenuItem value="due">Due date</MenuItem><MenuItem value="priority">Priority</MenuItem><MenuItem value="severity">Severity</MenuItem>
       </TextField>
       <Button color="inherit" sx={{ color: 'text.secondary' }} startIcon={<Inventory2OutlinedIcon />} onClick={() => setArchived(value => !value)}>{archived ? 'Showing archived' : 'Show archived'}</Button>
       <span className="spacer" />
-      <Typography variant="body2" color="text.secondary" className="num">{shown.length} shown</Typography>
-      {can(actor, 'work.write') && <Button variant="contained" startIcon={creating ? undefined : <AddRoundedIcon />} onClick={() => { setArchived(false); setCreating(open => open ? null : mode); }}>{creating ? 'Cancel' : mode === 'board' ? 'New ticket' : 'New work item'}</Button>}
+      <Typography variant="body2" color="text.secondary" className="num">{records.error ? 'Results unavailable' : records.isPending ? 'Loading results' : `${shown.length} shown`}</Typography>
+      {can(actor, 'work.write') && <Button variant="contained" startIcon={creating ? undefined : <AddRoundedIcon />} onClick={() => { setArchived(false); if (creating) { setCreating(null); if (routeParams.get('create') === '1') setRouteFilter('create', ''); } else setCreating(mode); }}>{creating ? 'Cancel' : mode === 'board' ? 'New ticket' : 'New work item'}</Button>}
     </div>
     <Collapse in={showFilters} unmountOnExit={false}>
       <Stack direction="row" gap={1.5} flexWrap="wrap" alignItems="center">
+        <TextField select size="small" label="Status" value={statusFilter} onChange={event => setRouteFilter('status', event.target.value)} sx={{ minWidth: 150 }}>
+          <MenuItem value="">All statuses</MenuItem>{states.map(value => <MenuItem key={value} value={value}>{display(value)}</MenuItem>)}
+        </TextField>
+        <Button variant={overdueOnly ? 'contained' : 'outlined'} onClick={() => setRouteFilter('overdue', overdueOnly ? '' : '1')} aria-pressed={overdueOnly}>Overdue only</Button>
+        <Button variant={blockedOnly ? 'contained' : 'outlined'} onClick={() => setRouteFilter('blocked', blockedOnly ? '' : '1')} aria-pressed={blockedOnly}>Blocked only</Button>
         <TextField select size="small" label="Assignee" value={assignee} onChange={event => setAssignee(event.target.value)} sx={{ minWidth: 170 }}>
           <MenuItem value="">All assignees</MenuItem><MenuItem value="unassigned">Unassigned</MenuItem>
           {members.map(member => <MenuItem key={member.id} value={member.user_id}>{member.display_name}</MenuItem>)}
@@ -613,19 +631,36 @@ export function WorkItems({ actor, project, manages, members, mode, itemId }: {
         <TextField select size="small" label="Category" value={category} onChange={event => setCategory(event.target.value)} sx={{ minWidth: 150 }}>
           <MenuItem value="">All categories</MenuItem>{categories.data?.map(value => <MenuItem key={value.id} value={value.id}>{value.name}</MenuItem>)}
         </TextField>
-        {activeFilters > 0 && <Button size="small" onClick={() => { setAssignee(''); setPriority(''); setSeverity(''); setCategory(''); }}>Clear filters</Button>}
+        {activeFilters > 0 && <Button size="small" onClick={() => { setAssignee(''); setPriority(''); setSeverity(''); setCategory(''); navigate(workItemsUrl(mode), { replace: true }); }}>Clear filters</Button>}
       </Stack>
     </Collapse>
-    {creating && <Panel title={creating === 'board' ? 'New ticket' : 'New work item'} subtitle="Only the title is required — you can fill in the rest later." icon={AddRoundedIcon}><ItemForm ticketOnly={creating === 'board'} projectId={project.id} onCreated={item => { setCreating(null); navigate(workItemsUrl(mode, item.id)); }} /></Panel>}
-    <Feedback error={records.error} loading={records.isPending}>
+    {creating && <Panel title={creating === 'board' ? 'New ticket' : 'New work item'} subtitle="Only the title is required — you can fill in the rest later." icon={AddRoundedIcon}><ItemForm ticketOnly={creating === 'board'} projectId={project.id} onCreated={item => { setCreating(null); navigate(routeFor(item.id)); }} /></Panel>}
+    <Feedback error={records.error} loading={records.isPending} variant="work" onRetry={() => { void records.refetch(); }}>
       {!shown.length && <EmptyState icon={SearchRoundedIcon} title={search || activeFilters ? 'No work items match your filters' : 'No work items yet'}>{search || activeFilters ? 'Try a different search or clear the filters.' : 'Create the first one with the New button.'}</EmptyState>}
-      {mode === 'board' ? <TicketBoard key={String(archived)} items={shown} actor={actor} manages={manages} itemMeta={itemMeta} refresh={records.refetch} /> : !!shown.length && <div className="list">
-        {shown.map(item => <Link className="list-row" key={item.id} to={workItemsUrl(mode, item.id)} style={{ background: 'var(--af-surface)', borderColor: 'var(--af-border)' }}>
-          <span className="dot" style={tone(statusTone[item.status] || 'slate')} />
-          <span className="grow"><div className="title">{item.title}</div><div className="board-ticket-meta" style={{ marginTop: 6 }}>{itemMeta(item)}</div></span>
-          <span className="pill">{display(item.kind)}</span><Status value={item.status} />
-        </Link>)}
+      {mode === 'board' ? <TicketBoard key={String(archived)} items={shown} actor={actor} manages={manages} itemMeta={itemMeta} refresh={records.refetch} itemUrl={id => routeFor(id)} /> : !!shown.length && <div className="table-scroll" role="region" aria-label="Work items table" tabIndex={0}>
+        <table className="workspace-table work-items-table">
+          <thead><tr>
+            <th scope="col" aria-sort={sort === 'title' ? 'ascending' : undefined}><button className="table-sort" onClick={() => setSort('title')}>Work item{sort === 'title' ? ' ↑' : ''}</button></th>
+            <th scope="col" aria-sort={sort === 'status' ? 'ascending' : undefined}><button className="table-sort" onClick={() => setSort('status')}>Status{sort === 'status' ? ' ↑' : ''}</button></th>
+            <th scope="col" aria-sort={sort === 'priority' ? 'descending' : undefined}><button className="table-sort" onClick={() => setSort('priority')}>Priority{sort === 'priority' ? ' ↓' : ''}</button></th>
+            <th scope="col">Owner</th>
+            <th scope="col" aria-sort={sort === 'due' ? 'ascending' : undefined}><button className="table-sort" onClick={() => setSort('due')}>Due{sort === 'due' ? ' ↑' : ''}</button></th>
+          </tr></thead>
+          <tbody>{shown.map(item => <tr key={item.id}>
+            <td><Link to={routeFor(item.id)}>{item.title}</Link><span className="table-item-kind">{display(item.kind)}</span></td>
+            <td><Status value={item.status} /></td>
+            <td>{item.priority ? display(item.priority) : '—'}</td>
+            <td>{item.assignee_ids.length ? item.assignee_ids.map(id => members.find(member => member.user_id === id)?.display_name || 'Unknown member').join(', ') : 'Unassigned'}</td>
+            <td>{item.due_date || '—'}</td>
+          </tr>)}</tbody>
+        </table>
       </div>}
     </Feedback>
+    <Drawer anchor="right" open={!!itemId} onClose={() => navigate(routeFor())} slotProps={{ paper: { className: 'work-inspector', 'aria-label': 'Work item details' } }}>
+      <div className="inspector-top"><strong>Work item details</strong><Button component={Link} to={routeFor()} startIcon={<CloseRoundedIcon />} size="small">Close</Button></div>
+      <div className="inspector-body"><Feedback error={selected.error} loading={selected.isPending} variant="work" onRetry={() => { void selected.refetch(); }}>
+        {selected.data && <ItemDetails key={selected.data.id} item={selected.data} actor={actor} manages={manages} members={members} items={items} mode={mode} />}
+      </Feedback></div>
+    </Drawer>
   </Stack>;
 }

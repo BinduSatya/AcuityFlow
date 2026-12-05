@@ -272,6 +272,10 @@ def native_github_user_router(settings: Settings) -> APIRouter:
                 with pool.connection() as conn:
                     user_id = require_actor(conn, session).user_id
                 _save(pool, user_id, credentials, settings)
+                from .canonical_github_sync import queue_sync
+
+                with pool.connection() as conn:
+                    queue_sync(conn, user_id)
                 outcome = "linked"
             else:
                 with pool.connection() as conn:
@@ -285,6 +289,10 @@ def native_github_user_router(settings: Settings) -> APIRouter:
                     raise HTTPException(403, "Sign in and link GitHub before using GitHub login")
                 _save(pool, row[0], credentials, settings)
                 session_data = login_user_id(pool, row[0], settings.session_ttl_minutes)
+                from .canonical_github_sync import queue_sync
+
+                with pool.connection() as conn:
+                    queue_sync(conn, row[0])
                 outcome = "signed_in"
             destination = f"{settings.frontend_origin}/?{urlencode({'github_auth': outcome})}#/github"
             install_url = app_install_url(settings.github_app_slug)
