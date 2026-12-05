@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write
 
 concurrency:
   group: backend-ec2
@@ -15,51 +16,86 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     env:
-      EC2_HOST: ${{ vars.EC2_HOST }}
-      EC2_USER: ubuntu
-      DEPLOY_PATH: /home/ubuntu/acuityflow
+      AWS_REGION: ap-southeast-2
+      AWS_ACCOUNT_ID: '945379027186'
+      ECR_REPOSITORY: acuityflow-backend
+      EC2_INSTANCE_ID: i-0918e29148aaf4ed7
 
     steps:
       - name: Check out the pushed commit
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Configure SSH
+      - name: Configure AWS credentials through GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Build and push backend image
+        id: image
+        run: |
+          set -euo pipefail
+          registry="${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+          image="${registry}/${ECR_REPOSITORY}"
+          tag="${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          aws ecr get-login-password --region "$AWS_REGION" |
+            docker login --username AWS --password-stdin "$registry"
+          docker build --tag "${image}:${tag}" backend
+          docker push "${image}:${tag}"
+          digest="$(aws ecr describe-images --repository-name "$ECR_REPOSITORY" \
+            --image-ids "imageTag=${tag}" \
+            --query 'imageDetails[0].imageDigest' --output text)"
+          test "$digest" != None
+          echo "uri=${image}@${digest}" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy image through Systems Manager
         env:
-          EC2_SSH_PRIVATE_KEY: ${{ secrets.EC2_SSH_PRIVATE_KEY }}
-          EC2_SSH_KNOWN_HOSTS: ${{ secrets.EC2_SSH_KNOWN_HOSTS }}
+          IMAGE_URI: ${{ steps.image.outputs.uri }}
         run: |
           set -euo pipefail
-          test -n "$EC2_HOST" || { echo 'Set the EC2_HOST repository variable'; exit 1; }
-          test -n "$EC2_SSH_PRIVATE_KEY" || { echo 'Set the EC2_SSH_PRIVATE_KEY repository secret'; exit 1; }
-          test -n "$EC2_SSH_KNOWN_HOSTS" || { echo 'Set the EC2_SSH_KNOWN_HOSTS repository secret'; exit 1; }
-          install -d -m 700 "$HOME/.ssh"
-          printf '%s\n' "$EC2_SSH_PRIVATE_KEY" > "$HOME/.ssh/acuityflow_deploy"
-          printf '%s\n' "$EC2_SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
-          chmod 600 "$HOME/.ssh/acuityflow_deploy" "$HOME/.ssh/known_hosts"
+          python3 - <<'PY'
+          import base64, io, json, os, pathlib, shlex, tarfile
 
-      - name: Sync backend code to EC2
-        run: |
-          set -euo pipefail
-          remote="${EC2_USER}@${EC2_HOST}"
-          ssh_cmd="ssh -i $HOME/.ssh/acuityflow_deploy -o StrictHostKeyChecking=yes -o BatchMode=yes"
-          ssh -i "$HOME/.ssh/acuityflow_deploy" -o StrictHostKeyChecking=yes -o BatchMode=yes \
-            "$remote" "mkdir -p '$DEPLOY_PATH/backend'"
-          rsync -az --delete \
-            --exclude='/.env' \
-            --exclude='/.venv/' \
-            --exclude='/.pytest_tmp/' \
-            --exclude='/data/runtime/' \
-            --exclude='__pycache__/' \
-            --exclude='*.pyc' \
-            --exclude='/tests/' \
-            -e "$ssh_cmd" backend/ "$remote:$DEPLOY_PATH/backend/"
-          rsync -az -e "$ssh_cmd" compose.yaml "$remote:$DEPLOY_PATH/compose.yaml"
-
-      - name: Build and restart services
-        run: |
-          set -euo pipefail
-          ssh -i "$HOME/.ssh/acuityflow_deploy" \
-            -o StrictHostKeyChecking=yes -o BatchMode=yes -o ServerAliveInterval=30 \
-            "$EC2_USER@$EC2_HOST" "bash '$DEPLOY_PATH/backend/deploy/deploy-ec2.sh'"
+          files = [
+              'compose.yaml',
+              'backend/deploy/deploy-ec2.sh',
+              'backend/deploy/init-postgres.sh',
+          ]
+          archive = io.BytesIO()
+          with tarfile.open(fileobj=archive, mode='w:gz') as tar:
+              for name in files:
+                  tar.add(name, arcname=name)
+          payload = base64.b64encode(archive.getvalue()).decode('ascii')
+          image = shlex.quote(os.environ['IMAGE_URI'])
+          remote = (
+              'set -euo pipefail; '
+              'cd /home/ubuntu/acuityflow; '
+              f'printf %s {shlex.quote(payload)} | base64 -d | tar -xz; '
+              f'bash backend/deploy/deploy-ec2.sh {image}'
+          )
+          pathlib.Path('ssm-parameters.json').write_text(json.dumps({'commands': [remote]}))
+          PY
+          command_id="$(aws ssm send-command \
+            --instance-ids "$EC2_INSTANCE_ID" \
+            --document-name AWS-RunShellScript \
+            --comment "AcuityFlow backend ${GITHUB_SHA}" \
+            --timeout-seconds 1200 \
+            --parameters file://ssm-parameters.json \
+            --query Command.CommandId --output text)"
+          echo "SSM command: $command_id"
+          status=Pending
+          for attempt in $(seq 1 120); do
+            status="$(aws ssm get-command-invocation \
+              --command-id "$command_id" --instance-id "$EC2_INSTANCE_ID" \
+              --query Status --output text 2>/dev/null || true)"
+            case "$status" in
+              Success|Failed|Cancelled|TimedOut|Cancelling) break ;;
+            esac
+            sleep 10
+          done
+          aws ssm get-command-invocation \
+            --command-id "$command_id" --instance-id "$EC2_INSTANCE_ID" \
+            --query '{Status:Status,Details:StatusDetails,Output:StandardOutputContent,Error:StandardErrorContent}'
+          test "$status" = Success || { echo "Backend deployment failed: $status" >&2; exit 1; }
