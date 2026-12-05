@@ -17,6 +17,7 @@ from pydantic import ValidationError
 
 from .config import Settings
 from .github_app_service import app_configured
+from .github_field_fingerprints import field_changed, field_hashes, same_fields
 from .github_service import _client
 from .job_queue import ClaimedJob, PermanentJobError, RetryableJobError, checkpoint_job, enqueue_job
 from .object_storage import ObjectReference, S3Storage, require_s3
@@ -466,10 +467,10 @@ def recover_outbound_item(
     conn.execute(
         """
         INSERT INTO integration.external_records (
-            connection_id,kind,external_id,parent_id,project_id,item_id,issue_number,title,state,
+            connection_id,kind,external_id,parent_id,project_id,item_id,issue_number,
             provider_updated_at,synced_at,data,agreed_data,raw_payload_key,raw_payload_version
         )
-        VALUES (%s,'issue',%s,%s,%s,%s,%s,%s,%s,%s,now(),%s,%s,%s,%s)
+        VALUES (%s,'issue',%s,%s,%s,%s,%s,%s,now(),%s,%s,%s,%s)
         """,
         (
             repository["id"],
@@ -478,15 +479,14 @@ def recover_outbound_item(
             repository["project_id"],
             item_id,
             issue.number,
-            issue.title,
-            issue.state,
             issue.updated_at,
-            Jsonb(fields),
+            Jsonb(field_hashes(fields)),
             Jsonb(fields),
             reference["key"],
             reference["version_id"],
         ),
     )
+    _refresh_canonical_issue(conn, repository, issue, item_id)
     audit_identity(
         conn,
         entity="work.work_items",
@@ -498,6 +498,23 @@ def recover_outbound_item(
         after={"issue_number": issue.number, "job_id": str(job["id"])},
     )
     return {"status": "linked", "item_id": item_id}
+
+
+def _refresh_canonical_issue(conn, repository, issue, native_item_id) -> None:
+    from .canonical_github_sync import _upsert_item, _upsert_repository
+
+    repository_id = conn.execute(
+        "SELECT external_id::bigint FROM integration.external_records WHERE id=%s",
+        (repository["repository_id"],),
+    ).fetchone()[0]
+    _upsert_repository(conn, {"id": repository_id, "fullName": repository["full_name"],
+                              "private": None, "hasIssues": None, "url": None})
+    canonical_id = _upsert_item(conn, repository_id, issue.model_dump(mode="json"), "issues")
+    conn.execute(
+        """UPDATE work.work_items SET github_item_id=%s
+           WHERE id=%s AND github_item_id IS NULL""",
+        (canonical_id, native_item_id),
+    )
 
 
 def _create_remote(pool, storage, client, path, job, connection_id, item_id, actor_id) -> None:
@@ -583,28 +600,28 @@ def _update_observation(conn, repository, binding, issue, reference, *, written=
         )
     agreed = baseline if conflicts else remote
     if (
-        remote != binding["data"]
+        not same_fields(binding["data"], remote)
         or agreed != binding["agreed_data"]
         or issue.updated_at != binding["provider_updated_at"]
         or conflicts
     ):
         conn.execute(
             """
-            UPDATE integration.external_records SET data=%s,agreed_data=%s,title=%s,state=%s,
+            UPDATE integration.external_records SET title=NULL,state=NULL,
+                data=%s,agreed_data=%s,
                 provider_updated_at=%s,synced_at=now(),raw_payload_key=%s,raw_payload_version=%s,
                 updated_at=now(),version=version+1 WHERE id=%s
             """,
             (
-                Jsonb(remote),
+                Jsonb(field_hashes(remote)),
                 Jsonb(agreed),
-                issue.title,
-                issue.state,
                 issue.updated_at,
                 reference["key"],
                 reference["version_id"],
                 binding["id"],
             ),
         )
+    _refresh_canonical_issue(conn, repository, issue, binding["item_id"])
     return not conflicts
 
 
@@ -668,7 +685,8 @@ def _sync_existing(pool, storage, client, path, job, connection_id, item_id, act
                 | {
                     key
                     for key in fields
-                    if fields[key] != current["data"].get(key) and fields[key] != desired[key]
+                    if field_changed(current["data"], key, fields[key])
+                    and fields[key] != desired[key]
                 }
             )
         if conflicts:

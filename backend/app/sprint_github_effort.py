@@ -61,9 +61,12 @@ def attach_github_facts(conn, project_id, items):
     records = rows(
         conn,
         """
-        SELECT DISTINCT ON (r.item_id) r.item_id,r.title,r.issue_number,r.provider_updated_at,r.sprint_facts,
+        SELECT DISTINCT ON (r.item_id) r.item_id,coalesce(g.title,r.title) AS title,
+            r.issue_number,r.provider_updated_at,r.sprint_facts,
             r.connection_id,repo.title AS repository
         FROM integration.external_records r
+        LEFT JOIN work.work_items w ON w.id=r.item_id
+        LEFT JOIN integration.github_items g ON g.id=w.github_item_id
         LEFT JOIN integration.external_records repo ON repo.id=r.parent_id AND repo.kind='repository'
         WHERE r.project_id=%s AND r.kind='issue' AND r.item_id=ANY(%s)
         ORDER BY r.item_id,r.provider_updated_at DESC NULLS LAST,r.id

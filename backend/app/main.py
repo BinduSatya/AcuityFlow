@@ -644,6 +644,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(chat_router(config))
     if config.database_url:
         from . import (  # noqa: F401
+            relational_org_management,
             relational_sprint_operations,
             relational_team_operations,
             sprint_progress,
@@ -677,7 +678,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.include_router(native_github_poll_router(config))
         app.include_router(native_github_outbound_router(config))
         app.include_router(native_github_user_router(config))
-        app.include_router(canonical_github_sync_router())
+        app.include_router(canonical_github_sync_router(config))
         app.include_router(native_notifications_router)
         app.include_router(native_reporting_router)
     failed_logins: dict[tuple[str, str], list[float]] = {}

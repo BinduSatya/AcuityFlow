@@ -46,6 +46,24 @@ def calendar_data(conn, project):
     """,
         (f"sprint-calendar:{project['id']}",),
     )
+    company = rows(
+        conn,
+        """SELECT config FROM ops.settings WHERE kind='company' AND state='active'
+           AND organisation_id=%s AND setting_key=%s
+           ORDER BY config->>'effective_date' DESC,revision DESC""",
+        (project["organisation_id"], f"defaults:{project['organisation_id']}"),
+    )
+    versions.extend(
+        {
+            "setting_key": "company-settings",
+            "config": {
+                "effective_date": entry["config"]["effective_date"],
+                "weekdays": entry["config"]["weekdays"],
+                "daily_minutes": entry["config"]["working_minutes_per_day"],
+            },
+        }
+        for entry in company
+    )
     return linked["config"] if linked else {}, versions
 
 
@@ -55,9 +73,10 @@ def rules_for(calendar, day):
     for version in versions:
         if version["config"]["effective_date"] <= day.isoformat():
             effective.setdefault(version["setting_key"], version["config"])
+    company_defaults = effective.pop("company-settings", {})
     company = effective.pop("sprint-calendar:company", {})
     project = next(iter(effective.values()), {})
-    return DEFAULT | company | linked | project
+    return DEFAULT | company_defaults | company | linked | project
 
 
 def schedule(conn, project, start, end):

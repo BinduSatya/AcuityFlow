@@ -3,7 +3,7 @@
 from uuid import uuid4
 
 import pytest
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app import github_user_service, relational_github_user
@@ -69,13 +69,17 @@ def test_setup_url_reports_pending_organization_approval():
     )
 
 
-@pytest.mark.parametrize(("kind", "qualifier"), [("issues", "issue"), ("pulls", "pull-request")])
-def test_personal_work_uses_the_linked_token_and_filters_to_installed_repos(
-    monkeypatch, kind, qualifier
-):
+@pytest.mark.parametrize("kind", ["issues", "pulls"])
+def test_personal_work_reads_canonical_cache_for_installed_repos(monkeypatch, kind):
     client = _client()
     actor = NativeActor(uuid4(), "user@example.test", "User", (), ())
-    pool = object()
+    from contextlib import nullcontext
+
+    class Pool:
+        def connection(self):
+            return nullcontext(self)
+
+    pool = Pool()
     client.app.dependency_overrides[native_actor] = lambda: actor
     client.app.dependency_overrides[native_pool] = lambda: pool
 
@@ -91,27 +95,21 @@ def test_personal_work_uses_the_linked_token_and_filters_to_installed_repos(
             return {"installations": [{"id": 42}]}
         if path == "/user/installations/42/repositories":
             return {"repositories": [{"id": 7, "full_name": "Owner/Repo"}]}
-        assert path == "/search/issues"
-        assert params["q"] == f"is:{qualifier} (author:@me OR assignee:@me)"
-        assert params["advanced_search"] == "true"
-        assert params["page"] == 2
-        return {
-            "total_count": 201,
-            "items": [
-                {"id": 12, "repository_url": "https://api.github.com/repos/other/repo"},
-                {
-                    "id": 13,
-                    "number": 3,
-                    "title": "My work",
-                    "state": "open",
-                    "html_url": "https://github.com/owner/repo/issues/3",
-                    "repository_url": "https://api.github.com/repos/owner/repo",
-                },
-            ],
-        }
+        raise AssertionError("Personal work must read the canonical cache")
+
+    def cached(conn, user_id, repository_ids, actual_kind, page):
+        assert conn is pool
+        assert user_id == actor.user_id
+        assert repository_ids == [7]
+        assert (actual_kind, page) == (kind, 2)
+        return {"items": [{"id": 13, "number": 3, "title": "My work",
+                           "state": "open", "url": "https://github.com/Owner/Repo/issues/3",
+                           "repository": "Owner/Repo"}],
+                "hasMore": False, "incomplete": False}
 
     monkeypatch.setattr(relational_github_user, "_token", token)
     monkeypatch.setattr(github_user_service, "github_request", request)
+    monkeypatch.setattr(relational_github_user.cached_github, "personal_work", cached)
     response = client.get(f"/api/v2/github/my-work/{kind}?page=2")
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
@@ -122,11 +120,11 @@ def test_personal_work_uses_the_linked_token_and_filters_to_installed_repos(
                 "number": 3,
                 "title": "My work",
                 "state": "open",
-                "url": "https://github.com/owner/repo/issues/3",
+                "url": "https://github.com/Owner/Repo/issues/3",
                 "repository": "Owner/Repo",
             }
         ],
-        "hasMore": True,
+        "hasMore": False,
         "incomplete": False,
     }
 
@@ -135,7 +133,14 @@ def test_repository_work_loads_issues_and_pulls_across_installations(monkeypatch
     client = _client()
     actor = NativeActor(uuid4(), "user@example.test", "User", (), ())
     client.app.dependency_overrides[native_actor] = lambda: actor
-    client.app.dependency_overrides[native_pool] = object
+    from contextlib import nullcontext
+
+    class Pool:
+        def connection(self):
+            return nullcontext(self)
+
+    pool = Pool()
+    client.app.dependency_overrides[native_pool] = lambda: pool
     monkeypatch.setattr(relational_github_user, "_token", lambda *_: "linked-token")
 
     def request(token, method, path, *, params):
@@ -147,17 +152,19 @@ def test_repository_work_loads_issues_and_pulls_across_installations(monkeypatch
             return {"repositories": [{"id": 7, "full_name": "personal/repo"}]}
         if path == "/user/installations/2/repositories":
             return {"repositories": [{"id": 8, "full_name": "org/private", "private": True}]}
-        assert params == {"state": "all", "per_page": 30, "page": 1}
-        issue = {"number": 3, "title": "Teammate issue", "html_url": "https://github.example/issue"}
-        pull = {"number": 4, "title": "Teammate PR", "html_url": "https://github.example/pull"}
-        if path == "/repos/personal/repo/issues":
-            return [issue, {**pull, "pull_request": {}}]
-        if path in {"/repos/personal/repo/pulls", "/repos/org/private/pulls"}:
-            return [pull]
-        assert path == "/repos/org/private/issues"
-        raise HTTPException(403, "Issues permission required")
+        raise AssertionError("Repository previews must read the canonical cache")
+
+    def cached(conn, repos):
+        assert conn is pool
+        assert [repo["id"] for repo in repos] == [7, 8]
+        return [{"id": repo["id"], "name": repo["fullName"],
+                 "issues": {"items": [{"title": "Teammate issue"}] if repo["id"] == 7 else [],
+                            "error": None},
+                 "pulls": {"items": [{"title": "Teammate PR"}], "error": None}}
+                for repo in repos]
 
     monkeypatch.setattr(github_user_service, "github_request", request)
+    monkeypatch.setattr(relational_github_user.cached_github, "repository_previews", cached)
     response = client.get(
         "/api/v2/github/repository-work?repository_id=7&repository_id=8&repository_id=9"
     )
@@ -168,5 +175,5 @@ def test_repository_work_loads_issues_and_pulls_across_installations(monkeypatch
     assert [item["title"] for item in personal["issues"]["items"]] == ["Teammate issue"]
     assert [item["title"] for item in personal["pulls"]["items"]] == ["Teammate PR"]
     assert organisation["name"] == "org/private"
-    assert organisation["issues"] == {"items": [], "error": "Issues permission required"}
+    assert organisation["issues"] == {"items": [], "error": None}
     assert [item["title"] for item in organisation["pulls"]["items"]] == ["Teammate PR"]

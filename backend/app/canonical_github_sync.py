@@ -52,7 +52,9 @@ def queue_after_write(pool: ConnectionPool, user_id: UUID, repository_id: int,
 
 def queue_sync(conn, user_id: UUID, *, repository_id: int | None = None,
                data_type: str = "all", number: int | None = None,
-               parent_id: UUID | None = None) -> dict | None:
+               parent_id: UUID | None = None, project_id: str | None = None,
+               project_item_id: str | None = None,
+               review_id: int | None = None) -> dict | None:
     """Queue once per active scope; safe to call during login."""
     authorized = conn.execute(
         "SELECT 1 FROM integration.github_users WHERE user_id=%s AND access_token IS NOT NULL",
@@ -66,17 +68,31 @@ def queue_sync(conn, user_id: UUID, *, repository_id: int | None = None,
         raise ValueError("Invalid GitHub repository")
     if number is not None and number <= 0:
         raise ValueError("Invalid GitHub item")
+    if project_id is not None and not re.fullmatch(r"[A-Za-z0-9_=-]{1,256}", project_id):
+        raise ValueError("Invalid GitHub project")
+    if project_item_id is not None and not re.fullmatch(r"[A-Za-z0-9_=-]{1,256}", project_item_id):
+        raise ValueError("Invalid GitHub project item")
+    if (project_id or project_item_id) and data_type != "projects":
+        raise ValueError("Project scope requires projects data")
+    if project_item_id and not project_id:
+        raise ValueError("Project item requires its project")
+    if review_id is not None and (review_id <= 0 or data_type != "reviews" or not number):
+        raise ValueError("Invalid GitHub review")
     # Serialize the active-run check across API replicas. Jobs remain the durable source.
-    conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"github:{user_id}:{repository_id}:{data_type}:{number}",))
+    conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"github:{user_id}:{repository_id}:{data_type}:{number}:{project_id}:{project_item_id}:{review_id}",))
     active = conn.execute(
         """SELECT id, state FROM ops.jobs WHERE kind='scheduled'
            AND payload->>'task'=%s AND payload->>'user_id'=%s
            AND payload->>'repository_id' IS NOT DISTINCT FROM %s
            AND payload->>'data_type'=%s
            AND payload->>'number' IS NOT DISTINCT FROM %s
+           AND payload->>'project_id' IS NOT DISTINCT FROM %s
+           AND payload->>'project_item_id' IS NOT DISTINCT FROM %s
+           AND payload->>'review_id' IS NOT DISTINCT FROM %s
            AND state IN ('pending','running') ORDER BY created_at DESC LIMIT 1""",
         (TASK, str(user_id), str(repository_id) if repository_id else None,
-         data_type, str(number) if number else None),
+         data_type, str(number) if number else None, project_id, project_item_id,
+         str(review_id) if review_id else None),
     ).fetchone()
     if active:
         return {"run_id": active[0], "state": active[1], "queued": False}
@@ -84,7 +100,9 @@ def queue_sync(conn, user_id: UUID, *, repository_id: int | None = None,
         conn, kind="scheduled", dedupe_key=f"github-sync:{uuid4()}", parent_id=parent_id,
         payload={"task": TASK, "user_id": str(user_id),
                  "repository_id": str(repository_id) if repository_id else None,
-                 "data_type": data_type, "number": number},
+                 "data_type": data_type, "number": number,
+                 "project_id": project_id, "project_item_id": project_item_id,
+                 "review_id": review_id},
     )
     return {"run_id": receipt.id, "state": receipt.state, "queued": True}
 
@@ -95,7 +113,12 @@ def _upsert_repository(conn, repo: dict) -> None:
             (github_id,full_name,owner_login,private,has_issues,html_url,synced_at)
            VALUES (%s,%s,%s,coalesce(%s,false),coalesce(%s,true),%s,now())
            ON CONFLICT (github_id) DO UPDATE SET
-             full_name=excluded.full_name,owner_login=excluded.owner_login,
+             full_name=CASE WHEN %s::boolean IS NULL AND %s::boolean IS NULL
+                            THEN integration.github_repositories.full_name
+                            ELSE excluded.full_name END,
+             owner_login=CASE WHEN %s::boolean IS NULL AND %s::boolean IS NULL
+                              THEN integration.github_repositories.owner_login
+                              ELSE excluded.owner_login END,
              private=CASE WHEN %s::boolean IS NULL THEN integration.github_repositories.private
                           ELSE excluded.private END,
              has_issues=CASE WHEN %s::boolean IS NULL THEN integration.github_repositories.has_issues
@@ -104,6 +127,8 @@ def _upsert_repository(conn, repo: dict) -> None:
              synced_at=now()""",
         (repo["id"], repo["fullName"], repo["fullName"].split("/", 1)[0],
          repo["private"], repo["hasIssues"], repo["url"],
+         repo["private"], repo["hasIssues"],
+         repo["private"], repo["hasIssues"],
          repo["private"], repo["hasIssues"]),
     )
 
@@ -177,13 +202,18 @@ def _upsert_item(conn, repository_id: int, item: dict, kind: str):
                                        integration.github_items.author_github_id),
              provider_updated_at=greatest(excluded.provider_updated_at,
                                          integration.github_items.provider_updated_at),
-             data=integration.github_items.data || excluded.data,
+             data=CASE WHEN excluded.provider_updated_at >= integration.github_items.provider_updated_at
+                        OR integration.github_items.provider_updated_at IS NULL
+                       THEN integration.github_items.data || excluded.data
+                       ELSE integration.github_items.data END,
              synced_at=now(),deleted_at=NULL""",
         (repository_id, number, "pull_request" if is_pull else "issue",
          item_id if kind == "issues" else None, item_id if kind == "pulls" else None,
          item.get("title") or f"#{number}", item.get("body"), item.get("state") or "open",
          (item.get("user") or {}).get("id"), updated,
-         _parse_time(item.get("created_at")), Jsonb(item)),
+         _parse_time(item.get("created_at")),
+         Jsonb({key: value for key, value in item.items()
+                if key not in {"id", "number", "title", "body", "state"}})),
     )
     canonical_id = conn.execute(
         "SELECT id FROM integration.github_items WHERE repository_id=%s AND number=%s",
@@ -237,7 +267,9 @@ def _upsert_comment(conn, repository_id: int, comment: dict, kind: str):
         (parent[0], comment["id"], kind, comment.get("pull_request_review_id"),
          (comment.get("user") or {}).get("id"), (comment.get("user") or {}).get("login"),
          comment.get("body") or "", _parse_time(comment.get("created_at")),
-         _parse_time(comment.get("updated_at")), Jsonb(comment)),
+         _parse_time(comment.get("updated_at")),
+         Jsonb({key: value for key, value in comment.items()
+                if key not in {"id", "body"}})),
     )
     return True
 
@@ -260,6 +292,48 @@ def _store_comment(conn, client, repository_id: int, full_name: str,
     _upsert_item(conn, repository_id, parent, parent_kind)
     if not _upsert_comment(conn, repository_id, comment, kind):
         raise PermanentJobError("GITHUB_COMMENT_PARENT_MISSING")
+
+
+def _upsert_review(conn, item_id, review: dict) -> None:
+    if type(review.get("id")) is not int or review["id"] <= 0:
+        raise PermanentJobError("GITHUB_REVIEW_INVALID")
+    conn.execute(
+        """INSERT INTO integration.github_reviews
+           (github_id,item_id,reviewer_github_id,reviewer_login,state,body,
+            submitted_at,provider_updated_at,data)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
+           ON CONFLICT (github_id) DO UPDATE SET
+             item_id=excluded.item_id,state=excluded.state,body=excluded.body,
+             reviewer_github_id=excluded.reviewer_github_id,
+             reviewer_login=excluded.reviewer_login,
+             provider_updated_at=excluded.provider_updated_at,
+             data=excluded.data,synced_at=now(),deleted_at=NULL""",
+        (review["id"], item_id, (review.get("user") or {}).get("id"),
+         (review.get("user") or {}).get("login"), review.get("state") or "PENDING",
+         review.get("body"), _parse_time(review.get("submitted_at")),
+         _parse_time(review.get("submitted_at")),
+         Jsonb({key: value for key, value in review.items()
+                if key not in {"id", "body", "state"}})),
+    )
+
+
+def _sync_pull_reviews(pool, client, repository_id: int, full_name: str,
+                       pull: dict, review_id: int | None = None) -> set[int]:
+    found: set[int] = set()
+    for review_page in range(1, 1001):
+        reviews, more = _page(
+            client, f"/repos/{full_name}/pulls/{pull['number']}/reviews",
+            {"per_page": 100, "page": review_page},
+        )
+        with pool.connection() as conn:
+            item_id = _upsert_item(conn, repository_id, pull, "pulls")
+            for review in reviews:
+                if review_id is None or review.get("id") == review_id:
+                    _upsert_review(conn, item_id, review)
+                    found.add(review["id"])
+        if not more or (review_id is not None and found):
+            return found
+    raise PermanentJobError("GITHUB_REVIEWS_PAGE_LIMIT")
 
 
 def _client(token):
@@ -307,6 +381,7 @@ query($login:String!,$cursor:String) {
   }
 }
 """
+PROJECT_ACCESS_QUERY = "query($id:ID!){node(id:$id){id}}"
 USER_PROJECTS_QUERY = PROJECTS_QUERY.replace("organization(login:$login)", "user(login:$login)")
 PROJECT_ITEMS_QUERY = """
 query($id:ID!,$cursor:String) {
@@ -339,7 +414,8 @@ query($id:ID!,$cursor:String) {
 """
 
 
-def _sync_projects(pool, user_id: UUID, token: str) -> None:
+def _sync_projects(pool, user_id: UUID, token: str, *, target_project: str | None = None,
+                   target_item: str | None = None) -> None:
     with pool.connection() as conn:
         login = conn.execute("SELECT login FROM integration.github_users WHERE user_id=%s",
                              (user_id,)).fetchone()[0]
@@ -350,6 +426,7 @@ def _sync_projects(pool, user_id: UUID, token: str) -> None:
         )}
     owners.add(login)
     found: set[str] = set()
+    item_found = False
     with _client(token) as client:
         for owner in sorted(owners):
             cursor = None
@@ -364,6 +441,8 @@ def _sync_projects(pool, user_id: UUID, token: str) -> None:
                         continue
                     project_id = project["id"]
                     found.add(project_id)
+                    if target_project and project_id != target_project:
+                        continue
                     with pool.connection() as conn:
                         conn.execute(
                             """INSERT INTO integration.github_projects
@@ -373,7 +452,9 @@ def _sync_projects(pool, user_id: UUID, token: str) -> None:
                                  title=excluded.title,provider_updated_at=excluded.provider_updated_at,
                                  synced_at=now(),data=excluded.data""",
                             (project_id, owner, project.get("title") or "Untitled project",
-                             _parse_time(project.get("updatedAt")), Jsonb(project)),
+                             _parse_time(project.get("updatedAt")),
+                             Jsonb({key: value for key, value in project.items()
+                                    if key not in {"id", "title"}})),
                         )
                         conn.execute(
                             """INSERT INTO integration.github_project_access
@@ -384,6 +465,7 @@ def _sync_projects(pool, user_id: UUID, token: str) -> None:
                             (user_id, project_id),
                         )
                     item_cursor = None
+                    seen_project_items: set[str] = set()
                     for _ in range(1000):
                         result = _graphql(client, PROJECT_ITEMS_QUERY,
                                           {"id": project_id, "cursor": item_cursor})
@@ -394,6 +476,10 @@ def _sync_projects(pool, user_id: UUID, token: str) -> None:
                             for entry in items.get("nodes") or []:
                                 if not entry or not entry.get("id"):
                                     continue
+                                if target_item and entry["id"] != target_item:
+                                    continue
+                                item_found = True
+                                seen_project_items.add(entry["id"])
                                 content = entry.get("content") or {}
                                 repo_id = (content.get("repository") or {}).get("databaseId")
                                 number = content.get("number")
@@ -418,7 +504,7 @@ def _sync_projects(pool, user_id: UUID, token: str) -> None:
                                        ON CONFLICT (node_id) DO UPDATE SET
                                          item_id=excluded.item_id,title=excluded.title,
                                          provider_updated_at=excluded.provider_updated_at,
-                                         synced_at=now(),data=excluded.data""",
+                                         synced_at=now(),data=excluded.data,deleted_at=NULL""",
                                     (entry["id"], project_id, linked[0] if linked else None,
                                      content.get("title") if content.get("__typename") == "DraftIssue" else None,
                                      _parse_time(entry.get("updatedAt")), Jsonb(item_data)),
@@ -431,6 +517,14 @@ def _sync_projects(pool, user_id: UUID, token: str) -> None:
                             raise PermanentJobError("GITHUB_PROJECTS_INVALID")
                     else:
                         raise PermanentJobError("GITHUB_PROJECTS_PAGE_LIMIT")
+                    if target_item is None:
+                        with pool.connection() as conn:
+                            conn.execute(
+                                """UPDATE integration.github_project_items SET deleted_at=now()
+                                   WHERE project_node_id=%s AND deleted_at IS NULL
+                                     AND NOT (node_id=ANY(%s::text[]))""",
+                                (project_id, list(seen_project_items)),
+                            )
                 page_info = connection.get("pageInfo") or {}
                 if not page_info.get("hasNextPage"):
                     break
@@ -439,6 +533,10 @@ def _sync_projects(pool, user_id: UUID, token: str) -> None:
                     raise PermanentJobError("GITHUB_PROJECTS_INVALID")
             else:
                 raise PermanentJobError("GITHUB_PROJECTS_PAGE_LIMIT")
+    if target_project and target_project not in found:
+        raise PermanentJobError("GITHUB_PROJECT_UNAVAILABLE")
+    if target_item and not item_found:
+        raise PermanentJobError("GITHUB_PROJECT_ITEM_UNAVAILABLE")
     with pool.connection() as conn:
         conn.execute(
             """UPDATE integration.github_project_access SET active=false,verified_at=now()
@@ -447,7 +545,8 @@ def _sync_projects(pool, user_id: UUID, token: str) -> None:
         )
 
 
-def _sync_repository(pool, user_id, repository_id, data_type, number, token):
+def _sync_repository(pool, user_id, repository_id, data_type, number, token,
+                     review_id=None):
     with pool.connection() as conn:
         row = conn.execute(
             """SELECT r.full_name,s.cursor_at,s.last_full_at FROM integration.github_repositories r
@@ -465,14 +564,16 @@ def _sync_repository(pool, user_id, repository_id, data_type, number, token):
         return
     started = datetime.now(UTC)
     full_scan = not last_full or last_full <= started - timedelta(days=7)
+    seen: set[int] = set()
     since = (cursor - OVERLAP).isoformat().replace("+00:00", "Z") if cursor and not full_scan else None
     if number:
-        if data_type not in {"issues", "pulls", "comments", "review_comments"}:
+        if data_type not in {"issues", "pulls", "comments", "review_comments", "reviews"}:
             raise PermanentJobError("GITHUB_ITEM_SCOPE_INVALID")
         path = f"/repos/{full_name}/" + {
             "issues": f"issues/{number}", "pulls": f"pulls/{number}",
             "comments": f"issues/comments/{number}",
             "review_comments": f"pulls/comments/{number}",
+            "reviews": f"pulls/{number}",
         }[data_type]
     else:
         path = f"/repos/{full_name}/" + {
@@ -485,6 +586,12 @@ def _sync_repository(pool, user_id, repository_id, data_type, number, token):
             raise PermanentJobError("GITHUB_REPOSITORY_CHANGED")
         if number:
             raw, _ = _download(client, path)
+            if data_type == "reviews":
+                pull = json.loads(raw)
+                if (not _sync_pull_reviews(pool, client, repository_id, full_name,
+                                           pull, review_id) and review_id is not None):
+                    raise PermanentJobError("GITHUB_REVIEW_UNAVAILABLE")
+                return
             with pool.connection() as conn:
                 record = json.loads(raw)
                 if data_type in {"issues", "pulls"}:
@@ -511,45 +618,52 @@ def _sync_repository(pool, user_id, repository_id, data_type, number, token):
                 if data_type in {"issues", "pulls"}:
                     for record in records:
                         _upsert_item(conn, repository_id, record, data_type)
+                        seen.add(record["number"])
                 elif data_type in {"comments", "review_comments"}:
                     for record in records:
                         _store_comment(conn, client, repository_id, full_name, record,
                                        "conversation" if data_type == "comments" else "review")
+                        seen.add(record["id"])
             if data_type == "reviews":
                 for pull in records:
                     pull_number = pull.get("number")
                     if type(pull_number) is not int:
                         continue
-                    review_page = 1
-                    while review_page <= 1000:
-                        reviews, review_more = _page(
-                            client, f"/repos/{full_name}/pulls/{pull_number}/reviews",
-                            {"per_page": 100, "page": review_page},
-                        )
-                        with pool.connection() as conn:
-                            item_id = _upsert_item(conn, repository_id, pull, "pulls")
-                            for review in reviews:
-                                conn.execute(
-                                    """INSERT INTO integration.github_reviews
-                                       (github_id,item_id,reviewer_github_id,reviewer_login,state,body,
-                                        submitted_at,provider_updated_at,data)
-                                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
-                                       ON CONFLICT (github_id) DO UPDATE SET
-                                         state=excluded.state,body=excluded.body,
-                                         provider_updated_at=excluded.provider_updated_at,
-                                         data=excluded.data,synced_at=now()""",
-                                    (review["id"], item_id, (review.get("user") or {}).get("id"),
-                                     (review.get("user") or {}).get("login"), review.get("state") or "PENDING",
-                                     review.get("body"), _parse_time(review.get("submitted_at")),
-                                     _parse_time(review.get("submitted_at")), Jsonb(review)),
-                                )
-                        if not review_more:
-                            break
-                        review_page += 1
+                    seen.update(_sync_pull_reviews(pool, client, repository_id, full_name, pull))
             if not more or (data_type in {"pulls", "reviews"} and cursor and not full_scan and records and
                             all((_parse_time(record.get("updated_at")) or started) < cursor - OVERLAP
                                 for record in records)):
                 with pool.connection() as conn:
+                    if full_scan:
+                        if data_type in {"issues", "pulls"}:
+                            conn.execute(
+                                """UPDATE integration.github_items SET deleted_at=now()
+                                   WHERE repository_id=%s AND kind=%s AND deleted_at IS NULL
+                                     AND NOT (number=ANY(%s::bigint[]))""",
+                                (repository_id,
+                                 "issue" if data_type == "issues" else "pull_request",
+                                 list(seen)),
+                            )
+                        elif data_type in {"comments", "review_comments"}:
+                            conn.execute(
+                                """UPDATE integration.github_comments c SET deleted_at=now()
+                                   FROM integration.github_items i
+                                   WHERE c.item_id=i.id AND i.repository_id=%s
+                                     AND c.kind=%s AND c.deleted_at IS NULL
+                                     AND NOT (c.github_id=ANY(%s::bigint[]))""",
+                                (repository_id,
+                                 "conversation" if data_type == "comments" else "review",
+                                 list(seen)),
+                            )
+                        else:
+                            conn.execute(
+                                """UPDATE integration.github_reviews v SET deleted_at=now()
+                                   FROM integration.github_items i
+                                   WHERE v.item_id=i.id AND i.repository_id=%s
+                                     AND v.deleted_at IS NULL
+                                     AND NOT (v.github_id=ANY(%s::bigint[]))""",
+                                (repository_id, list(seen)),
+                            )
                     state_id, _ = _scope(conn, repository_id, data_type)
                     conn.execute(
                         """UPDATE integration.github_sync_state SET
@@ -578,7 +692,9 @@ def run_sync(pool: ConnectionPool, settings: Settings, job: ClaimedJob) -> None:
     try:
         token = _token(pool, user_id, settings)
         if data_type == "projects" and repository_id is None:
-            _sync_projects(pool, user_id, token)
+            _sync_projects(pool, user_id, token,
+                           target_project=payload.get("project_id"),
+                           target_item=payload.get("project_item_id"))
             return
         if repository_id is None:
             repositories = _discover(pool, user_id, token)
@@ -613,15 +729,31 @@ def run_sync(pool: ConnectionPool, settings: Settings, job: ClaimedJob) -> None:
                     queue_sync(conn, user_id, repository_id=repository_id,
                                data_type=kind, parent_id=job.id)
             return
-        _sync_repository(pool, user_id, repository_id, data_type, number, token)
+        _sync_repository(pool, user_id, repository_id, data_type, number, token,
+                         payload.get("review_id"))
     except HTTPException as exc:
         if exc.status_code in {401, 403}:
             raise PermanentJobError("GITHUB_AUTHORIZATION_UNAVAILABLE") from exc
         raise RetryableJobError() from exc
 
 
-def router() -> APIRouter:
+def router(settings: Settings | None = None) -> APIRouter:
+    settings = settings or Settings()
     result = APIRouter(prefix="/api/v2/github", tags=["Canonical GitHub sync"])
+
+    def verified_project_ids(pool: ConnectionPool, user_id: UUID,
+                             project_ids: list[str]) -> set[str]:
+        token = _token(pool, user_id, settings)
+        verified = set()
+        try:
+            with _client(token) as client:
+                for project_id in project_ids:
+                    data = _graphql(client, PROJECT_ACCESS_QUERY, {"id": project_id})
+                    if (data.get("node") or {}).get("id") == project_id:
+                        verified.add(project_id)
+        except (PermanentJobError, RetryableJobError) as exc:
+            raise HTTPException(503, "GitHub project access cannot be verified") from exc
+        return verified
 
     @result.post("/sync", status_code=202)
     def sync_all(actor: NativeActor = ACTOR_DEP, pool: ConnectionPool = POOL_DEP):
@@ -643,6 +775,71 @@ def router() -> APIRouter:
         with pool.connection() as conn:
             return queue_sync(conn, actor.user_id, data_type="projects")
 
+    @result.get("/projects")
+    def list_projects(actor: NativeActor = ACTOR_DEP,
+                      pool: ConnectionPool = POOL_DEP):
+        with pool.connection() as conn:
+            projects = conn.execute(
+                """SELECT p.node_id,p.title,p.owner_login,p.synced_at
+                   FROM integration.github_projects p
+                   JOIN integration.github_project_access a
+                     ON a.project_node_id=p.node_id
+                   WHERE a.user_id=%s AND a.active
+                   ORDER BY p.title,p.node_id""", (actor.user_id,)
+            ).fetchall()
+        visible = verified_project_ids(pool, actor.user_id,
+                                       [record[0] for record in projects])
+        return [{"id": node_id, "title": title, "owner": owner,
+                 "synced_at": synced_at} for node_id, title, owner, synced_at in projects
+                if node_id in visible]
+
+    @result.get("/projects/{project_id}/items")
+    def list_project_items(project_id: str, page: int = Query(1, ge=1, le=1000),
+                           actor: NativeActor = ACTOR_DEP,
+                           pool: ConnectionPool = POOL_DEP):
+        with pool.connection() as conn:
+            access = conn.execute(
+                """SELECT 1 FROM integration.github_project_access
+                   WHERE user_id=%s AND project_node_id=%s AND active""",
+                (actor.user_id, project_id),
+            ).fetchone()
+            if not access:
+                raise HTTPException(404, "GitHub project not available")
+        if project_id not in verified_project_ids(pool, actor.user_id, [project_id]):
+            raise HTTPException(404, "GitHub project not available")
+        with pool.connection() as conn:
+            records = conn.execute(
+                """SELECT pi.node_id,coalesce(i.title,pi.title,'Untitled item'),
+                          pi.data->>'contentType',pi.synced_at
+                   FROM integration.github_project_items pi
+                   LEFT JOIN integration.github_items i ON i.id=pi.item_id
+                   WHERE pi.project_node_id=%s AND pi.deleted_at IS NULL
+                   ORDER BY pi.node_id LIMIT 100 OFFSET %s""",
+                (project_id, (page - 1) * 100),
+            ).fetchall()
+            return [{"id": node_id, "title": title, "kind": kind,
+                     "synced_at": synced_at} for node_id, title, kind, synced_at in records]
+
+    @result.post("/projects/{project_id}/sync", status_code=202)
+    def sync_one_project(project_id: str, actor: NativeActor = ACTOR_DEP,
+                         pool: ConnectionPool = POOL_DEP):
+        if not re.fullmatch(r"[A-Za-z0-9_=-]{1,256}", project_id):
+            raise HTTPException(422, "Invalid GitHub project")
+        with pool.connection() as conn:
+            return queue_sync(conn, actor.user_id, data_type="projects",
+                              project_id=project_id)
+
+    @result.post("/projects/{project_id}/items/{item_id}/sync", status_code=202)
+    def sync_project_item(project_id: str, item_id: str,
+                          actor: NativeActor = ACTOR_DEP,
+                          pool: ConnectionPool = POOL_DEP):
+        if not all(re.fullmatch(r"[A-Za-z0-9_=-]{1,256}", value)
+                   for value in (project_id, item_id)):
+            raise HTTPException(422, "Invalid GitHub project item")
+        with pool.connection() as conn:
+            return queue_sync(conn, actor.user_id, data_type="projects",
+                              project_id=project_id, project_item_id=item_id)
+
     @result.post("/repositories/{repository_id}/{kind}/{number}/sync", status_code=202)
     def sync_item(repository_id: int, kind: str, number: int,
                   actor: NativeActor = ACTOR_DEP,
@@ -661,6 +858,17 @@ def router() -> APIRouter:
         with pool.connection() as conn:
             return queue_sync(conn, actor.user_id, repository_id=repository_id,
                               data_type=kind, number=comment_id)
+
+    @result.post("/repositories/{repository_id}/pulls/{number}/reviews/{review_id}/sync",
+                 status_code=202)
+    def sync_review(repository_id: int, number: int, review_id: int,
+                    actor: NativeActor = ACTOR_DEP,
+                    pool: ConnectionPool = POOL_DEP):
+        if number <= 0 or review_id <= 0:
+            raise HTTPException(422, "Invalid GitHub review")
+        with pool.connection() as conn:
+            return queue_sync(conn, actor.user_id, repository_id=repository_id,
+                              data_type="reviews", number=number, review_id=review_id)
 
     @result.get("/sync/{run_id}")
     def status(run_id: UUID, actor: NativeActor = ACTOR_DEP,

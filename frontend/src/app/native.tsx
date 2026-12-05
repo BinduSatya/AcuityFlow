@@ -8,7 +8,7 @@ import { ApiError, api, list } from '../api/client';
 
 export type Actor = { userId: string; name: string; email: string; roles: string[]; permissions: string[] };
 export type User = { userId: string; name: string; email: string | null; employeeNo: string; status: string; version: number };
-export type Project = { id: string; code: string; name: string; status: string; timezone: string; department_id: string };
+export type Project = { id: string; code: string; name: string; status: string; timezone: string; department_id: string; version: number; description?: string | null; starts_on?: string | null; ends_on?: string | null };
 export type Membership = { id: string; user_id: string; display_name: string; role: string; valid_from: string; valid_to: string | null };
 export type WorkStatus = 'open' | 'in_progress' | 'blocked' | 'done' | 'cancelled';
 export type WorkItem = {
@@ -20,7 +20,7 @@ export type WorkItem = {
   remaining_minutes: number | null; assignee_ids: string[]; blocked_by_ids: string[]; allowed_statuses: WorkStatus[];
 };
 export type Sprint = { id: string; name: string; state: 'planned' | 'active' | 'closed'; version: number; start_date: string; end_date: string; capacity_rules?: { goal?: string | null } };
-export type Unit = { id: string; name: string; kind: string; code: string };
+export type Unit = { id: string; name: string; kind: string; code: string; status: string; version: number; parent_id: string | null };
 
 export function can(actor: Actor, permission: string) {
   return actor.permissions.includes(permission);

@@ -255,7 +255,6 @@ function Workspace({ actor, logout }: { actor: Actor; logout: () => Promise<void
     </div>
     <Menu anchorEl={profileAnchor} open={!!profileAnchor} onClose={() => setProfileAnchor(null)}>
       <MenuItem disabled>{actor.name}</MenuItem>
-      {can(actor, 'work.read') && <MenuItem component={Link} to="/integrations" onClick={() => setProfileAnchor(null)}>Connections</MenuItem>}
       {can(actor, 'project.manage') && <MenuItem component={Link} to="/directory" onClick={() => setProfileAnchor(null)}>Administration</MenuItem>}
       <MenuItem disableRipple sx={{ cursor: 'default' }}><TextField select size="small" label="Theme" value={colorMode} onChange={event => selectMode(event.target.value as 'system' | 'light' | 'dark')} sx={{ minWidth: 180 }}>
         <MenuItem value="system">System</MenuItem><MenuItem value="light">Light</MenuItem><MenuItem value="dark">Dark</MenuItem>

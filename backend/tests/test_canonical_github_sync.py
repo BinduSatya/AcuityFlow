@@ -69,6 +69,8 @@ def test_two_users_share_canonical_records(monkeypatch) -> None:
 
     repository_id = uuid4().int % (2**60) + 1
     users = [uuid4(), uuid4()]
+    project_node_id = f"PVT_{uuid4().hex}"
+    project_item_id = f"PVTI_{uuid4().hex}"
     repo = {"id": repository_id, "fullName": "fixture/demo", "private": True,
             "hasIssues": True, "url": "https://github.com/fixture/demo",
             "installationId": 99}
@@ -90,6 +92,11 @@ def test_two_users_share_canonical_records(monkeypatch) -> None:
                 {"id": 20002, "number": 7, "title": "PR", "body": "PR body",
                  "state": "open", "updated_at": "2026-12-06T10:00:00Z"},
             ])
+        if path == "/repos/fixture/demo/pulls/7":
+            return httpx.Response(200, json={
+                "id": 20002, "number": 7, "title": "PR", "body": "PR body",
+                "state": "open", "updated_at": "2026-12-06T10:00:00Z",
+            })
         if path == "/repos/fixture/demo/issues/comments":
             return httpx.Response(200, json=[
                 {"id": 30001, "issue_url": "https://api.github.com/repos/fixture/demo/issues/5",
@@ -119,10 +126,36 @@ def test_two_users_share_canonical_records(monkeypatch) -> None:
                            VALUES (%s,%s,'Fixture','active')""",
                         (user_id, f"github-test-{user_id}"),
                     )
+                    conn.execute(
+                        """INSERT INTO integration.github_users (user_id,github_id,login)
+                           VALUES (%s,%s,%s)""",
+                        (user_id, user_id.int % (2**60) + 1, f"tester{user_id.hex[:12]}"),
+                    )
             for user_id in users:
                 sync._discover(pool, user_id, "test-token")
                 for kind in sync.DATA_TYPES:
                     sync._sync_repository(pool, user_id, repository_id, kind, None, "test-token")
+            sync._sync_repository(pool, users[0], repository_id, "reviews", 7,
+                                  "test-token", review_id=40001)
+            def project_response(_client, query, variables):
+                if "projectsV2" in query:
+                    project = ([{"id": project_node_id, "title": "Board",
+                                 "updatedAt": "2026-12-06T10:00:00Z"}]
+                               if variables["login"] == "fixture" else [])
+                    key = "user" if "user(login:" in query else "organization"
+                    return {key: {"projectsV2": {
+                        "nodes": project, "pageInfo": {"hasNextPage": False}}}}
+                return {"node": {"items": {"nodes": [{
+                    "id": project_item_id, "updatedAt": "2026-12-06T10:00:00Z",
+                    "content": {"__typename": "Issue", "number": 5,
+                                "repository": {"databaseId": repository_id}},
+                    "fieldValues": {"nodes": []},
+                }], "pageInfo": {"hasNextPage": False}}}}
+
+            monkeypatch.setattr(sync, "_graphql", project_response)
+            sync._sync_projects(pool, users[0], "test-token",
+                                target_project=project_node_id,
+                                target_item=project_item_id)
             with sync._client("test-token") as client, pool.connection() as conn:
                 sync._store_comment(conn, client, repository_id, repo["fullName"], {
                     "id": 30011,
@@ -155,8 +188,59 @@ def test_two_users_share_canonical_records(monkeypatch) -> None:
                        WHERE i.repository_id=%s""",
                     (repository_id,),
                 ).fetchone()[0] == 1
+                assert conn.execute(
+                    """SELECT count(*) FROM integration.github_project_items
+                       WHERE node_id=%s AND item_id IS NOT NULL""",
+                    (project_item_id,),
+                ).fetchone()[0] == 1
+                conn.execute(
+                    """UPDATE integration.github_sync_state
+                       SET last_full_at=now()-interval '8 days'
+                       WHERE scope_key=%s AND data_type='issues'""",
+                    (str(repository_id),),
+                )
+
+            def empty_issues(request):
+                if request.url.path == "/repos/fixture/demo":
+                    return httpx.Response(200, json={"id": repository_id})
+                assert request.url.path == "/repos/fixture/demo/issues"
+                return httpx.Response(200, json=[])
+
+            monkeypatch.setattr(sync, "_client", lambda _token: httpx.Client(
+                base_url="https://api.github.com", transport=httpx.MockTransport(empty_issues)))
+            sync._sync_repository(pool, users[0], repository_id, "issues", None, "test-token")
+            with pool.connection() as conn:
+                assert conn.execute(
+                    """SELECT deleted_at IS NOT NULL FROM integration.github_items
+                       WHERE repository_id=%s AND number=5""",
+                    (repository_id,),
+                ).fetchone()[0]
+                assert conn.execute(
+                    """SELECT deleted_at IS NULL FROM integration.github_items
+                       WHERE repository_id=%s AND number=7""",
+                    (repository_id,),
+                ).fetchone()[0]
+                sync._upsert_repository(conn, {
+                    "id": repository_id, "fullName": "fixture/renamed",
+                    "private": True, "hasIssues": True,
+                    "url": "https://github.com/fixture/renamed",
+                })
+                sync._upsert_repository(conn, {
+                    "id": repository_id, "fullName": "fixture/demo",
+                    "private": None, "hasIssues": None, "url": None,
+                })
+                assert conn.execute(
+                    """SELECT full_name FROM integration.github_repositories
+                       WHERE github_id=%s""", (repository_id,)
+                ).fetchone()[0] == "fixture/renamed"
         finally:
             with pool.connection() as conn:
+                conn.execute("DELETE FROM integration.github_project_access WHERE project_node_id=%s",
+                             (project_node_id,))
+                conn.execute("DELETE FROM integration.github_project_items WHERE project_node_id=%s",
+                             (project_node_id,))
+                conn.execute("DELETE FROM integration.github_projects WHERE node_id=%s",
+                             (project_node_id,))
                 conn.execute("DELETE FROM integration.github_sync_state WHERE scope_key=%s",
                              (str(repository_id),))
                 conn.execute("""DELETE FROM integration.github_comments WHERE item_id IN
@@ -171,4 +255,6 @@ def test_two_users_share_canonical_records(monkeypatch) -> None:
                              (repository_id,))
                 conn.execute("DELETE FROM integration.github_repositories WHERE github_id=%s",
                              (repository_id,))
+                conn.execute("DELETE FROM integration.github_users WHERE user_id=ANY(%s::uuid[])",
+                             (users,))
                 conn.execute("DELETE FROM people.users WHERE id=ANY(%s::uuid[])", (users,))
