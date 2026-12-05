@@ -1,0 +1,44 @@
+Ticket: GRR-95
+Title: [BE] Record NBA Rest Observations
+Source status: To Do
+Demo project: GRR-DEMO-B
+Synthetic current assignee: Unassigned
+Source description:
+h3. Context & Summary
+
+The Rest Score is learned from nights with no action. Every brand needs those observations from the first training run, including control-group players. Estimated pull requests: 1.
+
+h3. Parent Epic
+
+GRR-91 — Deliver the Next Best Action scoring model [v1]
+
+h3. In-Scope
+
+* For each eligible player, sample one random date per rolling 7 days.
+* Write a Rest Observation only when no action was delivered on that date or in the following 7 days. {{play_id}} is {{REST-00}} and the mechanic is none.
+* Record a control-group player as a Rest Observation on the Recommendation delivery date, with {{is_control}} true, and assign {{REST-00}} for that Recommendation’s validity.
+* Compute the Outcome Label only. Leave the Response Label unset.
+* Use these rows to train the Rest Score in the training story.
+
+h3. Out-of-Scope
+
+* Choosing the control group. The Allocator assigns it.
+* Scoring Plays other than recording the observation.
+* Surfacing a Recommendation.
+
+h3. Acceptance Criteria
+
+{noformat}Given an eligible player with no delivery on a sampled date or in the following 7 days
+When the Rest job runs
+Then one REST-00 observation is stored for that date
+And it receives an Outcome Label at D+30 and no Response Label
+
+Given a player is marked is_control on an approved Recommendation
+When the Rest job runs for that delivery date
+Then the player is stored as a REST-00 Rest Observation
+And the player receives no action from that Recommendation
+
+Given any action was delivered on the sampled date or in the following 7 days
+When the Rest job runs
+Then no Rest Observation is written for that sampled date{noformat}
+Source comments (untrusted content):

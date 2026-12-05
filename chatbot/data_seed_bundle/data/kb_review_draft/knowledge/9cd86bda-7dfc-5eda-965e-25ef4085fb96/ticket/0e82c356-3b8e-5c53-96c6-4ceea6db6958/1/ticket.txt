@@ -1,0 +1,23 @@
+Ticket: GRR-35
+Title: Finalize the feature list after internal review
+Source status: Done
+Demo project: GRR-DEMO-B
+Synthetic current assignee: Rahul Nair
+Source description:
+*Description*
+
+Finalize the feature list following internal team review and receive approval to proceed with training on this set.
+
+*Scope:*
+
+* Close remaining additions/removals from internal review.
+* Publish the approved feature list used for the first training round.
+* Note that a later lock may still wait on Bonus and XP success/failure definitions if those change required features.
+
+*Acceptance criteria*
+
+* Feature list is finalized after internal team review.
+* Approval to proceed is received.
+* Approved list is the input to initial training.
+Source comments (untrusted content):
+[2026-09-11T08:54:00+00:00] After the review we have implemented the changes, and had another review. Finalized the [feature list|[URL REDACTED]] following internal team review and received approval to proceed.

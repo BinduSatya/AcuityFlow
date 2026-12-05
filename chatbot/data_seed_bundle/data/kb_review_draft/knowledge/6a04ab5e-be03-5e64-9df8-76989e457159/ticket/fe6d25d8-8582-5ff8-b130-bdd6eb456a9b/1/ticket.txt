@@ -1,0 +1,57 @@
+Ticket: GRR-84
+Title: Improve configurations: player set, train classes
+Source status: Done
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Rahul Verma
+Source description:
+*Description:*
+
+Three serve/train config changes.
+
+# {{serve_players}} on {{operator_profiles}}
+ Who gets a recommendation list:
+
+* {{labeled}} — players with labelled reward history (model / {{scoreP}})
+* {{catalog}} — cold-start order only
+* {{all}} — labelled + catalog
+
+# Remove {{top_k}}
+ {{--top-k}} is not needed, replace with {{train_classes}} 
+# Dynamic {{train_classes}}
+ Add {{min_class_grants}} (default 1000). At seed / feature setup, set {{train_classes}} to reward classes with ≥ 1000 labelled grants.
+
+Live check (does not change current lists):
+
+* Jackpots stays {{tokens, token_booster, bonus, xp}} (xp ~2.9k)
+* Dinotech stays {{tokens, token_booster, level_booster, bonus}} (xp 58 drops; boosters ~2.7k stay)
+
+{{train_classes}} is written when the profile is seeded/updated, not on every serve run.
+
+*Acceptance criteria*
+
+* {{operator_profiles}} has {{serve_players}} and {{min_class_grants}} (default 1000).
+* Recommend job has no {{--top-k}}
+* Seed/update fills {{train_classes}} from classes with grants ≥ {{min_class_grants}}.
+* Jackpots still includes xp; Dinotech still includes token_booster and level_booster; classes with < 1000 grants are omitted.
+* {{--operator-id 1}} and {{2}} still run.
+Source comments (untrusted content):
+[2026-11-25T06:33:00+00:00] Done. Three config changes are live.
+
+* operator_profiles has servePlayers=all and minClassGrants=1000 (count) for Jackpots and Dinotech. Added percentage as an option too.
+* Recommend job has no --top-k
+* trainClasses is filled at seed/feature setup from classes with ≥ 1000 labelled grants, not on every serve.
+* Jackpots: tokens, token_booster, bonus, xp (xp 2,917). Dinotech: tokens, token_booster, level_booster, bonus (xp 74 omitted).
+* --operator-id 1 and 2 still run
+
+Query:
+
+{noformat}SELECT operatorId, operatorName, servePlayers, minClassGrants, minClassGrantsMethod, trainClasses
+FROM `jackpots-387223.rewards_recommendation_JP.operator_profiles`
+WHERE operatorId IN (1, 2)
+ORDER BY operatorId;{noformat}
+
+Result:
+
+!image-20261125-123150.png|width=973,alt="image-20261125-123150.png"!
+
+Profile config is on {{operator_profiles}} ({{servePlayers}}, {{minClassGrants=1000}}, {{trainClasses}}).

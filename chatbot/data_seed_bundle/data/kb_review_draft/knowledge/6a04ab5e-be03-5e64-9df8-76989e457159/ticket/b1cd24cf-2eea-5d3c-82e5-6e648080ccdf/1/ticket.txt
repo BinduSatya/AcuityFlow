@@ -1,0 +1,23 @@
+Ticket: GRR-87
+Title: Create Tipico control tables in europe-west3 (operator profiles + run tracking)
+Source status: Done
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Vikram Singh
+Source description:
+*Context*
+
+Tipico runs in {{europe-west3}} ({{tipico-games-472923}}), while Jackpots/Dinotech control tables live in {{europe-west6}}. Cross-region BQ tables can’t share that control dataset, so Tipico needs its own control tables in {{rewards_recommendation_tipico}}.
+
+*Acceptance criteria*
+
+* Tipico control tables exist in {{tipico-games-472923.rewards_recommendation_tipico}}: {{operator_profiles}}, {{model_runs}}, {{model_run_metrics}}, {{consecutive_cap_switches}}
+* Tipico {{operator_profiles}} row is present and usable (operator_id, train_classes, datasets, location)
+* Tables are queryable in {{europe-west3}} and ready for Tipico feature/recommend runs
+Source comments (untrusted content):
+[2026-11-19T00:45:00+00:00] Tipico control tables created in {{tipico-games-472923.rewards_recommendation_tipico}} ({{europe-west3}}), separate from Jackpots/Dinotech control data in {{europe-west6}}.
+
+Present and verified: {{operator_profiles}}, {{model_runs}}, {{model_run_metrics}}, {{consecutive_cap_switches}}. Tipico profile is loaded ({{operator_name=Tipico}}, {{train_classes=bonus,mini_game}}, location={{europe-west3}}) and already used by Tipico recommend run tracking.
+
+!image-20261119-064606.png|width=462,alt="image-20261119-064606.png"!
+
+!image-20261119-064644.png|width=447,alt="image-20261119-064644.png"!

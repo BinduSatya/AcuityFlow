@@ -1,0 +1,8 @@
+{
+  "database_role":"acuityflow_analytics",
+  "database_privilege":"REFERENCES on explicitly approved people/work tables for metadata visibility; no SELECT on business rows.",
+  "application_policy":"Schema discovery endpoints require the demo ADMIN profile.",
+  "approved_objects":["people.org_units","people.users","people.projects","people.memberships","work.sprints","work.work_items","work.work_assignments","work.sprint_items","work.work_comments","work.work_links","work.work_entries"],
+  "approval_rule":"New objects require explicit allowlist and catalog review before discovery or analytics access.",
+  "limitations":["Demo profile selection is not production authentication.","No row-level analytics execution is implemented in 3A/3B."]
+}

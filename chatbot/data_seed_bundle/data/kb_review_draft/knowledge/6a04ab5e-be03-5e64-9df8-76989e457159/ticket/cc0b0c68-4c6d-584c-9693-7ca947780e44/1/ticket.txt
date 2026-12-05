@@ -1,0 +1,93 @@
+Ticket: GRR-71
+Title: Keep a ledger of alternative_total
+Source status: Done
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Sam Patel
+Source description:
+h2. Context
+
+The count of how often a replacement reward was actually given must be reliable. Counting historical reward grants would produce inaccurate counts because it includes rewards given before the consecutive reward cap was introduced.
+
+Each cap-triggered decision is recorded in {{consecutive_cap_switches}}, and {{alternative_total}} is recalculated using only historical switches that were subsequently fulfilled.
+
+h2. Acceptance Criteria
+
+# *Ledger-based counting:* {{alternative_total}} must be calculated exclusively from fulfilled records in {{consecutive_cap_switches}}. Older reward history must not be used.
+# *Switch fulfilment:* A switch counts only when the player's next actual reward grant matches the {{picked_reward}}. A later matching grant must not count if a different reward was given first.
+# *Exclude the held reward:* The repeated (held) reward's own count must be excluded from {{alternative_total}}. Only counts belonging to the eligible alternatives are included.
+# *Initial allocation:* When no fulfilled switches exist, select the highest-scored eligible alternative as the replacement reward.
+# *Bonus value gate:* A player below the configured bonus value threshold must never be switched to Bonus. The bonus gate must remain enforced after consecutive cap processing.
+# *Responsible-gaming gate:* When the responsible-gaming gate is missing or NULL, store its value as {{CRM_ELIGIBLE}} rather than {{"nan"}}.
+Source comments (untrusted content):
+[2026-11-11T00:16:00+00:00] Query 1:
+
+{noformat}SELECT
+  playerId,
+  held_reward,
+  streak_n,
+  picked_reward,
+  alternative_total,
+  rg_gate,
+  (
+    SELECT JSON_VALUE(a, '$.reward')
+    FROM UNNEST(JSON_QUERY_ARRAY(alternatives)) AS a
+    ORDER BY
+      CAST(JSON_VALUE(a, '$.deficit') AS FLOAT64) DESC,
+      CAST(JSON_VALUE(a, '$.score') AS FLOAT64) DESC
+    LIMIT 1
+  ) AS max_deficit_reward
+FROM `jackpots-387223.rewards_recommendation_JP.consecutive_cap_switches`
+WHERE operator_id = 1
+  AND action = 'switch'
+  AND alternative_total = 0
+  AND ARRAY_LENGTH(JSON_QUERY_ARRAY(alternatives)) >= 2
+ORDER BY built_at DESC
+LIMIT 1000;{noformat}
+
+!image-20261111-061115.png|width=447,alt="image-20261111-061115.png"!
+
+Query 2:
+
+{noformat}SELECT
+  playerId,
+  held_reward,
+  picked_reward,
+  alternative_total,
+  CAST(JSON_VALUE(held, '$.count') AS INT64) AS held_count,
+  (
+    SELECT SUM(CAST(JSON_VALUE(a, '$.count') AS INT64))
+    FROM UNNEST(JSON_QUERY_ARRAY(alternatives)) AS a
+  ) AS sum_alt_counts,
+  (
+    SELECT COUNTIF(JSON_VALUE(a, '$.reward') = held_reward)
+    FROM UNNEST(JSON_QUERY_ARRAY(alternatives)) AS a
+  ) AS held_in_alternatives
+FROM `jackpots-387223.rewards_recommendation_JP.consecutive_cap_switches`
+WHERE operator_id = 1
+  AND action = 'switch'
+  AND alternatives IS NOT NULL
+ORDER BY built_at DESC
+LIMIT 1000;{noformat}
+
+!image-20261111-061231.png|width=447,alt="image-20261111-061231.png"!
+
+Kept {{alternative_total}} on a dedicated switch ledger so replacement counts remain accurate after the consecutive-reward rule was introduced.
+
+Approach
+
+* Cap decisions are written to {{consecutive_cap_switches}}.
+* {{alternative_total}} is rebuilt only from fulfilled ledger switches (next given reward matches {{picked_reward}}).
+* The held/repeated reward is excluded from that sum; only eligible alternatives contribute.
+* When no fulfilled switches exist ({{alternative_total = 0}}), pick the highest-scored eligible alternative.
+* Bonus value gate and RG handling remain in force on switch; missing or NULL RG is stored as {{CRM_ELIGIBLE}}.
+
+Evidence attached ({{consecutive_cap_switches}}, Jackpots)
+
+# Query 1 - initial allocation + RG storage
+ Rows with {{action=switch}}, {{alternative_total=0}}, and ≥2 alternatives. {{picked_reward}} matches {{max_deficit_reward}} (e.g., tokens → bonus), and {{rg_gate=CRM_ELIGIBLE}}.
+ This shows the cold-start path: with an empty fulfilled ledger, the top eligible alternative is selected and RG is stored correctly.
+# Query 2 - ledger shape + exclude held
+ For switch rows, {{sum_alt_counts = alternative_total}} and {{held_in_alternatives = 0}} (held reward not in the alternatives array). {{held_count}} is kept separately on {{held}}.
+ This shows {{alternative_total}} equals the sum of alternative counts; the repeated reward does not inflate the total.
+
+Together they confirm the ledger is the source of {{alternative_total}}, cold start picks the best alternative, and RG is persisted as {{CRM_ELIGIBLE}}

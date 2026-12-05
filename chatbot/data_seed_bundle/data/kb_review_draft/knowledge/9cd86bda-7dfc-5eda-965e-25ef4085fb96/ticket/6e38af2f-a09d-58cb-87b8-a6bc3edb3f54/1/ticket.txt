@@ -1,0 +1,21 @@
+Ticket: GRR-89
+Title: Next Best Action model: review spec and list dependencies / questions
+Source status: In Progress
+Demo project: GRR-DEMO-B
+Synthetic current assignee: Jordan Wells
+Source description:
+h3. Context
+
+Product shared the Next Best Action (NBA) Model requirement doc. Before we start design or build, we need a clear, shared view of how v1 works: the end-to-end flow.
+
+h3. Acceptance criteria
+
+* NBA spec reviewed for v1 flow and ownership
+* Internal understanding/flow doc written
+* Blocking open questions listed
+Source comments (untrusted content):
+[2026-11-26T00:36:00+00:00] We went through the document and listed down our questions here in this document.
+
+[^NBA_clarifications.docx]
+
+

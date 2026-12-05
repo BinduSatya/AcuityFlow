@@ -1,0 +1,50 @@
+Ticket: GRR-100
+Title: [BE] Promote an NBA model only when isolated or pooled acceptance tests pass
+Source status: To Do
+Demo project: GRR-DEMO-B
+Synthetic current assignee: Unassigned
+Source description:
+h3. Context & Summary
+
+A retrained version replaces the current one only after held-out checks. Pooled training is opt-in, reciprocal, and stripped of identifiers and absolute amounts. The protective-label comparison is delivered before the first production model. Estimated pull requests: 1.
+
+h3. Parent Epic
+
+GRR-91 — Deliver the Next Best Action scoring model [v1]
+
+h3. In-Scope
+
+* Default Training Mode {{isolated}}: the brand’s data trains only that brand’s model. {{pooled}} runs only where the contract permits. Switching back to {{isolated}} drops the brand from the next shared training run.
+* The shared base model uses normalized DNA features and Play attributes only. Player, operator, and brand identifiers and absolute currency amounts stay out. Brand-level calibration overrides the shared model once brand evidence is {{emerging}}.
+* Promote a candidate only when held-out calibration error for Outcome Score and for Response Score is at or below 0.05, and learned-plus-prior ranking is at least as good as the Expert Prior alone. Otherwise keep the current version.
+* Before the first production model, train the same history with and without the Protective Outcome Label and deliver the comparison. Keep the label only when calibration holds and the label lowers the predicted Outcome Score of Plays that deteriorate more than Rest for comparable players. Repeat the comparison quarterly once control groups exist.
+* No row carrying the Protective Outcome Label leaves Gamanza’s environment.
+* Acceptance also includes zero BLOCKED rows, zero monetisation-bearing rows for CLOSED players, explanations on every row, the 15% exploration cap, and completion before the Allocator. Those checks are evaluated here against the eligibility, ranking, and Scoring Table stories.
+
+h3. Out-of-Scope
+
+* Enabling {{pooled}} without a contract. GRR-89 tracks that open item.
+* The Pillars 6 & 7 §1.8 amendment, the data-protection impact assessment, and the operator data-processing terms. Those block keeping the protective label in production.
+* Causal uplift and one-to-one orchestration.
+
+h3. Acceptance Criteria
+
+{noformat}Given a retrained candidate whose held-out calibration error is above 0.05 on either score, or whose ranking is worse than the Expert Prior alone
+When promotion runs
+Then the current model_version stays in production
+
+Given Training Mode is isolated
+When the shared base model trains
+Then that brand’s rows are absent from the shared training set
+And the brand is scored from its own data plus the Expert Prior
+
+Given Training Mode is pooled and the contract allows it
+When the shared base model trains
+Then features exclude player, operator, and brand identifiers and absolute currency amounts
+And brand calibration takes over once the Play is emerging on brand data
+
+Given a brand is about to receive its first production model
+When the protective-label comparison finishes
+Then a with-and-without report exists before promotion
+And the label is kept only when calibration holds and predicted Outcome Scores fall for Plays that deteriorate more than Rest{noformat}
+Source comments (untrusted content):

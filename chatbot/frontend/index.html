@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AcuityFlow · Choose a demo profile</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <main class="shell login-shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="AcuityFlow home"><span class="brand-mark">A</span><span>AcuityFlow</span></a>
+      <span class="phase"><i></i> DEMO PROFILE SELECTOR</span>
+    </header>
+    <section class="login-hero">
+      <div class="eyebrow"><span>00</span> SELECT A USER</div>
+      <h1>Who’s<br /><em>joining us?</em></h1>
+      <p class="intro">Choose a demo profile to open the Agent 1, Agent 2, and Agent 4 workbench. No password is requested in this demo.</p>
+      <div class="notice login-notice"><span>i</span><div><strong>Demo access, not real authentication.</strong> Anyone using this demo can choose any listed profile. The picker uses the finalized Phase 2 seed tables for names, app roles, departments, teams, and current project memberships.</div></div>
+      <div id="profile-note" class="role-note"></div>
+      <div id="profile-error" class="error hidden" role="alert"></div>
+      <div id="profile-groups" class="profile-groups"><p class="muted">Loading demo users…</p></div>
+    </section>
+    <footer><span>ACUITYFLOW · AGENT WORKBENCH</span><span>NO PASSWORD · SYNTHETIC DEMO ACCOUNTS</span></footer>
+  </main>
+  <script src="/static/login.js" defer></script>
+</body>
+</html>

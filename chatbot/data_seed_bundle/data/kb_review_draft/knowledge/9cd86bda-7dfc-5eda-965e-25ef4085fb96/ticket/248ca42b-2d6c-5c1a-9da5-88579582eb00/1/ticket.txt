@@ -1,0 +1,26 @@
+Ticket: GRR-36
+Title: Incorporate confirmed success definitions
+Source status: Done
+Demo project: GRR-DEMO-B
+Synthetic current assignee: Sam Patel
+Source description:
+*Description*
+
+Incorporate confirmed success definitions for XP, Tokens, Token Boosters, Level Boosters, and Mission Boosters into the modeling approach.
+
+*Scope:*
+
+* Translate confirmed business definitions into labelling rules on the modeling tables.
+* Update the modeling approach / training spec for these five reward types.
+* Refine and expand the feature list using internal-review feedback, adding player, gameplay, and reward-related features.
+* Bonus/Cash lifecycle remains out of freeze in this ticket
+
+This is the point where most target types move from proposal to implementation.
+
+*Acceptance criteria*
+
+* Confirmed success definitions for XP, Tokens, Token Boosters, Level Boosters, and Mission Boosters are documented in the modeling approach.
+* Labelling rules are implementable on the modeling tables.
+* Feature list is refined/expanded with internal-review feedback.
+Source comments (untrusted content):
+[2026-09-11T08:59:00+00:00] After Andres confirmed the success definitions we have incorporated confirmed success definitions for XP, Tokens, Token Boosters, Level Boosters, and Mission Boosters into the modeling approach. 

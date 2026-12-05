@@ -1,0 +1,38 @@
+Ticket: GRR-38
+Title: Token scoring: try the 4-class blend from the demo
+Source status: Done
+Demo project: GRR-DEMO-B
+Synthetic current assignee: Jordan Wells
+Source description:
+Token scoring currently relies on a single signal, whether the player spent tokens in the shop ({{P(used)}}) within a 14-day window. This is accurate but narrow: it treats the much larger "{{accumulating}} / {{inconclusive}}" population as a poor token audience by default, when many of them may simply need more tokens to convert.
+
+We want to blend in the other token states as small boosts on top of the existing shop-spend signal:
+
+{{score = P(used) + a·P(accumulating) + b·P(inconclusive) + c·P(not_used)}}
+
+Constraint: {{1 > a > b > c}}, and {{c ≤ 0}}.
+
+*Acceptance Criteria*
+
+# Blended scoring formula is implemented in the live token scoring job with starting weights {{a=0.15, b=0.05, c=0}}.
+# A before/after comparison of Rank #1 distribution (current single-signal mix vs. new blended mix) is produced, broken out by reward type.
+# If tokens exceed a sensible share of Rank #1, {{a}}/{{b}} are reduced, never raised,  and the comparison is re-run until the mix is sensible.
+# A short write-up documents the new Rank #1 mix, any bias observed, and confirms Rank #1 stays mixed across reward types.
+
+*Tasks*
+
+* Implement blended scoring formula in the live token scoring job
+* Set starting weights ({{a=0.15, b=0.05, c=0}}) and deploy to a test run
+* Generate before/after Rank #1 distribution comparison by reward type
+* Check tokens' share of Rank #1 against a sensible threshold; if too high, reduce {{a}}/{{b}} and re-run
+Source comments (untrusted content):
+[2026-09-21T04:33:00+00:00] We tried the formula from the demo, it was biased towards Tokens. The weights on accumulating and inconclusive were too strong, so Tokens kept coming out on top at Rank #1.
+
+So we tried a new formula instead:
+
+score = P(used)/0.018 + 0.15·P(acc) + 0.05·P(inc)
+
+Here the lift is applied only to P(used). Accumulating and inconclusive still give a small boost, but P(used) stays the main signal. This removed the bias.
+
+The detailed model results are in the attached CSV. 
+[^token_scoring_results ([IDENTIFIER REDACTED]).csv] 

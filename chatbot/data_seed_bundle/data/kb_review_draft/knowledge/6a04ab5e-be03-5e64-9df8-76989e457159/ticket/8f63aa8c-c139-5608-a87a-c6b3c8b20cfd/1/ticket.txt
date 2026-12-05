@@ -1,0 +1,37 @@
+Ticket: GRR-75
+Title: Capture initial Tipico data observations before modelling
+Source status: Done
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Vikram Singh
+Source description:
+First look at Tipico source data ahead of rewards-recommendation modelling. This is not a detailed EDA.
+
+Note what stands out from the initial scan (product mix, labels, risk, DNA, and anything else that would affect training). Put those notes on this ticket when closing.
+
+*Acceptance criteria*
+
+* Initial observations are written on this ticket.
+Source comments (untrusted content):
+[2026-11-11T05:35:00+00:00] Initial Tipico data observations:
+
+*Reward mix:*
+
+* Three reward classes: bonus (~68.5%), mini_game (~31.5%), xp (~0%, n=631).
+* No tokens / token_booster / level_booster / mission_booster grants.
+* Suggested train classes: *bonus* + *mini_game*.
+
+*Labels:*
+
+* *bonus labelled success is about 1.3%* (14d bonus-money wager on DailyTransactionReport).
+* mini_game labelled success is about 78%.
+* xp success is 0%; too thin to train.
+
+*RG / risk:*
+
+* *Player.risk is null* for every player.
+* JSON_VALUE(risk, '$.isBlockedByRisk') never fires, so the current RG gate will not drop anyone. Everyone will pass the RG check (all CRM_ELIGIBLE).
+
+*Others:*
+
+* No PAMS.
+* DNA user_dna exists (latest snapshot 2026-10-29); ggr_90d / 90d turnover windows were unfilled then, so value_tier would have been all Standard until DNA is populated.

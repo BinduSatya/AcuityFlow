@@ -1,0 +1,72 @@
+Ticket: GRR-68
+Title: Avoid repeating the same reward too many times
+Source status: Done
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Mira Rao
+Source description:
+If a player has received the same reward several times in a row, the next recommendation should offer a different reward.
+
+How many repeats count as “too many” should be configurable. The rule should look at rewards the player was actually given. If no other reward can be offered, the same reward may still be used. Existing eligibility rules stay in force.
+
+Acceptance criteria
+
+* After the same reward has been given a configured number of times in a row, the next recommendation uses a different reward.
+* Fewer repeats than that limit do not trigger the rule.
+* Once the player receives a different reward, the count starts again.
+* The rule is based on rewards actually given, not on earlier recommendations that were never granted.
+* If no other reward is allowed, the same reward can still be recommended.
+* The limit can be changed without a code change.
+Source comments (untrusted content):
+[2026-11-10T11:37:00+00:00] 
+
+
+
+!image-20261110-173720.png|width=463,alt="image-20261110-173720.png"!
+
+Implemented a post-ranking rule so players are not repeatedly recommended the same reward after receiving it several times in a row.
+
+Approach
+
+# Based on grants, not recommendations — We count the trailing run of the same reward type from rewards the player actually received. Ungranted recommendations do not count. When a different reward is given, the run resets.
+# Configurable threshold — How many consecutive given rewards is “too many” is stored per operator/reward class in {{operator_profiles.reward_policy}}, so it can be changed without a code deploy.
+# Apply after normal ranking — Scoring, ranking, and existing eligibility/RG rules remain unchanged. The rule intervenes only when the top recommendation is the reward the player has been receiving and that run reached the configured limit.
+# How the alternative is chosen ({{alternative_total}} + harmonic) — Eligible alternatives are ordered by model score and given harmonic weights (higher score → larger fair share). We count how often each alternative was previously picked by this rule and then actually granted; the sum of those counts is {{alternative_total}}. Each alternative gets {{target = weight × alternative_total}} and {{deficit = target − count}}. We pick the largest deficit (tie-break: higher score). With no fulfilled switch history yet ({{alternative_total = 0}}), all deficits are 0, so the highest-scoring eligible alternative wins. If no alternative is allowed, the held reward is kept.
+
+Evidence attached
+
+* {{operator_profiles.reward_policy}} — Threshold is config-driven per reward class (e.g., cap 3 for Jackpots tokens/bonus/xp).
+* {{consecutive_cap_switches}} — After {{streak_n}} reaches the limit on the held reward (e.g., tokens×3), {{action=switch}} moves rank-1 to a different reward (bonus/xp).
+* Harmonic pick check — For switch rows with ≥2 alternatives, {{picked_reward}} matches {{max_deficit_reward}}. In the current Jackpots sample, {{alternative_total = 0}} / {{max_deficit = 0}} (no fulfilled alternative history yet), so the pick correctly falls back to the top-scoring alternative under the same deficit rule.
+
+QUERY:
+
+{noformat}SELECT
+  playerId,
+  held_reward,
+  streak_n,
+  picked_reward,
+  alternative_total,
+  (
+    SELECT JSON_VALUE(a, '$.reward')
+    FROM UNNEST(JSON_QUERY_ARRAY(alternatives)) AS a
+    ORDER BY
+      CAST(JSON_VALUE(a, '$.deficit') AS FLOAT64) DESC,
+      CAST(JSON_VALUE(a, '$.score') AS FLOAT64) DESC
+    LIMIT 1
+  ) AS max_deficit_reward,
+  (
+    SELECT CAST(JSON_VALUE(a, '$.deficit') AS FLOAT64)
+    FROM UNNEST(JSON_QUERY_ARRAY(alternatives)) AS a
+    ORDER BY
+      CAST(JSON_VALUE(a, '$.deficit') AS FLOAT64) DESC,
+      CAST(JSON_VALUE(a, '$.score') AS FLOAT64) DESC
+    LIMIT 1
+  ) AS max_deficit
+FROM `jackpots-387223.rewards_recommendation_JP.consecutive_cap_switches`
+WHERE operator_id = 1
+  AND action = 'switch'
+  AND alternatives IS NOT NULL
+  AND picked_reward != held_reward
+  AND ARRAY_LENGTH(JSON_QUERY_ARRAY(alternatives)) >= 2
+ORDER BY built_at DESC
+LIMIT 10000;{noformat}

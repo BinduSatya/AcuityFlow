@@ -1,0 +1,20 @@
+Ticket: GRR-102
+Title: NBA v1: review User DNA pillars, map gaps, document what we can use
+Source status: In Progress
+Demo project: GRR-DEMO-B
+Synthetic current assignee: Sam Patel
+Source description:
+h2. Context
+NBA Stage 1 scores from the player's DNA row  DNA team shared pillar/column definitions and a status split across 1–12. We need a shared view of what is actually usable for NBA vs what is missing, before any scoring build.
+
+* Walk DNA pillars 1–8 (column definitions + live tables) and understand fields NBA would read.
+* Align with the DNA team on unclear fields
+* Review what we have vs do not have for NBA 
+* Write up
+
+h2. Acceptance
+
+* Written understanding of DNA pillars vs NBA needs (have / partial / missing / do-not-read).
+* Clarifications raised with the DNA team
+* Doc of what NBA can start on now vs what is blocked
+Source comments (untrusted content):

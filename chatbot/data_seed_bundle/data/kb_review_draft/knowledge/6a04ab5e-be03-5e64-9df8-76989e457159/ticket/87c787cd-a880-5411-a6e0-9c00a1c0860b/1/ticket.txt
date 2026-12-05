@@ -1,0 +1,43 @@
+Ticket: GRR-61
+Title: Make value-tier cutoffs configurable from operator profile
+Source status: Done
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Vikram Singh
+Source description:
+*Description*
+
+Value tier (Platinum, Gold, Silver, Standard) is assigned from ggr_90d percentiles. The cutoffs are hardcoded today: 99th percentile Platinum, 95th Gold, 80th Silver, everything else Standard.
+
+Add a column on {{operator_profiles}} so those percentile cutoffs live in the table instead of in SQL. If we change the values in the table, the next feature build should pick them up. Seed both operators (Jackpots and Dinotech) with the current cutoffs so behaviour stays the same until someone edits the table.
+
+Do this for both operators. Test that it works for {{operator_id}} 1 and 2: rebuild features, check the tier counts look right, then change one operator’s cutoffs and confirm only that operator’s tiers change.
+
+Acceptance criteria
+
+* Cutoffs come from {{operator_profiles}}, not hardcoded SQL
+* Both operators have the column filled
+* Verified on Jackpots and Dinotech
+Source comments (untrusted content):
+[2026-10-28T04:31:00+00:00] h3. Changes Implemented
+
+* Added {{value_tier_cutoffs}} to {{operator_profiles}} as a JSON field to configure the *Platinum, Gold, and Silver percent-rank thresholds*.
+* Updated the feature build ({{rmf_player_snapshots}}) to read the cutoffs dynamically from the operator profile instead of relying on hardcoded SQL values.
+* Seeded both operators with the existing default thresholds to ensure *backward-compatible behavior* until the configuration is explicitly changed.
+
+*Default Thresholds*
+
+||Value Tier||Percent-Rank Threshold||
+|Platinum|0.99|
+|Gold|0.95|
+|Silver|0.80|
+
+h3. Verification
+
+* Confirmed that {{value_tier_cutoffs}} exists and is populated in {{operator_profiles}} for both operators.
+* Verified that both operators retain the expected default configuration:
+
+||Operator||{{operator_id}}||Configuration||
+|Jackpots|1|{{{"platinum": 0.99, "gold": 0.95, "silver": 0.80}}}|
+|Dinotech|2|{{{"platinum": 0.99, "gold": 0.95, "silver": 0.80}}}|
+
+!Screenshot 2026-10-27 134809-20261027-081809.png|width=463,alt="Screenshot 2026-10-27 134809-20261027-081809.png"!

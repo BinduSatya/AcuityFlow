@@ -1,0 +1,26 @@
+Ticket: GRR-80
+Title: Train Tipico base rewards model (no ranking customizations) and note follow-ups
+Source status: Withdraw
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Mira Rao
+Source description:
+Train the Tipico rewards-recommendation model with the existing base pipeline only. No operator-specific ranking customizations in this ticket.
+
+Record that the run completed (serve table written, classes trained). On close, add short follow-up approaches we could take next.
+
+*Acceptance criteria*
+
+* Base model train/serve run for operator_id 3 completes.
+* Results are documented and attached
+* Follow-up approaches are noted on this ticket.
+Source comments (untrusted content):
+[2026-11-18T00:31:00+00:00] While waiting on the EDA questions in [GRR-78|[URL REDACTED]], we ran the base Tipico train/serve. Classes trained: bonus, mini_game. Serve table was written.
+
+Results below are for 177,167 players.
+
+||Rank||mini_game||bonus||
+|1|176,622 (99.69%)|545 (0.31%)|
+|2|545 (0.31%)|176,622 (99.69%)|
+
+That mix is expected. Mini_game labelled success is ~78% vs bonus ~1.3%, so the model is biased to mini_game.
+As Andres mentioned in [GRR-78|[URL REDACTED]] we are not going to train train the rewards recommendation model for Tipico, so withdrawing this ticket.

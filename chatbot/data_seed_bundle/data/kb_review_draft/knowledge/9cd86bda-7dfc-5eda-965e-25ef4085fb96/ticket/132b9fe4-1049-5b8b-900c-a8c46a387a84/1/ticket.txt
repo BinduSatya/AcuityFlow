@@ -1,0 +1,16 @@
+Ticket: GRR-39
+Title: Set up and verify service account credentials for Dinotech and Tipico
+Source status: Done
+Demo project: GRR-DEMO-B
+Synthetic current assignee: Sam Patel
+Source description:
+*Context*
+
+We now have access to two more operators, Dinotech and Tipico, each with its own Google service account key. Both keys have already been checked and confirmed working. 
+
+*Tasks*
+
+* Add Dinotech and Tipico keys
+* Verify access for both operators
+Source comments (untrusted content):
+[2026-09-22T04:46:00+00:00] Using the Service account credentials we were able to connect to Bigquery and fetch data for both Dinotech and Tipico.

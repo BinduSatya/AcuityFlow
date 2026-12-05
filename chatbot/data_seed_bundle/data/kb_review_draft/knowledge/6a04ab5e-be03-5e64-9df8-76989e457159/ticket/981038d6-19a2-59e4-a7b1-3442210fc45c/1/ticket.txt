@@ -1,0 +1,38 @@
+Ticket: GRR-43
+Title: Implement Multi-Operator Control Plane with operator_profiles and Seed Data
+Source status: Done
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Mira Rao
+Source description:
+h3. Context
+
+To support multiple operators using the same recommendation pipeline, operator-specific configuration must be stored centrally rather than hardcoded in the ML codebase.
+
+Create and seed an operator_profiles control table containing each operator’s GCP project, datasets, reward configuration, PAM availability, and related runtime settings. Operator configuration should be maintained independently of the ML train/score workflow so new operators can be onboarded without code changes.
+
+*Acceptance Criteria*
+
+* {{operator_profiles}} exists in {{rewards_recommendation_JP}} with the agreed schema, including:
+** {{operator_id}}
+** {{project_id}}
+** Dataset/table configuration
+** {{reward_types}}
+** PAM configuration
+** Timestamps
+** Other agreed operator-level configuration fields
+* Seed data is available and validated for:
+** Jackpots
+** Dinotech
+* {{reward_types}} are populated from the respective operator’s Rewards source.
+* {{pam_enabled}} and {{pam_table}} accurately reflect whether {{authorized_pams_raw_bonus}} is available for the operator.
+* Seed execution is idempotent:
+** Re-running the seed does not create duplicate operator records.
+** Existing operator configurations are updated/upserted using {{project_id}} as the key.
+* Adding a new operator requires only adding/updating its profile configuration and does not require changes to the ML pipeline code.
+Source comments (untrusted content):
+[2026-10-13T07:56:00+00:00] Operator table is updated with all the changes mentioned above, I have also added model configuration controllers in the table.
+
+As of now the table resides at {{jackpots-387223.rewards_recommendation_JP.operator_profiles}}, and contains data for two operators: Jackpots and Dinotech.
+
+
+!image-20261013-135356.png|width=302,alt="image-20261013-135356.png"!

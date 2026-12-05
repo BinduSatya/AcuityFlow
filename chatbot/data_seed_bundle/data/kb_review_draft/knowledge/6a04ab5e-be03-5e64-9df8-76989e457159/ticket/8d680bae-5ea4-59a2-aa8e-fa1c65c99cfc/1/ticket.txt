@@ -1,0 +1,28 @@
+Ticket: GRR-52
+Title: Confirm RMF tables for Dinotech
+Source status: Done
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Rahul Verma
+Source description:
+*Summary:* Add the Dinotech operator profile, run the feature build, and confirm Jackpots still works.
+
+*Description:* Make the code changes so {{--operator-id 2}} selects Dinotech: an {{operator_id = 2}} row in {{operator_profiles}} (seed script + config) for project {{dinotech-450817}}, using the datasets from Ticket 1. Train classes: {{tokens,Bonus}}. RG source: {{core_risk_players}}.
+
+*Then test:*
+
+* Run {{python python_scripts/build_reward_model_features.py --operator-id 2}} and confirm each table in the Dinotech feature dataset has rows: {{rmf_reward_spine}}, {{rmf_daily_rollups}}, {{rmf_game_rollups}}, {{rmf_prior_rewards}}, {{rmf_engagement_rollups}}, {{rmf_player_snapshots}}, {{reward_model_features}}.
+* Run with {{--operator-id 1}} and confirm it still resolves to Jackpots ({{jackpots-387223}}) and the Jackpots RMF build still completes.
+
+*Acceptance criteria:*
+
+* {{--operator-id 2}} loads the Dinotech profile.
+* Each Dinotech RMF table above has a non-zero row count. Record the counts. Note any step that fails or writes an empty table.
+* {{--operator-id 1}} still resolves to Jackpots, shown by command output, and the Jackpots RMF build still completes.
+Source comments (untrusted content):
+[2026-10-09T04:50:00+00:00] The required changes were made, here is the {{reward_model_features}} table data(built from rmf_* tables) for Dinotech, with {{operator_id}} 2
+
+!image-20261009-104553.png|width=538,alt="image-20261009-104553.png"!
+
+And {{reward_model_features}} table for Jackpots, built on {{2026-10-17}} with {{operator_id}} 1
+
+!image-20261009-104937.png|width=538,alt="image-20261009-104937.png"!

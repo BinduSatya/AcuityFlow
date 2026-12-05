@@ -1,0 +1,35 @@
+Ticket: GRR-15
+Title: MVP Documentation & Model Review
+Source status: Done
+Demo project: GRR-DEMO-B
+Synthetic current assignee: Leo Chen
+Source description:
+* Acceptance Criteria: MVP model flow documented (architecture, target definitions, decision logic) as a standalone reference doc
+* Acceptance Criteria: Review doc prepared summarizing model performance, bias-fix outcomes, and RG validation results
+* Acceptance Criteria: Walkthrough conducted with team, feedback logged
+* Acceptance Criteria: Feedback items triaged and either actioned or explicitly deferred with reasoning
+* Tasks:
+** Draft MVP model flow documentation
+** Build results walkthrough deck 
+** Conduct team walkthrough and log feedback
+** Action or defer each feedback item, with follow-up tickets where needed
+Source comments (untrusted content):
+[2026-09-22T08:07:00+00:00] MVP model documentation and results walkthrough material have been completed and attached to this ticket.
+
+The document covers:
+
+* End-to-end MVP reward recommendation flow and model architecture
+* Reward/target definitions and success criteria for Tokens, Token Booster, Bonus, and XP
+* Model training and scoring approach
+* Lift-based score adjustment and reward ranking/decision logic
+* Bonus eligibility, support/OOD handling, and Responsible Gaming (RG) restrictions
+* Current model results and recommendation distribution
+* Current observations and the next planned improvement for the Tokens scoring approach
+
+The MVP model flow and results were presented to *Andres and Eugenia*, and their feedback was reviewed and taken into consideration in the current MVP implementation.
+
+
+
+[^MVP_Demo_Reward_Recommendations_Model.pdf]
+
+

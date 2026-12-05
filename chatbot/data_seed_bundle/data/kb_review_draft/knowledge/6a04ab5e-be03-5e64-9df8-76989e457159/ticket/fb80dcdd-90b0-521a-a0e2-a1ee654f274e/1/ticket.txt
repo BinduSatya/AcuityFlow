@@ -1,0 +1,34 @@
+Ticket: GRR-66
+Title: Lowercase all reward type names in recommendations
+Source status: Done
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Vikram Singh
+Source description:
+*Context:*
+
+In the serve table, recommendedReward is mixed case: tokens, token_booster, level_booster, xp are lowercase, but Bonus is capitalised.
+
+Make reward names consistent: all lowercase. ‘Bonus’ should be published as ‘bonus’.
+
+The capital B is not only on the serve table. mvpRewardClass is mapped to 'Bonus' in rmf_reward_spine (bonus_offer / bonus → Bonus), and that string is reused in train_classes, monetary_types, ranking (shrink, high-value gate), and operator_profiles. Change the canonical name in one place and follow it through so we do not write Bonus in features and bonus in serve.
+
+Do this for both operators. Old serve / feature rows can keep Bonus; new builds should write bonus. Anyone reading recommendedReward (VIP, dashboards, emails) needs to expect bonus going forward.
+
+*Acceptance criteria*
+
+* New rows in the recommendation table use bonus, not Bonus.
+* Other types stay lowercase (tokens, token_booster, level_booster, xp).
+* mvpRewardClass, train_classes, and monetary_types use the same lowercase name.
+* Jackpots and Dinotech both pick this up on the next feature + recommend run.
+* No ranking logic change except the string rename.
+* Test the changes
+Source comments (untrusted content):
+[2026-11-06T03:45:00+00:00] All the reward types are changed to lowercase now in the codebase, and here is a snippet from {{rewards_recommendation_JP.player_reward_recommendations}}
+
+For Jackpots:
+
+!image-20261106-061034.png|width=1015,alt="image-20261106-061034.png"!
+
+For Dinotech:
+
+!image-20261106-094432.png|width=1015,alt="image-20261106-094432.png"!

@@ -1,0 +1,15 @@
+{
+  "offline_validation": "PASS",
+  "source_counts": {
+    "tickets": 89,
+    "comments": 99,
+    "raw_worklogs": 43,
+    "attachment_references": 92,
+    "unassigned": 13
+  },
+  "insert_payload_rows": 765,
+  "populated_tables": 16,
+  "kb_review_drafts": 89,
+  "postgres_import_executed": false,
+  "aws_operations_executed": false
+}

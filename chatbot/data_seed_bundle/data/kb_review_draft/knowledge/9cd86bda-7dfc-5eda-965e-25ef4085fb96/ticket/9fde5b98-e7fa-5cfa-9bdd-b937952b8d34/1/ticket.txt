@@ -1,0 +1,27 @@
+Ticket: GRR-31
+Title: Confirm target variable definitions
+Source status: Done
+Demo project: GRR-DEMO-B
+Synthetic current assignee: Sam Patel
+Source description:
+*Description*
+
+Align with Andres on target variable definitions for model training, starting with XP rewards and Tokens.
+
+*Scope:*
+
+* Confirm the success definition for XP rewards.
+* Propose a usage-based definition for Tokens that accounts for redemption, accumulation, and saving behaviour.
+* Capture any remaining open items awaiting confirmation.
+
+
+
+*Acceptance criteria*
+
+* XP rewards success definition is confirmed by Andres and documented.
+* Usage-based Tokens definition is proposed and sent for confirmation.
+Source comments (untrusted content):
+[2026-09-11T08:44:00+00:00] Received confirmation from Andres on the target variable definition for XP rewards. Proposed a usage-based definition for Tokens and he has confirmed.
+Here is the definitions he shared with us
+
+!image (12).png|width=504,alt="image (12).png"!

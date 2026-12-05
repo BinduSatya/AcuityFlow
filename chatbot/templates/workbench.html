@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AcuityFlow · Agent Workbench</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="AcuityFlow home"><span class="brand-mark">A</span><span>AcuityFlow</span></a>
+      <nav class="agent-tabs" aria-label="Agent demos">
+        <button class="tab active" data-tab="agent1-pane" type="button">Agent 1 <small>Unified chat</small></button>
+        <button class="tab" data-tab="agent2-pane" type="button">Agent 2 <small>Knowledge</small></button>
+        <button class="tab" data-tab="agent3-pane" type="button">Agent 3 <small>Analytics</small></button>
+        <button class="tab" data-tab="agent4-pane" type="button">Agent 4 <small>Conversation</small></button>
+      </nav>
+      <div class="active-user"><span id="active-user-name">Loading profile…</span><span id="active-user-meta"></span><button id="sign-out" type="button">Switch user</button></div>
+    </header>
+
+    <div id="agent1-pane" class="tab-pane">
+      <section class="hero">
+        <div class="eyebrow"><span>01</span> ACUITYFLOW ASSISTANT · AGENTS 1, 2 &amp; 4</div>
+        <h1>Ask AcuityFlow<br /><em>and keep the context.</em></h1>
+        <p class="intro">Agent 1 coordinates project knowledge, live PostgreSQL analytics, and conversation using Agents 2, 3, and 4.</p>
+        <div class="memory-chat-layout unified-chat-layout">
+          <aside class="memory-sidebar">
+            <button id="agent1-new-conversation" class="new-conversation" type="button">＋ New conversation</button>
+            <div class="sidebar-label">YOUR AGENT 1 CHATS</div>
+            <div id="agent1-conversation-list" class="conversation-list"><p class="muted">Loading chats…</p></div>
+          </aside>
+          <div class="memory-chat-main">
+            <div id="agent1-conversation-context" class="conversation-context" aria-live="polite"></div>
+            <div id="agent1-chat-empty" class="chat-empty"><strong>Start an AcuityFlow chat</strong><span>Knowledge and conversation agents are connected here.</span><div class="examples">
+              <button class="chip agent1-chip" data-prompt="What can AcuityFlow help me with?"><span>↗</span> What can it do?</button>
+              <button class="chip agent1-chip" data-prompt="Why is Dashboard integration (#168) blocked?"><span>↗</span> Why is #168 blocked?</button>
+              <button class="chip agent1-chip" data-prompt="Summarize Sprint 04 and its key outcomes."><span>↗</span> Summarize Sprint 04</button>
+            </div></div>
+            <div id="agent1-chat-messages" class="chat-messages" aria-live="polite"></div>
+            <form id="agent1-chat-form" class="prompt-card chat-composer">
+              <label class="sr-only" for="agent1-chat-query">Message AcuityFlow</label>
+              <textarea id="agent1-chat-query" maxlength="4000" placeholder="Ask AcuityFlow anything…" required></textarea>
+              <div class="form-bottom"><span class="hint"><span class="key">↵</span> Sent to your Agent 1 chat</span><button id="agent1-chat-submit" type="submit"><span>Send</span><span class="arrow">↗</span></button></div>
+            </form>
+            <div id="agent1-chat-error" class="error hidden" role="alert"></div>
+          </div>
+        </div>
+        <p class="mode-note">Each Agent 1 chat has its own history and validated context. Knowledge and analytics share the current PostgreSQL dataset. All specialist tabs remain available independently.</p>
+      </section>
+    </div>
+
+    <div id="agent2-pane" class="tab-pane hidden">
+      <section class="hero">
+        <div class="eyebrow"><span>02</span> KNOWLEDGE RETRIEVAL</div>
+        <h1>Ask about the<br /><em>work behind it.</em></h1>
+        <p class="intro">Agent 2 searches an authorized project for the selected demo user and returns grounded findings with source IDs.</p>
+        <div class="scope-row single-scope"><label>AUTHORIZED PROJECT<select id="knowledge-project" aria-label="Authorized project scope"></select></label></div>
+        <form id="knowledge-form" class="prompt-card">
+          <label class="sr-only" for="knowledge-query">Question for Agent 2</label>
+          <textarea id="knowledge-query" maxlength="4000" placeholder="e.g. Why is Dashboard integration blocked? What is recorded, and what is missing?" required></textarea>
+          <div class="form-bottom"><span class="hint"><span class="key">↵</span> Search authorized evidence</span><button id="knowledge-submit" type="submit"><span>Ask Agent 2</span><span class="arrow">↗</span></button></div>
+        </form>
+        <div class="examples"><span class="examples-label">TRY AN EXAMPLE</span>
+          <button class="chip knowledge-chip" data-query="Why is Dashboard integration (#168) blocked? What is the recorded dependency and is a blocker reason provided?"><span>↗</span> Why is #168 blocked?</button>
+          <button class="chip knowledge-chip" data-query="What did Mira contribute to Authentication API (#142), and what evidence is recorded?"><span>↗</span> What did Mira do on #142?</button>
+          <button class="chip knowledge-chip" data-query="Summarize the tickets carried into Sprint 04 and explain what is recorded about carryover."><span>↗</span> Sprint 04 carryover</button>
+        </div>
+        <p id="knowledge-mode" class="mode-note">Loading retrieval configuration…</p>
+        <p id="knowledge-access-note" class="mode-note"></p>
+      </section>
+      <section id="knowledge-result" class="result hidden" aria-live="polite">
+        <div class="result-heading"><div><div class="eyebrow"><span>03</span> GROUNDED ANSWER</div><h2>Evidence and findings</h2></div><button id="knowledge-copy" class="copy-button" type="button">Copy JSON</button></div>
+        <div id="knowledge-content"></div>
+        <details class="raw"><summary>View structured output</summary><pre id="knowledge-json"></pre></details>
+        <p class="notice"><span>i</span> Fixture data is synthetic. Findings are limited to the selected project.</p>
+      </section>
+      <div id="knowledge-error" class="error hidden" role="alert"></div>
+    </div>
+
+    <div id="agent3-pane" class="tab-pane hidden">
+      <section class="hero">
+        <div class="eyebrow"><span>03</span> ANALYTICS AGENT</div>
+        <h1>Ask about your<br /><em>delivery data.</em></h1>
+        <p class="intro">Agent 3 uses the current PostgreSQL data within your project permissions. You can also ask the same questions from Agent 1.</p>
+        <form id="agent3-chat-form" class="prompt-card">
+          <label for="agent3-chat-query">Analytics question</label>
+          <textarea id="agent3-chat-query" rows="3" required maxlength="4000" placeholder="How many tickets can I access? Group them by current status."></textarea>
+          <button id="agent3-chat-submit" type="submit">Ask Agent 3</button>
+        </form>
+        <div id="agent3-chat-answer" class="summary-card hidden" style="white-space:pre-wrap" aria-live="polite"></div>
+      </section>
+      <section class="hero">
+        <div class="eyebrow"><span>03</span> DATABASE FOUNDATION · 3A SCHEMA DISCOVERY</div>
+        <h1>Inspect the<br /><em>real data structure.</em></h1>
+        <p class="intro">Inspect approved PostgreSQL tables, fields, and constraints independently of the analytics chat.</p>
+        <div id="agent3-schema-status" class="summary-card schema-status"><p>Checking database configuration…</p></div>
+        <div class="form-bottom"><span class="hint">Admin profile · local seed · read-only discovery</span><button id="agent3-discover" type="button" disabled><span>Discover schema</span><span class="arrow">↗</span></button></div>
+        <div id="agent3-schema-error" class="error hidden" role="alert"></div>
+        <p class="mode-note">Field types and relationships are inferred from the supplied seed rows. The PostgreSQL catalogue remains available when a database connection is configured.</p>
+      </section>
+      <section id="agent3-schema-result" class="result hidden" aria-live="polite">
+        <div class="result-heading"><div><div class="eyebrow"><span>3A</span> SCHEMA INVENTORY</div><h2 id="agent3-schema-title">Discovered database schema</h2></div><span id="agent3-readonly-badge" class="agent-tag"></span></div>
+        <div id="agent3-schema-meta" class="meta-grid"></div>
+        <div id="agent3-schema-tables" class="schema-table-list"></div>
+        <p class="notice"><span>i</span> Metadata is limited to the configured schema allowlist. No SQL or data-row access is exposed by this discovery step.</p>
+      </section>
+    </div>
+
+    <div id="agent4-pane" class="tab-pane hidden">
+      <section class="hero">
+        <div class="eyebrow"><span>04</span> AGENTCORE MEMORY · 30-DAY SHORT-TERM HISTORY</div>
+        <h1>Keep the<br /><em>conversation.</em></h1>
+        <p class="intro">Agent 4 keeps conversation context within each selected chat. Project-specific questions that need fresh ticket or sprint data should go to Agent 1 or Agent 2; this tab does not hand them off yet.</p>
+        <div class="memory-chat-layout">
+          <aside class="memory-sidebar">
+            <button id="new-conversation" class="new-conversation" type="button">＋ New conversation</button>
+            <div class="sidebar-label">YOUR CONVERSATIONS</div>
+            <div id="conversation-list" class="conversation-list"><p class="muted">Loading history…</p></div>
+          </aside>
+          <div class="memory-chat-main">
+            <div id="conversation-context" class="conversation-context" aria-live="polite"></div>
+            <div id="chat-empty" class="chat-empty"><strong>Start a conversation</strong><span>Your history follows this selected demo profile.</span><div class="examples">
+              <button class="chip conversation-chip" data-prompt="What can AcuityFlow do today?"><span>↗</span> What can AcuityFlow do?</button>
+              <button class="chip conversation-chip" data-prompt="Can you create a Jira ticket for me?"><span>↗</span> Can you create a ticket?</button>
+              <button class="chip conversation-chip" data-prompt="What is sprint velocity?"><span>↗</span> Explain sprint velocity</button>
+            </div></div>
+            <div id="chat-messages" class="chat-messages" aria-live="polite"></div>
+            <form id="conversation-form" class="prompt-card chat-composer">
+              <label class="sr-only" for="conversation-query">Message for Agent 4</label>
+              <textarea id="conversation-query" maxlength="4000" placeholder="Ask Agent 4 something…" required></textarea>
+              <div class="form-bottom"><span class="hint"><span class="key">↵</span> Sent to your selected chat</span><button id="conversation-submit" type="submit"><span>Send</span><span class="arrow">↗</span></button></div>
+            </form>
+            <div id="conversation-error" class="error hidden" role="alert"></div>
+          </div>
+        </div>
+        <p class="mode-note">AgentCore stores raw messages; application-owned session state keeps validated active entities and clarification status. The state helps with continuity but never grants access. This standalone tab does not invoke Agent 1 or Agent 2 automatically; use Agent 1 for the integrated chat.</p>
+      </section>
+    </div>
+
+    <footer><span>ACUITYFLOW · AGENT WORKBENCH</span><span id="model-info">Connecting configuration…</span></footer>
+  </main>
+  <script src="/static/app.js" defer></script>
+</body>
+</html>

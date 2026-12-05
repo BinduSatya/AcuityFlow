@@ -1,0 +1,22 @@
+Ticket: GRR-70
+Title: Set up Tipico ML training VM access and clone rewards-recommendations
+Source status: Done
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Sam Patel
+Source description:
+*Context*
+Tipico work uses the Germany ML training VM, not the Jackpots/Dinotech VM. The VM has no public IP. SSH is IAP-only on required port.
+
+What to do
+
+* Connect with compute environment
+* Clone Repo into the home directory.
+* Create $HOME/venv, activate it, and pip install -r requirements.txt
+Source comments (untrusted content):
+[2026-11-06T05:38:00+00:00] Done.
+
+Connected to europe-west3 with personal OS Login over IAP. VM user is priti_pramanick_gamanzaengage_co; sudo is not available, as expected.
+
+!image-20261106-113638.png|width=1015,alt="image-20261106-113638.png"!
+
+Cloned rewards-recommendations to ~/rewards-recommendations. Personal venv is $HOME/venv with requirements.txt installed.

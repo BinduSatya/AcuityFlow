@@ -1,0 +1,62 @@
+{
+  "source_counts": {
+    "tickets": 89,
+    "comments": 99,
+    "raw_worklogs": 43,
+    "attachment_references": 92,
+    "unassigned": 13
+  },
+  "projects": {
+    "A": {
+      "code": "GRR-DEMO-A",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "tickets": 45,
+      "unassigned": 0,
+      "statuses": {
+        "done": 43,
+        "withdrawn": 2
+      },
+      "sprints": {
+        "Sprint 2": 13,
+        "Sprint 3": 6,
+        "Sprint 4": 13,
+        "Sprint 5": 13,
+        "Sprint 6": 2
+      }
+    },
+    "B": {
+      "code": "GRR-DEMO-B",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "tickets": 44,
+      "unassigned": 13,
+      "statuses": {
+        "done": 30,
+        "in_progress": 4,
+        "todo": 10
+      },
+      "sprints": {
+        "Scope definition / Requirement": 18,
+        "Sprint 4": 0,
+        "Sprint 6": 10
+      }
+    }
+  },
+  "table_rows": {
+    "people.org_units": 4,
+    "people.users": 15,
+    "people.user_roles": 15,
+    "people.projects": 2,
+    "people.memberships": 40,
+    "integration.connections": 1,
+    "integration.external_identities": 9,
+    "work.sprints": 8,
+    "work.work_items": 89,
+    "work.work_assignments": 76,
+    "work.sprint_items": 75,
+    "work.work_comments": 99,
+    "work.work_links": 6,
+    "work.work_entries": 41,
+    "integration.external_records": 190,
+    "ops.history": 95
+  }
+}
