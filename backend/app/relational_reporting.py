@@ -33,7 +33,30 @@ def sprint_dashboard(
         )
         project_scope(conn, actor, sprint["project_id"])
         table, order = VIEWS[view]
+        source = f"work.{table}"
         filters = "sprint_id = %s"
+        if view == "tickets":
+            source = """(
+                SELECT detail.*,
+                    CASE WHEN i.updated_at <= detail.as_of THEN i.priority
+                         ELSE previous.after_data->>'priority' END AS priority,
+                    CASE WHEN i.updated_at <= detail.as_of THEN i.severity
+                         ELSE previous.after_data->>'severity' END AS severity
+                FROM work.v_sprint_ticket_details detail JOIN work.work_items i ON i.id=detail.item_id
+                LEFT JOIN LATERAL (
+                    SELECT h.after_data FROM work.v_work_item_history h
+                    WHERE h.entity_kind IN ('work_item','work.work_items') AND h.entity_id=i.id
+                        AND h.after_data ? 'status'
+                        AND h.occurred_at<=detail.as_of AND i.updated_at>detail.as_of
+                    ORDER BY h.occurred_at DESC,h.entity_revision DESC,h.id DESC LIMIT 1
+                ) previous ON true
+            ) report"""
+        elif view == "categories":
+            source = """(
+                SELECT metrics.*,coalesce(s.config->>'name',s.setting_key) AS category
+                FROM work.v_sprint_category_metrics metrics LEFT JOIN ops.settings s
+                    ON s.id::text=metrics.category_id AND s.kind='category'
+            ) report"""
         parameters = (sprint_id,)
         if view == "capacity" and "ADMIN" not in actor.roles:
             filters += """ AND (user_id = %s OR (%s AND EXISTS (
@@ -54,7 +77,7 @@ def sprint_dashboard(
                 parameters += (actor.user_id,)
         return rows(
             conn,
-            f"SELECT * FROM work.{table} WHERE {filters} ORDER BY {order} LIMIT %s OFFSET %s",
+            f"SELECT * FROM {source} WHERE {filters} ORDER BY {order} LIMIT %s OFFSET %s",
             (*parameters, limit, offset),
         )
 

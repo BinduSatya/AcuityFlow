@@ -9,9 +9,9 @@ type DashboardRow = Record<string, string | number | boolean | null | string[]>;
 const views = [
   { id: 'overview', label: 'Overview', columns: ['item_count', 'completed_count', 'remaining_minutes', 'logged_minutes', 'capacity_minutes'] },
   { id: 'burndown', label: 'Burndown', columns: ['business_date', 'completed_count', 'remaining_minutes', 'logged_minutes', 'capacity_minutes'] },
-  { id: 'tickets', label: 'Tickets', columns: ['title', 'status', 'initial_minutes', 'remaining_minutes'] },
+  { id: 'tickets', label: 'Tickets', columns: ['title', 'status', 'priority', 'severity', 'initial_minutes', 'remaining_minutes'] },
   { id: 'capacity', label: 'Capacity', columns: ['user_id', 'allocated_minutes', 'leave_minutes', 'logged_minutes', 'capacity_minutes'] },
-  { id: 'categories', label: 'Categories', columns: ['category_id', 'item_count', 'completed_count', 'initial_minutes', 'remaining_minutes'] },
+  { id: 'categories', label: 'Categories', columns: ['category', 'item_count', 'completed_count', 'initial_minutes', 'remaining_minutes'] },
   { id: 'reviewers', label: 'Reviewers', columns: ['reviewer_id', 'feedback_assignments', 'submitted_feedback'] },
 ];
 

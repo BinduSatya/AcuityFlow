@@ -56,8 +56,12 @@ export async function list<T>(path: string, signal?: AbortSignal): Promise<T[]> 
   }
 }
 
-export async function downloadFile(id: string, filename: string) {
-  const response = await request(`/review-files/${encodeURIComponent(id)}/download`);
+export function downloadFile(id: string, filename: string) {
+  return download(`/review-files/${encodeURIComponent(id)}/download`, filename);
+}
+
+export async function download(path: string, filename: string) {
+  const response = await request(path);
   const objectUrl = URL.createObjectURL(await response.blob());
   const link = document.createElement('a');
   link.href = objectUrl;

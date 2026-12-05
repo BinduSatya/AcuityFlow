@@ -90,6 +90,7 @@ const navigation = [
   { id: 'actions', label: 'Action Center', icon: NotificationsNoneOutlinedIcon, permission: 'work.read' },
   { id: 'repositories', label: 'Repositories', icon: AccountTreeOutlinedIcon, permission: 'work.read' },
   { id: 'sprints', label: 'Sprints', icon: TimelineOutlinedIcon, permission: 'work.read' },
+  { id: 'board', label: 'Ticket Board', icon: ViewKanbanOutlinedIcon, permission: 'work.read' },
   { id: 'work-items', label: 'Work Items', icon: ViewKanbanOutlinedIcon, permission: 'work.read' },
   { id: 'work-entries', label: 'Work Entries', icon: EventAvailableOutlinedIcon, permission: 'work.read' },
   { id: 'reviews', label: 'Reviews', icon: RateReviewOutlinedIcon, permission: 'review.read' },
@@ -106,12 +107,12 @@ function Workspace({ actor, logout }: { actor: Actor; logout: () => Promise<void
   const location = useLocation();
   const navigate = useNavigate();
   const [requestedView, workItemId] = location.pathname.split('/').slice(1);
-  const aliases: Record<string, string> = { admin: 'directory', leave: 'work-entries', daily: 'my-work', retros: 'sprints', projects: 'overview', work: 'work-entries', tickets: 'work-items', board: 'work-items', notifications: 'actions' };
+  const aliases: Record<string, string> = { admin: 'directory', leave: 'work-entries', daily: 'my-work', retros: 'sprints', projects: 'overview', work: 'work-entries', tickets: 'work-items', notifications: 'actions' };
   const view = aliases[requestedView] || requestedView;
   const menu = navigation.filter(item => can(actor, item.permission) && (!item.admin || actor.roles.includes('ADMIN')));
   const currentView = view ? menu.find(item => item.id === view) : menu[0];
   const projects = useList<Project>('/projects', can(actor, 'work.read'));
-  const linkedItem = useRecord<WorkItem>(`/work-items/${workItemId}`, !!workItemId && view === 'work-items' && can(actor, 'work.read'));
+  const linkedItem = useRecord<WorkItem>(`/work-items/${workItemId}`, !!workItemId && ['work-items', 'board'].includes(view) && can(actor, 'work.read'));
   const project = projects.data?.find(row => row.id === (linkedItem.data?.project_id || selectedProject)) || projects.data?.[0];
   const members = useList<Membership>(`/projects/${project?.id}/memberships`, !!project);
   const manages = !!project && can(actor, 'project.manage') && (actor.roles.includes('ADMIN') ||
@@ -141,8 +142,9 @@ function Workspace({ actor, logout }: { actor: Actor; logout: () => Promise<void
     case 'github': page = <NativeGitHub project={project} />; break;
     case 'work-entries': page = <NativeEntries actor={actor} project={project} members={members.data || []} manages={manages} />; break;
     case 'overview': if (project) page = <Overview key={project.id} project={project} actor={actor} />; break;
+    case 'board':
     case 'work-items':
-      if (project) page = <WorkItems key={project.id} actor={actor} project={project} manages={manages} members={members.data || []} mode="work-items" itemId={workItemId} />;
+      if (project) page = <WorkItems key={project.id} actor={actor} project={project} manages={manages} members={members.data || []} mode={view} itemId={workItemId} />;
       break;
     case 'sprints': if (project) page = <NativeSprints key={project.id} actor={actor} project={project} manages={manages} />; break;
   }

@@ -1,10 +1,16 @@
 import { Alert, Button, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { lazy, Suspense, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { write } from '../api/client';
+import { api, download, write } from '../api/client';
 import { type Actor, type Membership, type Project, type Sprint, type WorkItem, type WorkStatus, businessDate, can, display, Feedback, Panel, Status, useChange, useList, useRecord } from './native';
 
 const OutboundIssue = lazy(() => import('./NativeGitHub').then(module => ({ default: module.OutboundIssue })));
+
+const priorities = ['low', 'normal', 'high', 'urgent'];
+const severities = ['minor', 'moderate', 'major', 'critical'];
+type Category = { id: string; name: string };
+type Attachment = { id: string; filename: string };
+type HistoryEntry = { id: string; event_type: string; actor_name: string | null; occurred_at: string; source: string; before_data: Record<string, unknown>; after_data: Record<string, unknown> };
 
 const states: WorkStatus[] = ['open', 'in_progress', 'blocked', 'done', 'cancelled'];
 
@@ -12,7 +18,7 @@ export function Overview({ project, actor }: { project: Project; actor: Actor })
   const work = useList<WorkItem>(`/projects/${project.id}/work-items`);
   const sprints = useList<Sprint>(`/projects/${project.id}/sprints`);
   const active = sprints.data?.find(sprint => sprint.state === 'active');
-  const blocked = work.data?.filter(item => item.status === 'blocked') || [];
+  const blocked = work.data?.filter(item => (item.status === 'blocked' || item.blocked_by_ids.length > 0) && !['done', 'cancelled'].includes(item.status)) || [];
   const overdue = work.data?.filter(item => item.due_date && item.due_date < businessDate(project.timezone) && !['done', 'cancelled'].includes(item.status)) || [];
   return <Stack spacing={2}>
     <Typography variant="body2" color="text.secondary">{project.name} · Business timezone: {project.timezone} · Counts from visible project records</Typography>
@@ -22,9 +28,10 @@ export function Overview({ project, actor }: { project: Project; actor: Actor })
         ['In progress', work.data?.filter(item => item.status === 'in_progress').length],
         ['Blocked', blocked.length],
         ['Overdue', overdue.length],
+        ['Unassigned', work.data?.filter(item => !item.assignee_ids.length).length],
       ].map(([label, count]) => <div className="metric-card" key={label}><div className="metric-label">{label}</div><div className="metric-value">{count}</div></div>)}</div>
       <Panel title="Needs attention">
-        {blocked.length ? blocked.slice(0, 5).map(item => <div className="data-row" key={item.id}><Button component={Link} to={`/work-items/${item.id}`}>{item.title}</Button><Status value={item.status} /></div>)
+        {blocked.length ? blocked.slice(0, 5).map(item => <div className="data-row" key={item.id}><Button component={Link} to={`/work-items/${item.id}`}>{item.title}</Button><Status value="blocked" /></div>)
           : <Typography color="text.secondary">No blocked items in this project.</Typography>}
         {overdue.length > 0 && <Typography variant="body2" color="warning.main">{overdue.length} unfinished {overdue.length === 1 ? 'item is' : 'items are'} past due.</Typography>}
       </Panel>
@@ -41,23 +48,37 @@ export function Overview({ project, actor }: { project: Project; actor: Actor })
 }
 
 type WorkDetail = WorkItem & {
-  assignments: { id: string; user_id: string; valid_to: string | null }[];
-  links: { id: string; related_id: string; kind: string }[];
-  comments: { id: string; body: string; author_id: string | null; posted_at: string }[];
+  assignments: { id: string; user_id: string; display_name: string; active: boolean; valid_from: string; valid_to: string | null }[];
+  links: { id: string; related_id: string; related_title: string; kind: string }[];
+  comments: { id: string; body: string; author_id: string | null; author_name: string | null; posted_at: string }[];
 };
 
-function ItemForm({ item, projectId, onCreated }: { item?: WorkItem; projectId: string; onCreated?: (item: WorkItem) => void }) {
+function ItemForm({ item, projectId, onCreated, ticketOnly }: { item?: WorkItem; projectId: string; onCreated?: (item: WorkItem) => void; ticketOnly?: boolean }) {
   const [title, setTitle] = useState(item?.title || '');
   const [description, setDescription] = useState(item?.description || '');
   const [due, setDue] = useState(item?.due_date || '');
   const [state, setState] = useState<WorkStatus>(item?.status || 'open');
   const [kind, setKind] = useState('ticket');
+  const [requirements, setRequirements] = useState(item?.requirements || '');
+  const [acceptance, setAcceptance] = useState(item?.acceptance_criteria || '');
+  const [priority, setPriority] = useState(item?.priority || '');
+  const [severity, setSeverity] = useState(item?.severity || '');
+  const [category, setCategory] = useState(item?.category_id || '');
+  const [estimate, setEstimate] = useState(item?.estimate_minutes?.toString() || '');
+  const categories = useRecord<Category[]>('/work-item-categories');
   const change = useChange();
 
   function submit() {
-    const fields = { title: title.trim(), description: description || null, due_date: due || null };
+    const fields = {
+      title: title.trim(), description: description || null, due_date: due || null,
+      requirements: requirements || null, acceptance_criteria: acceptance || null,
+      priority: priority || null, severity: severity || null, category_id: category || null,
+      estimate_minutes: estimate ? Number(estimate) : null,
+    };
+    const changed = item ? Object.fromEntries(Object.entries(fields).filter(([key, value]) =>
+      (item[key as keyof WorkItem] ?? null) !== value)) : fields;
     change.mutate(async () => {
-      if (item) return write(`/work-items/${item.id}`, 'PATCH', { ...fields, status: state, version: item.version });
+      if (item) return write(`/work-items/${item.id}`, 'PATCH', { ...changed, status: state, version: item.version });
       const created = await write<WorkItem>(`/projects/${projectId}/work-items`, 'POST', { ...fields, kind });
       onCreated?.(created);
       return created;
@@ -68,13 +89,28 @@ function ItemForm({ item, projectId, onCreated }: { item?: WorkItem; projectId: 
     {change.error && <Alert severity="error">{change.error.message}</Alert>}
     <TextField label="Title" required value={title} onChange={event => setTitle(event.target.value)} slotProps={{ htmlInput: { maxLength: 160 } }} />
     <TextField label="Description" multiline minRows={2} value={description} onChange={event => setDescription(event.target.value)} />
+    <TextField label="Requirements" multiline value={requirements} onChange={event => setRequirements(event.target.value)} />
+    <TextField label="Acceptance criteria" multiline value={acceptance} onChange={event => setAcceptance(event.target.value)} />
     <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
       {item ? <TextField select label="Status" value={state} onChange={event => setState(event.target.value as WorkStatus)} sx={{ minWidth: 170 }}>
-        {states.map(value => <MenuItem value={value} key={value}>{display(value)}</MenuItem>)}
-      </TextField> : <TextField select label="Type" value={kind} onChange={event => setKind(event.target.value)} sx={{ minWidth: 150 }}>
+        {[item.status, ...item.allowed_statuses].map(value => <MenuItem value={value} key={value}>{display(value)}</MenuItem>)}
+      </TextField> : !ticketOnly && <TextField select label="Type" value={kind} onChange={event => setKind(event.target.value)} sx={{ minWidth: 150 }}>
         <MenuItem value="ticket">Ticket</MenuItem><MenuItem value="action">Action</MenuItem>
       </TextField>}
       <TextField type="date" label="Due date" value={due} onChange={event => setDue(event.target.value)} slotProps={{ inputLabel: { shrink: true } }} />
+    </Stack>
+    <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+      <TextField select label="Priority" value={priority} onChange={event => setPriority(event.target.value)} sx={{ minWidth: 135 }}>
+        <MenuItem value="">None</MenuItem>{[...new Set([...priorities, priority].filter(Boolean))].map(value => <MenuItem key={value} value={value}>{display(value)}</MenuItem>)}
+      </TextField>
+      <TextField select label="Severity" value={severity} onChange={event => setSeverity(event.target.value)} sx={{ minWidth: 135 }}>
+        <MenuItem value="">None</MenuItem>{[...new Set([...severities, severity].filter(Boolean))].map(value => <MenuItem key={value} value={value}>{display(value)}</MenuItem>)}
+      </TextField>
+      <TextField select label="Category" value={category} onChange={event => setCategory(event.target.value)} sx={{ minWidth: 150 }}>
+        <MenuItem value="">None</MenuItem>{categories.data?.map(value => <MenuItem key={value.id} value={value.id}>{value.name}</MenuItem>)}
+        {category && !categories.data?.some(value => value.id === category) && <MenuItem value={category}>Existing category</MenuItem>}
+      </TextField>
+      <TextField type="number" label="Estimate in minutes" value={estimate} onChange={event => setEstimate(event.target.value)} slotProps={{ htmlInput: { min: 0, max: 600000 } }} />
       <Button type="submit" variant="contained" disabled={change.isPending || !title.trim()}>{item ? 'Save changes' : 'Create work item'}</Button>
     </Stack>
   </Stack>;
@@ -86,24 +122,41 @@ function ItemDetails({ item, actor, manages, members, items }: { item: WorkDetai
   const [related, setRelated] = useState('');
   const [linkKind, setLinkKind] = useState('depends_on');
   const change = useChange();
-  const editable = can(actor, 'work.write');
-  const assigned = item.assignments.filter(assignment => !assignment.valid_to || new Date(assignment.valid_to).getTime() > Date.now());
+  const editable = can(actor, 'work.write') && !item.archived_at;
+  const assigned = item.assignments.filter(assignment => assignment.active);
   const canEdit = editable && (manages || actor.userId === item.creator_id || assigned.some(assignment => assignment.user_id === actor.userId));
   const memberName = (id: string) => members.find(member => member.user_id === id)?.display_name || id;
   const prefix = `/work-items/${item.id}`;
 
   return <Stack spacing={2}>
+    {change.error && <Alert severity="error">{change.error.message}</Alert>}
     <Panel title={item.title}>
       <Stack direction="row" spacing={1} alignItems="center"><Status value={item.status} /><Typography>{display(item.kind)}</Typography></Stack>
+      {item.archived_at && <Alert severity="info">Archived {new Date(item.archived_at).toLocaleString()}</Alert>}
+      {item.blocked_by_ids.length > 0 && <Alert severity="warning">Waiting on {item.blocked_by_ids.length} dependencies</Alert>}
       {item.description && <Typography sx={{ whiteSpace: 'pre-wrap' }}>{item.description}</Typography>}
+      {item.requirements && <Typography sx={{ whiteSpace: 'pre-wrap' }}>Requirements: {item.requirements}</Typography>}
+      {item.acceptance_criteria && <Typography sx={{ whiteSpace: 'pre-wrap' }}>Acceptance criteria: {item.acceptance_criteria}</Typography>}
+      {item.priority && <Typography>Priority: {display(item.priority)}</Typography>}
+      {item.severity && <Typography>Severity: {display(item.severity)}</Typography>}
       {item.due_date && <Typography variant="body2">Due {item.due_date}</Typography>}
+      {manages && editable && <Button color="warning" disabled={change.isPending} onClick={() => {
+        if (window.confirm('Archive this work item?')) change.mutate(() => write(`${prefix}/archive`, 'POST', { version: item.version }));
+      }}>Archive work item</Button>}
       {canEdit && <ItemForm key={item.version} item={item} projectId={item.project_id} />}
     </Panel>
+    <RemainingEffort key={item.version} item={item} editable={canEdit} />
     {canEdit && item.kind === 'ticket' && <Suspense fallback={<Feedback loading />}><OutboundIssue item={item} /></Suspense>}
     <Panel title="Assignments and links">
-      {change.error && <Alert severity="error">{change.error.message}</Alert>}
-      <Typography>{assigned.length ? assigned.map(assignment => memberName(assignment.user_id)).join(', ') : 'No active assignees'}</Typography>
-      {item.links.map(link => <Typography key={link.id}>{display(link.kind)} · <Link to={`/tickets/${link.related_id}`}>{items.find(row => row.id === link.related_id)?.title || link.related_id}</Link></Typography>)}
+      {!assigned.length && <Typography>No active assignees</Typography>}
+      {item.assignments.map(assignment => <div className="data-row" key={assignment.id}>
+        <Typography>{assignment.display_name} ? {new Date(assignment.valid_from).toLocaleString()} to {assignment.valid_to ? new Date(assignment.valid_to).toLocaleString() : 'present'}</Typography>
+        {assignment.active && manages && editable && <Button disabled={change.isPending} onClick={() => change.mutate(() => write(`${prefix}/assignments/${assignment.id}`, 'DELETE'))}>End assignment</Button>}
+      </div>)}
+      {item.links.map(link => <div className="data-row" key={link.id}>
+        <Typography>{item.blocked_by_ids.includes(link.related_id) && link.kind === 'depends_on' ? 'Blocked by' : display(link.kind)} ? <Link to={`/work-items/${link.related_id}`}>{link.related_title}</Link></Typography>
+        {manages && editable && <Button disabled={change.isPending} onClick={() => change.mutate(() => write(`${prefix}/links/${link.id}`, 'DELETE'))}>Remove link</Button>}
+      </div>)}
       {manages && editable && <Stack spacing={2}>
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
           <TextField select size="small" label="Assignee" value={person} onChange={event => setPerson(event.target.value)} sx={{ minWidth: 200 }}>
@@ -125,7 +178,7 @@ function ItemDetails({ item, actor, manages, members, items }: { item: WorkDetai
     </Panel>
     <Panel title="Comments">
       {!item.comments.length && <Typography color="text.secondary">No comments yet.</Typography>}
-      {item.comments.map(entry => <div className="data-row" key={entry.id}><div><Typography variant="subtitle2">{entry.author_id ? memberName(entry.author_id) : 'GitHub'}</Typography><Typography sx={{ whiteSpace: 'pre-wrap' }}>{entry.body}</Typography></div><Typography variant="body2" color="text.secondary">{new Date(entry.posted_at).toLocaleString()}</Typography></div>)}
+      {item.comments.map(entry => <div className="data-row" key={entry.id}><div><Typography variant="subtitle2">{entry.author_name || (entry.author_id ? memberName(entry.author_id) : 'GitHub')}</Typography><Typography sx={{ whiteSpace: 'pre-wrap' }}>{entry.body}</Typography></div><Typography variant="body2" color="text.secondary">{new Date(entry.posted_at).toLocaleString()}</Typography></div>)}
       {editable && <Stack component="form" direction={{ xs: 'column', sm: 'row' }} spacing={1} onSubmit={event => {
         event.preventDefault();
         change.mutate(async () => { await write(`${prefix}/comments`, 'POST', { body: comment.trim() }); setComment(''); });
@@ -134,19 +187,94 @@ function ItemDetails({ item, actor, manages, members, items }: { item: WorkDetai
         <Button type="submit" variant="contained" disabled={!comment.trim() || change.isPending}>Post comment</Button>
       </Stack>}
     </Panel>
+    <ItemFiles prefix={prefix} editable={editable} />
+    <ItemHistory prefix={prefix} />
   </Stack>;
+}
+
+function RemainingEffort({ item, editable }: { item: WorkItem; editable: boolean }) {
+  const [remaining, setRemaining] = useState(item.remaining_minutes?.toString() || '');
+  const change = useChange();
+  return <Panel title="Effort">
+    <Typography>Baseline: {item.baseline_estimate_minutes ?? '?'} ? Estimate: {item.estimate_minutes ?? '?'} ? Remaining: {item.remaining_minutes ?? '?'} minutes</Typography>
+    {change.error && <Alert severity="error">{change.error.message}</Alert>}
+    {editable && <Stack component="form" direction="row" spacing={1} onSubmit={event => {
+      event.preventDefault();
+      change.mutate(() => write(`/work-items/${item.id}/remaining`, 'PUT', { version: item.version, remaining_minutes: Number(remaining) }));
+    }}>
+      <TextField required type="number" label="Remaining minutes" value={remaining} onChange={event => setRemaining(event.target.value)} slotProps={{ htmlInput: { min: 0, max: 600000 } }} />
+      <Button type="submit" disabled={!remaining || change.isPending}>Update remaining effort</Button>
+    </Stack>}
+  </Panel>;
+}
+
+function ItemFiles({ prefix, editable }: { prefix: string; editable: boolean }) {
+  const path = `${prefix}/attachments`;
+  const files = useList<Attachment>(path);
+  const change = useChange();
+  return <Panel title="Attachments">
+    <Feedback error={files.error} loading={files.isPending}>
+      {files.data?.map(file => <Button key={file.id} onClick={() => change.mutate(() => download(`${path}/${file.id}/download`, file.filename))} sx={{ alignSelf: 'flex-start' }}>Download {file.filename}</Button>)}
+    </Feedback>
+    {change.error && <Alert severity="error">{change.error.message}</Alert>}
+    {editable && <Button component="label" disabled={change.isPending} sx={{ alignSelf: 'flex-start' }}>Attach file
+      <input type="file" hidden onChange={event => {
+        const file = event.target.files?.[0];
+        event.target.value = '';
+        if (file) change.mutate(() => api(`${path}?filename=${encodeURIComponent(file.name)}`, {
+          method: 'POST', body: file, headers: { 'Content-Type': file.type || 'application/octet-stream' },
+        }));
+      }} />
+    </Button>}
+  </Panel>;
+}
+
+function ItemHistory({ prefix }: { prefix: string }) {
+  const history = useList<HistoryEntry>(`${prefix}/history`);
+  return <Panel title="Change history">
+    <Feedback error={history.error} loading={history.isPending}>
+      {history.data?.map(entry => <details key={entry.id}>
+        <summary>{display(entry.event_type)} ? {entry.actor_name || display(entry.source)} ? {new Date(entry.occurred_at).toLocaleString()}</summary>
+        {Object.entries(entry.after_data).filter(([field, value]) =>
+          !['id', 'version', 'updated_at', 'created_at', 'details'].includes(field) &&
+          JSON.stringify(entry.before_data[field]) !== JSON.stringify(value)).map(([field, value]) =>
+          <Typography variant="body2" key={field}>{display(field)}: {String(entry.before_data[field] ?? '?')} ? {String(value ?? '?')}</Typography>)}
+      </details>)}
+    </Feedback>
+  </Panel>;
 }
 
 export function WorkItems({ actor, project, manages, members, mode, itemId }: {
   actor: Actor; project: Project; manages: boolean; members: Membership[]; mode: string; itemId?: string;
 }) {
-  const records = useList<WorkItem>(`/projects/${project.id}/work-items`);
+  const [archived, setArchived] = useState(false);
+  const records = useList<WorkItem>(`/projects/${project.id}/work-items?archived=${archived}`);
+  const categories = useRecord<Category[]>('/work-item-categories');
   const selected = useRecord<WorkDetail>(`/work-items/${itemId}`, !!itemId);
   const navigate = useNavigate();
   const [search, setSearch] = useState('');
   const [creating, setCreating] = useState(false);
+  const [assignee, setAssignee] = useState('');
+  const [priority, setPriority] = useState('');
+  const [severity, setSeverity] = useState('');
+  const [category, setCategory] = useState('');
+  const [sort, setSort] = useState('recent');
+  const change = useChange();
   const items = records.data || [];
-  const shown = items.filter(item => item.title.toLocaleLowerCase().includes(search.toLocaleLowerCase()));
+  const shown = items.filter(item =>
+    (mode !== 'board' || item.kind === 'ticket') &&
+    item.title.toLocaleLowerCase().includes(search.toLocaleLowerCase()) &&
+    (!assignee || (assignee === 'unassigned' ? !item.assignee_ids.length : item.assignee_ids.includes(assignee))) &&
+    (!priority || item.priority === priority) && (!severity || item.severity === severity) &&
+    (!category || item.category_id === category));
+  if (sort === 'priority') shown.sort((a, b) => priorities.indexOf(b.priority || '') - priorities.indexOf(a.priority || ''));
+  if (sort === 'severity') shown.sort((a, b) => severities.indexOf(b.severity || '') - severities.indexOf(a.severity || ''));
+  const itemMeta = (item: WorkItem) => [
+    item.assignee_ids.map(id => members.find(member => member.user_id === id)?.display_name || id).join(', ') || 'Unassigned',
+    item.priority && `Priority: ${display(item.priority)}`,
+    item.severity && `Severity: ${display(item.severity)}`,
+    item.blocked_by_ids.length > 0 && `Blocked by ${item.blocked_by_ids.length}`,
+  ].filter(Boolean).join(' ? ');
   if (itemId) return <Stack spacing={2}>
     <Button component={Link} to={`/${mode}`} sx={{ alignSelf: 'flex-start' }}>Back to {mode}</Button>
     <Feedback error={selected.error} loading={selected.isPending}>
@@ -157,20 +285,46 @@ export function WorkItems({ actor, project, manages, members, mode, itemId }: {
   return <Stack spacing={2}>
     <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
       <TextField size="small" label="Search work items" value={search} onChange={event => setSearch(event.target.value)} />
-      {can(actor, 'work.write') && <Button variant="contained" onClick={() => setCreating(open => !open)}>{creating ? 'Cancel' : 'New work item'}</Button>}
+      {can(actor, 'work.write') && <Button variant="contained" onClick={() => { setArchived(false); setCreating(open => !open); }}>{creating ? 'Cancel' : mode === 'board' ? 'New ticket' : 'New work item'}</Button>}
     </Stack>
-    {creating && <Panel title="New work item"><ItemForm projectId={project.id} onCreated={item => { setCreating(false); navigate(`/${mode}/${item.id}`); }} /></Panel>}
+    <Stack direction="row" gap={1} flexWrap="wrap">
+      <TextField select size="small" label="Assignee" value={assignee} onChange={event => setAssignee(event.target.value)} sx={{ minWidth: 145 }}>
+        <MenuItem value="">All assignees</MenuItem><MenuItem value="unassigned">Unassigned</MenuItem>
+        {members.map(member => <MenuItem key={member.id} value={member.user_id}>{member.display_name}</MenuItem>)}
+      </TextField>
+      <TextField select size="small" label="Priority" value={priority} onChange={event => setPriority(event.target.value)} sx={{ minWidth: 120 }}>
+        <MenuItem value="">All priorities</MenuItem>{priorities.map(value => <MenuItem key={value} value={value}>{display(value)}</MenuItem>)}
+      </TextField>
+      <TextField select size="small" label="Severity" value={severity} onChange={event => setSeverity(event.target.value)} sx={{ minWidth: 120 }}>
+        <MenuItem value="">All severities</MenuItem>{severities.map(value => <MenuItem key={value} value={value}>{display(value)}</MenuItem>)}
+      </TextField>
+      <TextField select size="small" label="Category" value={category} onChange={event => setCategory(event.target.value)} sx={{ minWidth: 130 }}>
+        <MenuItem value="">All categories</MenuItem>{categories.data?.map(value => <MenuItem key={value.id} value={value.id}>{value.name}</MenuItem>)}
+      </TextField>
+      <TextField select size="small" label="Sort by" value={sort} onChange={event => setSort(event.target.value)} sx={{ minWidth: 135 }}>
+        <MenuItem value="recent">Newest first</MenuItem><MenuItem value="priority">Priority</MenuItem><MenuItem value="severity">Severity</MenuItem>
+      </TextField>
+      <Button onClick={() => setArchived(value => !value)}>{archived ? 'Show active' : 'Show archived'}</Button>
+    </Stack>
+    {change.error && <Alert severity="error">{change.error.message}</Alert>}
+    {creating && <Panel title={mode === 'board' ? 'New ticket' : 'New work item'}><ItemForm ticketOnly={mode === 'board'} projectId={project.id} onCreated={item => { setCreating(false); navigate(`/${mode}/${item.id}`); }} /></Panel>}
     <Feedback error={records.error} loading={records.isPending}>
-      {!shown.length && <Alert severity="info">{search ? 'No work items match your search.' : 'This project has no work items.'}</Alert>}
+      {!shown.length && <Alert severity="info">{search || assignee || priority || severity || category ? 'No work items match your filters.' : 'No work items to display.'}</Alert>}
       {!!shown.length && (mode === 'board' ? <div className="board-grid" style={{ gridTemplateColumns: 'repeat(5, minmax(200px, 1fr))' }}>
         {states.map(state => <section key={state} className="board-column">
           <div className="board-column-header">{display(state)}<span>{shown.filter(item => item.status === state).length}</span></div>
-          {shown.filter(item => item.status === state).map(item => <button className="board-ticket" key={item.id} onClick={() => navigate(`/${mode}/${item.id}`)}>
-            <div className="board-ticket-title">{item.title}</div><div className="board-ticket-meta">{display(item.kind)}</div>
-          </button>)}
+          {shown.filter(item => item.status === state).map(item => <div className="board-ticket" key={item.id}>
+            <Button component={Link} to={`/${mode}/${item.id}`}>{item.title}</Button>
+            <div className="board-ticket-meta">{itemMeta(item)}</div>
+            {!item.archived_at && can(actor, 'work.write') && (manages || item.creator_id === actor.userId || item.assignee_ids.includes(actor.userId)) &&
+              <TextField select size="small" fullWidth label={`Move ${item.title}`} value="" disabled={change.isPending}
+                onChange={event => change.mutate(() => write(`/work-items/${item.id}`, 'PATCH', { version: item.version, status: event.target.value }))}>
+                {item.allowed_statuses.map(value => <MenuItem key={value} value={value}>{display(value)}</MenuItem>)}
+              </TextField>}
+          </div>)}
         </section>)}
       </div> : <Panel title="Work items">
-        {shown.map(item => <div className="data-row" key={item.id}><Button component={Link} to={`/${mode}/${item.id}`}>{item.title}</Button><Status value={item.status} /></div>)}
+        {shown.map(item => <div className="data-row" key={item.id}><Button component={Link} to={`/${mode}/${item.id}`}>{item.title}</Button><Typography variant="body2">{itemMeta(item)}</Typography><Status value={item.status} /></div>)}
       </Panel>)}
     </Feedback>
   </Stack>;
