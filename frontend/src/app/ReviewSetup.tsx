@@ -1,8 +1,8 @@
 import { Alert, Button, Checkbox, FormControlLabel, MenuItem, Stack, TextField, Typography } from '@mui/material';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { write } from '../api/client';
-import { type Actor, type User, businessDate, Panel, useChange } from './native';
-import { defaultScoring, type ReviewQuestion, type ReviewTemplate, type ScoringPolicy } from './reviewTypes';
+import { type Actor, type Unit, type User, businessDate, Feedback, Panel, useChange, useRecord } from './native';
+import { defaultScoring, type ReviewQuestion, type ReviewTemplate, type ScoringPolicy, type TemplateApplicability } from './reviewTypes';
 
 const blankQuestion: ReviewQuestion = { code: '', prompt: '', required: true, scored: false, weight: 1, kind: 'text' };
 const monthly: ReviewQuestion[] = [
@@ -102,11 +102,36 @@ function ScoreSettings({ scoring, users, change }: { scoring: ScoringPolicy; use
   </Stack>;
 }
 
-export function TemplateForm({ templates, users }: { templates: ReviewTemplate[]; users: User[] }) {
+function UnitSelect({ label, units, value, onChange }: { label: string; units: Unit[]; value: string[]; onChange: (ids: string[]) => void }) {
+  return <TextField select label={label} value={value} sx={{ minWidth: 260 }}
+    helperText={value.length ? undefined : 'All'}
+    slotProps={{ select: { multiple: true, renderValue: selected => (selected as string[]).map(id => units.find(unit => unit.id === id)?.name ?? 'Unknown').join(', ') } }}
+    onChange={event => onChange(typeof event.target.value === 'string' ? event.target.value.split(',') : event.target.value as unknown as string[])}>
+    {units.map(unit => <MenuItem key={unit.id} value={unit.id}><Checkbox size="small" checked={value.includes(unit.id)} />{unit.name}</MenuItem>)}
+  </TextField>;
+}
+
+function ApplicabilitySettings({ units, value, change }: { units: Unit[]; value: TemplateApplicability; change: (value: TemplateApplicability) => void }) {
+  const departments = units.filter(unit => unit.kind === 'department');
+  const designations = units.filter(unit => unit.kind === 'designation');
+  return <Stack spacing={1}>
+    <Typography variant="subtitle2">Who this template applies to</Typography>
+    <Stack direction={{ xs: 'column', md: 'row' }} gap={2}>
+      <UnitSelect label="Departments" units={departments} value={value.department_ids ?? []} onChange={ids => change({ ...value, department_ids: ids })} />
+      <UnitSelect label="Designations" units={designations} value={value.designation_ids ?? []} onChange={ids => change({ ...value, designation_ids: ids })} />
+    </Stack>
+    <Typography variant="caption" color="text.secondary">Leave both empty to apply the template to every employee who can complete a self-review. When you start a cycle, matching employees are selected automatically.</Typography>
+  </Stack>;
+}
+
+const noRules: TemplateApplicability = { department_ids: [], designation_ids: [] };
+
+export function TemplateForm({ templates, users, units = [] }: { templates: ReviewTemplate[]; users: User[]; units?: Unit[] }) {
   const [name, setName] = useState('');
   const [previous, setPrevious] = useState('');
   const [questions, setQuestions] = useState([blankQuestion]);
   const [scoring, setScoring] = useState(defaultScoring);
+  const [applicability, setApplicability] = useState<TemplateApplicability>(noRules);
   const change = useChange();
 
   function loadPreset(kind: 'monthly' | 'semiannual') {
@@ -135,8 +160,8 @@ export function TemplateForm({ templates, users }: { templates: ReviewTemplate[]
         const configured = questions.map(({ options, ...question }) => ({
           ...question, section: question.section?.trim() || undefined, ...(question.kind === 'choice' && { options: options?.map(value => value.trim()).filter(Boolean) }),
         }));
-        await write('/review-templates', 'POST', { name: name.trim(), previous_id: previous || null, questions: configured, scoring });
-        setName(''); setPrevious(''); setQuestions([blankQuestion]); setScoring(defaultScoring);
+        await write('/review-templates', 'POST', { name: name.trim(), previous_id: previous || null, questions: configured, scoring, applicability });
+        setName(''); setPrevious(''); setQuestions([blankQuestion]); setScoring(defaultScoring); setApplicability(noRules);
       });
     }}>
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
@@ -146,10 +171,12 @@ export function TemplateForm({ templates, users }: { templates: ReviewTemplate[]
           const template = templates.find(row => row.id === id);
           setPrevious(id); setName(template?.name || ''); setQuestions(template?.definition.questions || [blankQuestion]);
           setScoring(template?.definition.scoring ?? defaultScoring);
+          setApplicability({ ...noRules, ...template?.applicability });
         }} sx={{ minWidth: 230 }}>
           <MenuItem value="">New template</MenuItem>{templates.map(row => <MenuItem key={row.id} value={row.id}>{row.name} · r{row.revision}</MenuItem>)}
         </TextField>
       </Stack>
+      <ApplicabilitySettings units={units} value={applicability} change={setApplicability} />
       <ScoreSettings scoring={scoring} users={users} change={partial => setScoring(current => ({ ...current, ...partial }))} />
       {questions.map((question, index) => <QuestionEditor key={index} question={question}
         onChange={partial => setQuestions(rows => rows.map((row, current) => current === index ? { ...row, ...partial } : row))}
@@ -178,6 +205,13 @@ export function CycleForm({ actor, templates, users }: { actor: Actor; templates
   const [dates, setDates] = useState<Record<string, string>>({ deadline: '' });
   const [selected, setSelected] = useState<string[]>([]);
   const change = useChange();
+  const eligibility = useRecord<{ employees: { user_id: string; name: string }[]; rules: Required<TemplateApplicability> }>(
+    `/review-templates/${template}/eligible-employees?period_start=${start}&period_end=${end}`, !!template && !!start && !!end && end >= start);
+  const eligible = eligibility.data?.employees.map(person => person.user_id);
+  const restricted = !!eligibility.data && (eligibility.data.rules.department_ids.length > 0 || eligibility.data.rules.designation_ids.length > 0);
+  // Pre-select the employees who match the template's rules for this period (spec 15.03).
+  useEffect(() => { if (eligible) setSelected(eligible); }, [eligible?.join(',')]);
+  const outside = eligible ? selected.filter(id => !eligible.includes(id)).length : 0;
   return <Panel title="Start a review cycle">
     {change.error && <Alert severity="error">{change.error.message}</Alert>}
     <Stack component="form" spacing={2} onSubmit={event => {
@@ -208,8 +242,15 @@ export function CycleForm({ actor, templates, users }: { actor: Actor; templates
           slotProps={{ inputLabel: { shrink: true } }} />)}
       </Stack>
       <Typography variant="subtitle2">Employees to review</Typography>
+      {!!template && <Feedback error={eligibility.error} loading={eligibility.isPending}>
+        {eligible && <Alert severity="info" action={<Button size="small" onClick={() => setSelected(eligible)}>Select eligible ({eligible.length})</Button>}>
+          {restricted ? `${eligible.length} employees match this template's department and designation rules for the period.`
+            : `This template applies to everyone. ${eligible.length} employees are eligible for the period.`}
+          {outside > 0 && ` ${outside} selected employee${outside === 1 ? ' is' : 's are'} outside the template's rules; this is recorded with the cycle.`}
+        </Alert>}
+      </Feedback>}
       <Stack direction="row" flexWrap="wrap" gap={1}>{users.filter(user => user.status === 'active' && user.userId !== actor.userId).map(user =>
-        <FormControlLabel key={user.userId} label={user.name} control={<Checkbox checked={selected.includes(user.userId)}
+        <FormControlLabel key={user.userId} label={eligible && !eligible.includes(user.userId) ? `${user.name} (not eligible)` : user.name} control={<Checkbox checked={selected.includes(user.userId)}
           onChange={event => setSelected(previous => event.target.checked ? [...previous, user.userId] : previous.filter(id => id !== user.userId))} />} />)}</Stack>
       <Button type="submit" variant="contained" disabled={change.isPending || !template || !selected.length || !name.trim() || end < start} sx={{ alignSelf: 'flex-start' }}>Start cycle</Button>
     </Stack>

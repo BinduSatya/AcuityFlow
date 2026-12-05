@@ -73,10 +73,18 @@ MANAGER_ELIGIBLE = (
 )
 
 
+class TemplateApplicability(BaseModel):
+    """Populations a template applies to; empty lists mean every eligible employee."""
+
+    department_ids: list[UUID] = Field(default_factory=list, max_length=50)
+    designation_ids: list[UUID] = Field(default_factory=list, max_length=50)
+
+
 class TemplateCreate(BaseModel):
     name: Name
     questions: list[Question] = Field(min_length=1, max_length=50)
     scoring: ScoringPolicy = Field(default_factory=ScoringPolicy)
+    applicability: TemplateApplicability = Field(default_factory=TemplateApplicability)
     previous_id: UUID | None = None
 
 
@@ -185,12 +193,33 @@ def create_template(payload: TemplateCreate, request: Request):
             if previous["revision"] != latest:
                 raise HTTPException(409, "Template revision changed")
             revision = latest + 1
+        applicability = payload.applicability.model_dump(mode="json")
+        units = {
+            kind: list(dict.fromkeys(applicability[f"{kind}_ids"]))
+            for kind in ("department", "designation")
+        }
+        for kind, ids in units.items():
+            if ids and row(
+                conn,
+                """SELECT count(*) AS total FROM people.org_units
+                   WHERE id=ANY(%s::uuid[]) AND kind=%s AND organisation_id=%s""",
+                (ids, kind, actor.organisation_id),
+            )["total"] != len(ids):
+                raise HTTPException(422, f"Unknown {kind} in template applicability")
         template = row(
             conn,
             """INSERT INTO review.review_templates
-              (organisation_id,template_key,revision,name,state,definition,published_at)
-              VALUES (%s,%s,%s,%s,'published',%s,now()) RETURNING *""",
-            (actor.organisation_id, template_key, revision, payload.name, Jsonb(definition)),
+              (organisation_id,template_key,revision,name,state,definition,applicability,
+               published_at)
+              VALUES (%s,%s,%s,%s,'published',%s,%s,now()) RETURNING *""",
+            (
+                actor.organisation_id,
+                template_key,
+                revision,
+                payload.name,
+                Jsonb(definition),
+                Jsonb({f"{kind}_ids": ids for kind, ids in units.items()}),
+            ),
         )
         audit(conn, actor, "review_template", "published", template)
         return template
@@ -247,14 +276,29 @@ def create_cycle(payload: CycleCreate, request: Request):
             raise HTTPException(
                 422, "Every review employee must be active and eligible for self-review"
             )
-        required(
+        template = required(
             row(
                 conn,
-                "SELECT id FROM review.review_templates WHERE id=%s AND state='published' AND organisation_id=%s",
+                "SELECT id,applicability FROM review.review_templates WHERE id=%s AND state='published' AND organisation_id=%s",
                 (payload.template_id, actor.organisation_id),
             ),
             "Template",
         )
+        # Record the eligibility basis used for this cycle; Admins may still adjust the list.
+        from .relational_review_workspace import eligible_employees
+
+        rules = template["applicability"] or {}
+        matching = {
+            person["user_id"]
+            for person in eligible_employees(
+                conn, actor, rules, payload.period_start, payload.period_end
+            )
+        }
+        eligibility = {
+            "rules": rules,
+            "employee_ids": employees,
+            "outside_rules": [employee for employee in employees if employee not in matching],
+        }
         cycle = row(
             conn,
             """INSERT INTO review.review_cycles
@@ -300,7 +344,7 @@ def create_cycle(payload: CycleCreate, request: Request):
             (cycle["id"],),
         )
         enqueue_cycle_emails(conn, request.app.state.settings, cycle)
-        audit(conn, actor, "review_cycle", "created", cycle)
+        audit(conn, actor, "review_cycle", "created", {**cycle, "eligibility": eligibility})
         return cycle
 
     return secured(request, "review.formal", create, role="ADMIN", people=True)
