@@ -22,13 +22,14 @@ CHAT_SCOPE = "https://www.googleapis.com/auth/chat.bot"
 GOOGLE_REQUEST = GoogleRequest(urllib3.PoolManager(timeout=urllib3.Timeout(total=8), retries=False))
 CURRENT_TICKETS = re.compile(
     r"(?:(?:what are|show(?: me)?|list(?: me)?) )?"
-    r"(?:my (?:current |open |assigned )?tickets|tickets assigned to me)(?: please)?[?.!]*",
+    r"(?:my (?:(?P<status>current|open|closed|completed|assigned) )?tickets"
+    r"|tickets assigned to me)(?: please)?[?.!]*",
     re.IGNORECASE,
 )
 TICKET_LIMIT = 10
 
 
-def _current_tickets(request: Request, config: Settings, email: str) -> str:
+def _current_tickets(request: Request, config: Settings, email: str, *, closed: bool) -> str:
     from .relational_identity_routes import native_pool
 
     with native_pool(request).connection() as conn:
@@ -42,7 +43,7 @@ def _current_tickets(request: Request, config: Settings, email: str) -> str:
             WHERE lower(u.email) = %s AND u.status = 'active'
               AND people.has_permission(u.id, 'work.read')
               AND tstzrange(a.valid_from, a.valid_to, '[)') @> transaction_timestamp()
-              AND i.kind = 'ticket' AND i.status NOT IN ('done', 'cancelled')
+              AND i.kind = 'ticket' AND (i.status IN ('done', 'cancelled')) = %s
               AND (
                   people.has_role(u.id, 'ADMIN', transaction_timestamp())
                   OR EXISTS (
@@ -54,12 +55,13 @@ def _current_tickets(request: Request, config: Settings, email: str) -> str:
             ORDER BY i.due_date NULLS LAST, i.created_at DESC, i.id
             LIMIT %s
             """,
-            (email, TICKET_LIMIT + 1),
+            (email, closed, TICKET_LIMIT + 1),
         ).fetchall()
+    state = "closed" if closed else "open"
     if not tickets:
-        return "You have no open tickets available to view."
+        return f"You have no {state} tickets available to view."
     origin = config.frontend_origin.rstrip("/")
-    lines = ["Your open tickets, ordered by due date:"]
+    lines = [f"Your {state} tickets, ordered by due date:"]
     for item_id, title, status, due_date, project in tickets[:TICKET_LIMIT]:
         due = f", due {due_date.isoformat()}" if due_date else ""
         label = status.replace("_", " ").capitalize()
@@ -111,9 +113,15 @@ def chat_router(config: Settings) -> APIRouter:
             chat_id = user_name.removeprefix("users/")
             email = email_by_chat_id.get(chat_id)
             query = " ".join((incoming.get("text") or "").split())
-            if CURRENT_TICKETS.fullmatch(query):
+            ticket_request = CURRENT_TICKETS.fullmatch(query)
+            if ticket_request:
                 if email:
-                    message = _current_tickets(request, config, email)
+                    message = _current_tickets(
+                        request,
+                        config,
+                        email,
+                        closed=(ticket_request["status"] or "").lower() in {"closed", "completed"},
+                    )
                 else:
                     message = (
                         "Ask your AcuityFlow administrator to link your account. "
@@ -121,7 +129,7 @@ def chat_router(config: Settings) -> APIRouter:
                     )
             else:
                 message = (
-                    "Ask “What are my current tickets?” to see your open assignments. "
+                    "Ask “What are my open tickets?” or “What are my closed tickets?” "
                     f"Your Google Chat user ID is {chat_id}."
                 )
         return {

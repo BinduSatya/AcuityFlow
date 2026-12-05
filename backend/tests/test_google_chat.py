@@ -91,8 +91,10 @@ def test_current_tickets_uses_only_the_mapped_sender_in_a_dm(monkeypatch):
     )
     queries = []
 
-    def current_tickets(request, config, email):
-        queries.append(email)
+    def current_tickets(request, config, email, *, closed):
+        queries.append((email, closed))
+        if closed:
+            return "Your closed ticket: Finish the dashboard"
         return "Your open ticket: Fix the dashboard"
 
     monkeypatch.setattr(google_chat, "_current_tickets", current_tickets)
@@ -117,12 +119,14 @@ def test_current_tickets_uses_only_the_mapped_sender_in_a_dm(monkeypatch):
     }
     with TestClient(app, headers={"Authorization": "Bearer trusted"}) as client:
         assert "Fix the dashboard" in client.post(PATH, json=event).text
+        event["chat"]["messagePayload"]["message"]["text"] = "What are my closed tickets?"
+        assert "Finish the dashboard" in client.post(PATH, json=event).text
         event["chat"]["messagePayload"]["space"]["spaceType"] = "SPACE"
-        assert "Fix the dashboard" not in client.post(PATH, json=event).text
+        assert "Finish the dashboard" not in client.post(PATH, json=event).text
         event["chat"]["messagePayload"]["space"]["spaceType"] = "DIRECT_MESSAGE"
         event["chat"]["user"]["name"] = "users/87654"
         assert "link your account" in client.post(PATH, json=event).text
-    assert queries == ["employee@example.com"]
+    assert queries == [("employee@example.com", False), ("employee@example.com", True)]
 
 
 def test_unmapped_ticket_assignment_is_queued_for_email(monkeypatch):
