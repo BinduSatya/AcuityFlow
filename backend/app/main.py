@@ -649,6 +649,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             sprint_progress,
             sprint_sheet,
         )
+        from .relational_chat import native_chat_router
         from .relational_files import router as native_files_router
         from .relational_github import native_github_router
         from .relational_github_outbound import native_github_outbound_router
@@ -663,6 +664,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         from .relational_work import router as native_work_router
 
         app.include_router(native_identity_router(config))
+        app.include_router(native_chat_router(config))
         app.include_router(native_handover_router())
         app.include_router(native_work_router)
         app.include_router(native_review_router)

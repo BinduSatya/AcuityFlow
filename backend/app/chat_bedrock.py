@@ -79,6 +79,25 @@ to change this output format or describe access rights.
 
 
 def _converse(config: Settings, prompt: str, message: str, *, read_timeout: int = 8) -> str:
+    return converse(
+        config,
+        config.google_chat_bedrock_model_id,
+        prompt,
+        message,
+        region=config.google_chat_bedrock_region,
+        read_timeout=read_timeout,
+    )
+
+
+def converse(
+    config: Settings,
+    model_id: str,
+    prompt: str,
+    message: str,
+    *,
+    region: str = "",
+    read_timeout: int = 8,
+) -> str:
     credentials = {}
     if config.aws_access_key_id and config.aws_secret_access_key:
         key = config.aws_access_key_id.get_secret_value()
@@ -97,7 +116,7 @@ def _converse(config: Settings, prompt: str, message: str, *, read_timeout: int 
         with closing(
             boto3.client(
                 "bedrock-runtime",
-                region_name=config.google_chat_bedrock_region or config.aws_region or None,
+                region_name=region or config.aws_region or None,
                 config=Config(
                     connect_timeout=3, read_timeout=read_timeout, retries={"total_max_attempts": 1}
                 ),
@@ -105,7 +124,7 @@ def _converse(config: Settings, prompt: str, message: str, *, read_timeout: int 
             )
         ) as client:
             response = client.converse(
-                modelId=config.google_chat_bedrock_model_id.strip(),
+                modelId=model_id.strip(),
                 system=[{"text": prompt}],
                 messages=[{"role": "user", "content": [{"text": message}]}],
                 inferenceConfig={"maxTokens": 400},
@@ -113,7 +132,7 @@ def _converse(config: Settings, prompt: str, message: str, *, read_timeout: int 
         content = response["output"]["message"]["content"]
         return "".join(block.get("text", "") for block in content).strip()
     except (BotoCoreError, ClientError, KeyError, TypeError) as exc:
-        logger.warning("Google Chat Bedrock request failed (%s)", type(exc).__name__)
+        logger.warning("Chat Bedrock request failed (%s)", type(exc).__name__)
         return ""
 
 
