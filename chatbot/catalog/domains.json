@@ -1,0 +1,12 @@
+{
+  "delivery": {
+    "description": "Project delivery work items, assignments, sprint membership, comments, dependencies, and work entries.",
+    "tables": ["work.sprints", "work.work_items", "work.work_assignments", "work.sprint_items", "work.work_comments", "work.work_links", "work.work_entries"],
+    "source": "Verified Phase 2 PostgreSQL baseline and Jira-derived seed."
+  },
+  "workforce": {
+    "description": "People, organizational units, project membership, and project scope.",
+    "tables": ["people.users", "people.org_units", "people.projects", "people.memberships"],
+    "source": "Verified Phase 2 PostgreSQL baseline and synthetic demo identities."
+  }
+}

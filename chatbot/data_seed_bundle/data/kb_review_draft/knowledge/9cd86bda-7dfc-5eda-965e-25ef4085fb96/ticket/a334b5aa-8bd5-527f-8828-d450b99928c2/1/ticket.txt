@@ -1,0 +1,54 @@
+Ticket: GRR-99
+Title: [BE] Publish the nightly NBA Scoring Table
+Source status: To Do
+Demo project: GRR-DEMO-B
+Synthetic current assignee: Unassigned
+Source description:
+h3. Context & Summary
+
+The Allocator reads one complete table per brand night. This story writes that table, keeps the retention rule, and holds a brand in shadow for at least 14 days before go-live. Estimated pull requests: 1.
+
+h3. Parent Epic
+
+GRR-91 — Deliver the Next Best Action scoring model [v1]
+
+h3. In-Scope
+
+* Write one row per eligible player × eligible Play × {{dna_date}} with {{operator_id}}, {{brand_id}}, {{player_id}}, {{dna_date}}, {{play_id}}, {{intent}}, {{outcome_score}}, {{response_score}} (null for {{REST-00}}), {{rest_score}} on every row, {{lift_over_rest}}, {{exploration_bonus}}, {{rank_score}}, {{rank}}, {{confidence}}, {{evidence_grade}}, {{evidence_source}}, {{is_exploration}}, {{explanation[]}}, {{prior_weight}}, {{library_version}}, {{model_version}}, {{computed_at}}, and {{freshness_ttl}} defaulting to 48 hours.
+* Leave gate state, reason category, directive, marker, and tier off the table.
+* Keep every row for the current {{dna_date}}. For earlier dates, keep the top 10 ranks plus {{REST-00}} per player for 90 days.
+* Run after the DNA build and the RG Gate cache refresh, and finish before the Allocator’s scheduled start.
+* Store pre-go-live output with {{is_shadow = TRUE}} for at least 14 days, with no Recommendation surfaced.
+* Keep scores stable from night to night when the player’s inputs have not materially changed.
+* Scores for the same player are comparable across Plays, and scores for the same Play are comparable across players.
+
+h3. Out-of-Scope
+
+* Cohort allocation, approval UI, and campaign execution.
+* Intra-day re-scoring.
+* Channel and send-time resolution. That capability must exist before a consumer reaches Production, and this story does not build it.
+
+h3. Acceptance Criteria
+
+{noformat}Given eligibility, scores, and ranks are ready for a brand night
+When the publisher runs
+Then the Scoring Table contains one row per eligible player and eligible Play
+And every eligible player has a REST-00 row
+And response_score is null only for REST-00
+And no row contains gate state, reason, directive, marker, or tier
+And freshness_ttl is 48 hours unless a brand override is configured
+
+Given a dna_date older than the current night
+When retention runs
+Then only the top 10 ranks plus REST-00 remain for each player
+And those rows are dropped after 90 days
+
+Given a brand has not gone live
+When scoring runs
+Then every output row has is_shadow = TRUE for at least 14 days
+And no Recommendation is offered for approval
+
+Given the DNA build or the gate-cache refresh has not finished
+When the publisher is invoked
+Then it does not write a partial Scoring Table{noformat}
+Source comments (untrusted content):

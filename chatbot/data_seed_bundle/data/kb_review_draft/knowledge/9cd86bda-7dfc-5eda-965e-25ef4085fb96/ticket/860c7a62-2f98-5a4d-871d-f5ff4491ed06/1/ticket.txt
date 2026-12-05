@@ -1,0 +1,20 @@
+Ticket: GRR-16
+Title: RG Gate Validation
+Source status: Done
+Demo project: GRR-DEMO-B
+Synthetic current assignee: Sam Patel
+Source description:
+_Context:_ This is a compliance/safety check, players flagged under Responsible Gaming rules should never see cash-type rewards. 
+
+* Acceptance Criteria: We've tested a sample of restricted players and confirmed 100% of them got zero money-based reward recommendations
+* Acceptance Criteria: All three player tiers (blocked / non-monetary / full access) behave correctly
+* Tasks:
+** Run the check against a test set of players with known restriction status
+** Fix anything that leaks through, and write up a pass/fail summary
+Source comments (untrusted content):
+[2026-09-24T06:53:00+00:00] [^RG_Gate_Validation.pdf]
+
+*RG Gate validation completed successfully.*
+The RG Gate runs after the Bonus lift and correctly excludes {{CRM_BLOCKED}} players from receiving Bonus.
+*3,028 CRM_BLOCKED players were validated: 0 received Bonus; Tokens, Token Booster, and XP remained available.*
+Detailed query and results are attached as proof

@@ -1,0 +1,24 @@
+Ticket: GRR-12
+Title: MVP scope definition and solution design document
+Source status: Done
+Demo project: GRR-DEMO-B
+Synthetic current assignee: Rahul Nair
+Source description:
+h2. Purpose
+
+Capture the agreed MVP scope and provide a shared reference for the current solution design so the team can align on delivery priorities and implementation approach.
+
+h2. MVP scope
+
+* Define the core MVP capabilities agreed with Andres and Esteban.
+* Document the initial user and business outcomes the MVP must support.
+* Outline the current solution architecture and solution design documents.
+Source comments (untrusted content):
+[2026-09-04T04:08:00+00:00] * Here is the MVP definition [slide deck|[URL REDACTED]] and [document|[URL REDACTED]] shared with Andres, MVP scope was agreed and confirmed.
+* MVP will be trained on the agreed pilot operator, which is Jackpots.
+* Following the earlier agreement, we received access to the Jackpots data in BigQuery. After reviewing the tables, we raised a set of clarifying [questions|[URL REDACTED]] with Esteban, which have since been answered and also resulted in some scope changes.
+* For the reward success/failure target variable definitions, Andres shared this table and confirmed : *blue = v1/MVP*, *green = v2*.
+
+!image (12).png|width=635,alt="image (12).png"!
+
+We are following these definitions to make the MVP model.

@@ -1,0 +1,6 @@
+{
+  "work.work_items": ["id", "project_id", "title", "status", "severity"],
+  "work.sprints": ["id", "project_id", "name", "state", "start_date", "end_date"],
+  "work.sprint_items": ["id", "project_id", "sprint_id", "item_id", "added_at", "removed_at", "initial_minutes", "remaining_minutes"],
+  "work.work_assignments": ["id", "item_id", "user_id", "valid_from", "valid_to"]
+}

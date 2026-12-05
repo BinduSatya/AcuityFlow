@@ -1,0 +1,33 @@
+Ticket: GRR-88
+Title: Improve recommendation scoring with serve-time player feature snapshots
+Source status: Done
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Sam Patel
+Source description:
+h3. Context
+
+Recommendations were previously scored from each player’s most recent grant row in the training feature table. That was used as a stand-in for who they are today, but it could miss activity after the last grant.
+
+This improvement creates a fresh player feature snapshot at recommendation time. Training still stays as-of each historical grant. Serve uses the same feature definitions as training, against a synthetic spine with one row per eligible labelled player as-of the serve-run timestamp.
+
+h3. Acceptance criteria
+
+* Recommend run builds serve-time player features as of the serve timestamp, not from latest grant ordering.
+* Serve features are written to a dedicated table, such as {{reward_serve_player_features}}.
+* Training feature and intermediate tables are not changed by the serve build.
+* Scoring uses the serve snapshot for labelled players.
+* Catalogue, RG, and cap behaviour still applies downstream.
+* Spot-check shows serve features reflect current player state at run time.
+* Recommendations publish successfully with model scores from that snapshot.
+Source comments (untrusted content):
+[2026-11-26T01:08:00+00:00] !image-20261126-070921.png|width=443,alt="image-20261126-070921.png"!
+
+Completed serve-time player feature snapshots for recommendation scoring.
+
+*What changed*
+
+* Scoring no longer uses each player’s latest grant row from the training feature table as a stand-in for “who they are today.”
+* At recommend time we now build a fresh player feature snapshot as of the serve-run timestamp.
+* Training is unchanged: still as-of each historical grant. Serve uses the same feature definitions as training, on a synthetic spine with one row per eligible labelled player.
+* Serve features are written to a dedicated table ({{reward_serve_player_features}}), with separate serve intermediates ({{rmf_serve_*}}). Training feature / intermediate tables are not modified by the serve build.
+* Attached screenshot from {{rewards_recommendation_JP}} showing {{reward_serve_player_features}} and the {{rmf_serve_*}} tables alongside the existing training tables.

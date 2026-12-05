@@ -1,0 +1,47 @@
+Ticket: GRR-27
+Title: Propose initial target-variable construction approach from Jackpots reward data
+Source status: Done
+Demo project: GRR-DEMO-B
+Synthetic current assignee: Sam Patel
+Source description:
+Propose an initial approach for constructing the target variable for model training, based on available Jackpots reward data and reward-lifecycle analysis.
+
+Scope:
+
+* Translate reward lifecycle events into a modelling label (success / failure, and optionally exclude censor cases).
+* Define observation grain (e.g. player-reward, player-day, player-offer).
+* Define the time window between features (as-of date) and the outcome.
+* Specify inclusion/exclusion rules (expired unused, cancelled, in-flight rewards).
+* Call out leakage risks and how to avoid them.
+
+This is an initial proposal, not the final freeze.
+
+*Acceptance criteria*
+
+* Written proposal exists covering grain, time window, positive-class rule, and exclusions.
+* Proposal is grounded in observed reward statuses / timestamps.
+* Leakage and labelling caveats are documented.
+Source comments (untrusted content):
+[2026-09-15T02:21:00+00:00] h2. Summary
+
+Completed the initial target-variable construction proposal for the Jackpots reward recommendation model.
+
+h2. Proposal basis
+
+The proposal is grounded in the observed reward lifecycle and the subsequent discussion with Andres. It documents the proposed outcome grain, success criteria, observation windows, inclusion/exclusion rules, and treatment of in-flight or ambiguous rewards.
+
+h2. Core approach
+
+The approach distinguishes between a reward being granted and a reward being successfully used. It includes reward-specific definitions for tokens, token boosters, level boosters, mission boosters, XP, and bonus offers, with explicit TRUE, FALSE, and NULL outcomes where appropriate.
+
+h3. Tokens observation
+
+For tokens, the proposal uses a 14-day observation window and separates Used, Accumulating, Inconclusive, Not Used, and NULL states. Used maps to TRUE, Not Used maps to FALSE, and the remaining states are retained as NULL rather than forcing an uncertain outcome into success or failure.
+
+{panel:bgColor=#deebff}
+This section contains uploaded media referenced in the original document.
+{panel}
+
+[^Initial_Target_Variable_Construction_Approach.pdf]
+
+

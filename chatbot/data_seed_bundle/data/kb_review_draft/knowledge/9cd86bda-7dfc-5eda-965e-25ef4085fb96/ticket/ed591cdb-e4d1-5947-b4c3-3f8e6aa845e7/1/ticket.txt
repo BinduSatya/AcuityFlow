@@ -1,0 +1,57 @@
+Ticket: GRR-94
+Title: [BE] Compute NBA Response and Outcome labels
+Source status: To Do
+Demo project: GRR-DEMO-B
+Synthetic current assignee: Unassigned
+Source description:
+h3. Context & Summary
+
+The model trains only on final Response and Outcome labels. The label treats a return to the player’s own activity band as success and spend above the player’s own Reference Spend as failure. Estimated pull requests: 1.
+
+h3. Parent Epic
+
+GRR-91 — Deliver the Next Best Action scoring model [v1]
+
+h3. In-Scope
+
+* Response Label at D+7 from the Play’s {{response_event}} between D and D+7. Rest Observations receive no Response Label.
+* Outcome Label at D+30, positive only when Part A holds and Part B does not.
+* Part A by lifecycle at D: New at least 4 active days; Active at least 0.8× the pre-window; Fading above the pre-window or at least 0.8× reference active days; Dormant at least 2 active days. A new or tightened limit, a withdrawn limit increase, or a self-initiated cool-off satisfies Part A.
+* Part B: spend above 1.2× Reference Spend, a self-initiated exclusion, a CRM unsubscribe or gamification opt-out, and Protective Outcome Label TRUE when the brand switch is TRUE.
+* Reference Spend is the higher of mean 30-day spend from D−120 to D−1 and the mean of the player’s 3 most recent regular windows. A regular window has at least 4 active days, is non-overlapping, and sits inside the prior 365 days. The fallback is the brand median 30-day spend of players with at least 4 active days in their last 30 days. Spend is completed deposits in the operator default currency.
+* The 7-day and 30-day windows stay fixed. The 0.8, 1.2, 4-day, 2-day, and 365-day values are brand-calibrated defaults.
+* Exclude a row from labelling when the operator suspends or closes the account, an operator- or register-sourced exclusion starts, or the player becomes a test account.
+* Store {{other_deliveries_post_30d}} for evaluation and leave it out of scoring features.
+* Store the same outcome so the Rewards Recommendation Model can read shared credit. v1 does not apportion it.
+* Consume the Protective Outcome Label boolean. TRUE means the gate was OPEN at D and became CLOSED or BLOCKED by an exclusion inside the post-window. A cool-off alone does not set it. When the brand switch is FALSE, the value is NULL and Part B uses its other three conditions.
+
+h3. Out-of-Scope
+
+* Writing the Protective Outcome Label. The RG Gate service does that at D+30.
+* Rest Observation sampling.
+* Training and promotion.
+* Defining which gamification and F2P events count as an active day, and the {{response_event}} for each v0 Play. Those remain open under GRR-89 and block the first production run of this job.
+
+h3. Acceptance Criteria
+
+{noformat}Given a delivery whose response_event occurs between D and D+7
+When the label job reaches D+7
+Then response_label is positive
+And a Rest Observation has a null response_label
+
+Given a final Outcome Label window
+When Part A holds and Part B does not
+Then outcome_label is positive
+And spend above 1.2 times that player's Reference Spend makes outcome_label negative
+And a new or tightened limit, or a self-initiated cool-off, satisfies Part A
+
+Given the operator suspends the account, an operator- or register-sourced exclusion starts, or the player becomes a test account inside the post-window
+When labelling runs
+Then the row has a label_excluded_reason and both labels stay null
+
+Given the gate moved from OPEN at D to CLOSED or BLOCKED by an exclusion inside the post-window
+And the brand switch is TRUE
+When the Outcome Label is finalized
+Then Part B fails the row
+And a self-initiated cool-off alone does not set that failure{noformat}
+Source comments (untrusted content):

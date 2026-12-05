@@ -1,0 +1,31 @@
+Ticket: GRR-54
+Title: Dual BigQuery clients and operator profile bootstrap
+Source status: Done
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Rahul Sharma
+Source description:
+*Context*
+The pipeline needs to support operators across different projects, where the control tables and operator feature datasets use separate service accounts. The pipeline needs a stable way to select an operator and initialize the correct clients before any SQL or ML runs.
+
+*Scope*
+Add {{--operator-id}}, load {{operator_profiles}} from the control project, create CONTROL (Jackpots) and OPERATOR (config_file_location) clients, resolve Fully Qualified Names ({{feature_dataset}}, {{features_table}}, {{serve_table}} / {{serve_table_temp}}, {{location}}), and generate a unique {{run_id}} per execution. Fail fast if the profile is missing or required configuration is invalid.
+
+*Acceptance Criteria*
+
+* {{--operator-id 1}} and {{--operator-id 2}} each load the correct profile row.
+* CONTROL and OPERATOR clients authenticate with their respective credentials and target the intended projects.
+* Each run generates and prints/records a unique {{run_id}}.
+* Missing {{operator_id}}, missing operator profile, or empty {{config_file_location}} exits with a clear error.
+Source comments (untrusted content):
+[2026-10-09T03:55:00+00:00] Implemented and verified multi-operator bootstrap.
+
+* Added mandatory {{--operator-id}} and profile-based configuration loading.
+* Separated CONTROL and OPERATOR BigQuery clients with distinct credentials.
+* Verified profile resolution for Jackpots (ID 1) and Dinotech (ID 2), including feature datasets and PAM settings.
+* Confirmed unique {{RUN_ID}} generation and fail-fast validation.
+
+*Evidence attached:* Both operator profiles load correctly, with operator-specific configuration resolved as expected.
+
+!image-20261009-095544.png|width=1777,height=530,alt="image-20261009-095544.png"!
+
+!image-20261009-095555.png|width=1847,height=225,alt="image-20261009-095555.png"!

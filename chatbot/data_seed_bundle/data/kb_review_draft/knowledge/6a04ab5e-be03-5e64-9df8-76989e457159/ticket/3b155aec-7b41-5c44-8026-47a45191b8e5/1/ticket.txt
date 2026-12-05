@@ -1,0 +1,51 @@
+Ticket: GRR-67
+Title: Recommendations for a new operator with limited history
+Source status: Done
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Rahul Sharma
+Source description:
+Define how recommendations behave for an operator that does not yet have enough reward history to personalize reliably.
+
+Until that operator has sufficient data, its players should still receive a recommendation, using a simple default reward set for that operator. The recommendation should be clearly marked as a default, so it is not treated as a personalized result.
+
+Personalized recommendations should start only once the operator has enough history. Another operator’s model or rules should not be reused.
+
+Acceptance criteria
+
+* A new operator with limited history still receives recommendations for its eligible players.
+* Those recommendations come from a default reward set for that operator, and are identifiable as defaults.
+* Personalized ranking is used only after the operator has enough history.
+* Recommendations from one operator are not applied to another.
+* Existing eligibility rules, including Responsible Gaming, still apply.
+* An operator that already has enough history keeps the current personalized behavior.
+Source comments (untrusted content):
+[2026-11-05T06:50:00+00:00] !Screenshot 2026-11-12 125914-20261112-072914.png|width=291,alt="Screenshot 2026-11-12 125914-20261112-072914.png"!
+
+
+
+*Query:*
+
+{noformat}SELECT
+  operator_id,
+  operator_name,
+  project_id,
+  train_classes,
+  outcome_target,
+  reward_policy,
+  features_table
+FROM `jackpots-387223.rewards_recommendation_JP.operator_profiles`
+ORDER BY operator_id;{noformat}
+
+!image-20261112-063238.png|width=607,alt="image-20261112-063238.png"!
+
+h3. Implementation
+
+* Per-operator readiness gate using {{operator_profiles.outcome_target}} - requires the target labelled count for each training class and both outcome types.
+* Gate fails → skip training; serve all eligible players from that operator’s own catalogue using {{reward_policy}} ranks, marked as defaults ({{scoreType/candidateSet = catalog}}).
+* Gate passes → serve personalized rankings to labelled players; players without labels continue using their operator’s catalogue.
+* All profiles, features, models, and serving logic remain operator-scoped. No cross-operator model or policy reuse. RG ({{CRM_BLOCKED}}) restrictions continue to apply.
+
+h3. Proof attached shows:
+
+* Separate operator records for Jackpots (1), Dinotech (2), and Tipico (3), each with its own {{project_id}}.
+* Independent {{outcome_target}}, {{reward_policy}}, and {{train_classes}} configurations for each operator.

@@ -1,0 +1,27 @@
+Ticket: GRR-21
+Title: Finalize success/failure definitions for XP and Bonus given target variation issues
+Source status: Done
+Demo project: GRR-DEMO-B
+Synthetic current assignee: Taylor Kim
+Source description:
+*Description*
+
+Finalize the success/failure definition for the XP and Bonus classes, given the variation issue identified during target EDA.
+
+*Scope:*
+
+* XP: current definition classifies all cases as success, introduce variation so the target is usable for modeling.
+* Bonus: no existing success/failure definition was found, propose an approach to use going forward.
+* Align with Andres / business on both proposals.
+* Feature-list lock for these classes waits on this confirmation.
+
+*Acceptance criteria*
+
+* XP definition is adjusted so success vs failure has usable variation, or a confirmed alternative is agreed.
+* A Bonus success/failure approach is proposed and confirmed.
+Source comments (untrusted content):
+[2026-09-11T07:42:00+00:00] Finalizing the success/failure definition for the XP and Bonus classes, given the variation issue identified during EDA. For Bonus, no existing success/failure definition was found, so we proposed an approach to use going forward. For XP, the current definition classifies all cases as success, so we need to introduce variation to make the target usable for modeling. Awaiting confirmation; will lock the feature list for these classes once definitions are confirmed.
+Andres shared the success definitions for bonus and xp, along with other rewards, we have implemented these changes in our codebase, attaching the definitons for reference here.
+
+
+!image (12).png|width=504,alt="image (12).png"!

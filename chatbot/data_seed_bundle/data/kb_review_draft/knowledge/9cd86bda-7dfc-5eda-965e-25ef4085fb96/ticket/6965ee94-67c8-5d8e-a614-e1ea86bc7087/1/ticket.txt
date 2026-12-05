@@ -1,0 +1,27 @@
+Ticket: GRR-14
+Title: Check If the Tokens Fix effected any other rewards
+Source status: Done
+Demo project: GRR-DEMO-B
+Synthetic current assignee: Jordan Wells
+Source description:
+_Context:_ Fixing Tokens might shift bias onto Bonus, Booster, or XP rewards. This story checks for that and fixes it if it happens.
+
+* Acceptance Criteria: We've re-run the full recommendation list and measured how often each reward type (Bonus, Booster, XP) is being over- or under-recommended
+* Acceptance Criteria: If bias is found, we know why, and we've fixed it properly (not just patched the scores)
+* Acceptance Criteria: We can show a "before vs after" comparison proving it's more balanced now
+* Tasks:
+** Re-run the recommendations, measure how often each reward type shows up
+** Find the cause of any imbalance and fix it at the right level
+** Measure again and show the improvement
+Source comments (untrusted content):
+[2026-09-09T06:05:00+00:00] Following the fixes for the Tokens bias, we identified a secondary issue: a slight bias toward Bonus rewards, with ~77% of players receiving Bonus as their Rank 1 recommendation. This work item addresses that.
+
+Root cause: Bonus had a comparatively higher success rate in the underlying data, which was pulling the ranking toward it, this was one of the key contributing factors to the bias.
+
+Fix: Addressed at the appropriate level (not a score-level patch), see the attached document for full implementation details.
+
+Result: Post-fix, Bonus recommendations now sit at ~18%, with Token Booster at ~60%, consistent with the expected distribution from the dataset.
+
+[^reward_bias_fix.docx]
+
+

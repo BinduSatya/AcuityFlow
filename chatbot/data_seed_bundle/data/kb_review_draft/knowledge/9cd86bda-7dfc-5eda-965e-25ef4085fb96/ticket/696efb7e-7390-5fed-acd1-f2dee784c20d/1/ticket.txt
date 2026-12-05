@@ -1,0 +1,63 @@
+Ticket: GRR-90
+Title: NBA Model: document v1 flow understanding and clarifications
+Source status: In Progress
+Demo project: GRR-DEMO-B
+Synthetic current assignee: Sam Patel
+Source description:
+h3. Context
+
+Product shared the Next Best Action (NBA) Model requirement doc. Before we start design or build, we need a clear, shared view of how v1 works: the end-to-end flow.
+
+h3. Acceptance criteria
+
+* NBA spec reviewed for v1 flow and ownership
+* Internal understanding/flow doc written 
+* Blocking open questions listed
+Source comments (untrusted content):
+[2026-11-25T09:53:00+00:00] [^NBA_clarifications.pdf]
+
+[~accountid:5d418dcbb7f3ac0da80c94da] [~accountid:5d6e8da08f0aa30dba0b0acf] [~accountid:[IDENTIFIER REDACTED]] 
+We have reviewed the PRODM Next Best Action Model Specification and compiled a list of clarification questions.
+
+Please find the attached PDF containing our questions. Your clarification on these points will help us align on the requirements and plan the next steps accordingly.
+
+[NBA Clarifications|[URL REDACTED]]
+[2026-12-02T22:37:00+00:00] [~accountid:[IDENTIFIER REDACTED]] [~accountid:[IDENTIFIER REDACTED]] Thanks for the detailed review. Your questions exposed real gaps, and the specs are now updated. Short answers below; the attached Markdown file has the full detail (including the {{brand_profile_effective}} table schema) and is written so you can also feed it to your AI tooling.
+
+*Updated specs (read live in Confluence):* Next Best Action Model v1.2, Brand Profile, Pillars 6 & 7 v1.3.
+
+*Q1 – Inputs*
+
+* *Action Ledger:* not built yet; the DNA team builds it from BigQuery (NBA §8.1). First brand: Dinotech. Dates to follow.
+* *User DNA:* use the pillars delivered (1–5 & 8 today). Missing pillars are NULL (NBA §7). Pillar 12 is no longer an input; Pillar 11 is used where delivered.
+* *Playbook Library:* no store yet. Use Library v0.1 in NBA §4 as BigQuery seed tables. Every attribute, including {{response_event}} and {{cooldown_days}}, is populated for all 46 Plays.
+* *Brand Profile / Capability Profile:* one table, {{brand_profile_effective}} (the Capability Profile is now its Capabilities group). Development starts next week; code against the schema in the attachment.
+* *RG Gate:* v1 is a nightly state table (BLOCKED / CLOSED / OPEN, no directives), built with the RG Pillars by the DNA team (NBA §6.3, §8.3).
+
+*Q2 – Black-lean share:* Rest Observations and control rows are excluded from both sides; {{mixed}} counts in the denominator only (Black-lean = {{black}}); the rule is prospective, (black + 1) ÷ (actions + 1).
+
+*Q3 – Mechanic mapping:* new {{mechanic}} attribute, one per Play, with one enumeration shared by the Playbook, Action Ledger and Brand Profile (NBA §4.4). Rewards, including Boosters, go in {{reward_class}}, never in mechanic. {{required_modules[]}} uses Capability names with AND semantics (§4.5).
+
+*Q4 – exclusion_source:* no Pillar 7 field is read by training. The Action Ledger build writes {{label_excluded_reason}} and {{self_exclusion_post_30d}} at D+30; an exclusion of undetermined source counts as a harm-override failure (NBA §5.2, §8.1).
+
+*Q5 – Directive mapping:* not needed for v1; under CLOSED only non-monetisation-bearing Plays are eligible. Directive IDs for v2 are documented in Pillars 6 & 7 §4.7 as pending; the matching Play attributes ({{deposit_driving}}, {{session_extending}}) are already in the Library.
+
+Please flag anything still blocking.
+
+[^NBA_Clarifications_Answers_GRR-90 ([IDENTIFIER REDACTED]).md]
+[2026-12-03T07:11:00+00:00] [~accountid:[IDENTIFIER REDACTED]] [~accountid:[IDENTIFIER REDACTED]] As a complement to the answers above, here are Markdown exports of the Confluence specifications they reference, since you don't have full Confluence access. They are the current published versions as of today (2026-12-03):
+
+* *Next Best Action Model*, v1.2: Playbook Library v0.1 (46 Plays), RG Gate v1, Action Ledger, Protective Outcome Label
+* *Brand Profile*, v0.1: Capabilities, Engagement Policy, Bonus Policy, Model Governance; {{brand_profile_effective}} daily snapshots
+* *User DNA — Pillars 6 & 7: Responsible Gaming*, v1.3: RG signal tiers, Protective Outcome Label, Directive IDs (pending, v2)
+* *User DNA — Pillars 1-5 & 8*, v1.2: base pillars the NBA features read from
+
+Confluence remains the source of truth. The exports leave out images, mockups and the dates in the Document History tables. If a spec changes, we'll post an updated export here.
+
+[^Spec_Next_Best_Action_Model_v1.2.md]
+
+[^Spec_Brand_Profile_v0.1.md]
+
+[^Spec_Pillars_6_7_Responsible_Gaming_v1.3.md]
+
+[^Spec_User_DNA_Pillars_1-5_8_v1.2.md]

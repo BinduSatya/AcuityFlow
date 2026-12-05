@@ -1,0 +1,54 @@
+Ticket: GRR-93
+Title: [BE] Filter ineligible players and Plays before NBA scoring
+Source status: To Do
+Demo project: GRR-DEMO-B
+Synthetic current assignee: Unassigned
+Source description:
+h3. Context & Summary
+
+Scoring runs only for players and Plays that pass the deterministic gates, including the RG Gate. A missing gate verdict fails closed. Estimated pull requests: 1.
+
+h3. Parent Epic
+
+GRR-91 — Deliver the Next Best Action scoring model [v1]
+
+h3. In-Scope
+
+* Eligible population: gate verdict other than BLOCKED, not a test account, not in the Universal Holdout, DNA row present, and at least one active day in the trailing 365 days.
+* Play rules: current Library version and brand enablement, required modules active, lifecycle state allowed, Engagement Policy permits the mechanic and the monetisation and Black-lean switches, per-player exposure caps unmet, cooldown not open, fewer than two non-responses in the trailing 90 days (otherwise a 60-day lockout), Black-lean share would stay at or below the policy maximum (default 0.25, hard maximum 0.49), gate directives allow it, gamification opt-out blocks gamification Plays, the Play is not paused, and a high bonus-abuse band blocks monetisation-bearing and reward-slot Plays.
+* Gate matrix: BLOCKED yields no rows; a missing cached verdict is treated as BLOCKED; CLOSED allows only {{monetisation_bearing = No}} and no exploration candidate; MODULATE removes Plays excluded by any directive and no exploration candidate; OPEN adds no gate constraint.
+* {{REST-00}} stays eligible. When every other Play is ineligible, the player has one row, {{REST-00}}.
+* REC-05 requires {{healthy_play_index}} of {{consistent}} or {{strong}}, an OPEN gate, and a non-monetary reward.
+* At most one monetisation-bearing Play per player per rolling 7 days is the policy default.
+
+h3. Out-of-Scope
+
+* Doubling MODULATE assignment cadence. That belongs to the Cohort Allocator.
+* Computing scores, exploration bonuses, and labels.
+* Building the RG Gate service.
+* Ratifying {{monetisation_bearing}} values. Until GRR-89 closes that item, dispatch classification remains the authority and this story consumes the ratified flag.
+
+h3. Acceptance Criteria
+
+{noformat}Given a player who is BLOCKED, missing a cached verdict, a test account, in the Universal Holdout, missing a DNA row, or without an active day in 365 days
+When eligibility runs
+Then that player has no rows
+
+Given a CLOSED player
+When Plays are filtered
+Then only Plays with monetisation_bearing = No remain
+And REST-00 remains
+
+Given a player with two non-responses to a Play in the trailing 90 days
+When eligibility runs inside the next 60 days
+Then that Play has no row
+And REST-00 has a row
+
+Given a high Pillar 12 bonus-abuse band
+When eligibility runs
+Then monetisation-bearing Plays and Plays with a reward slot have no rows
+
+Given every non-Rest Play is ineligible
+When eligibility runs
+Then the player has exactly one row, REST-00{noformat}
+Source comments (untrusted content):

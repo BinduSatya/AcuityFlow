@@ -1,0 +1,55 @@
+Ticket: GRR-98
+Title: [BE] Rank NBA Plays and record exploration, evidence, and explanations
+Source status: To Do
+Demo project: GRR-DEMO-B
+Synthetic current assignee: Unassigned
+Source description:
+h3. Context & Summary
+
+After scores exist, each player needs an ordered list, an exploration flag that cannot crowd out the night, and a visible statement of how strong the evidence is. Estimated pull requests: 1.
+
+h3. Parent Epic
+
+GRR-91 — Deliver the Next Best Action scoring model [v1]
+
+h3. In-Scope
+
+* Rank Score = Lift over Rest + exploration bonus. {{REST-00}} has Rank Score 0. A Response Score below 0.02 ranks below {{REST-00}}. Ties break by lower trailing-90-day exposure to the mechanic, then by {{play_id}} ascending.
+* Exploration candidates: zero exposures to the mechanic, {{monetisation_bearing = No}}, {{lean = white}}, OPEN gate only. Bonus = {{0.10 × 200 / (200 + n)}}, calibrated in the build, applied to Rank Score only. Cap the share of eligible players whose top Play is an exploration Play at 15% by removing the bonus from the lowest rows. Set {{is_exploration}} on rows that keep the bonus.
+* Disable exploration when Pillars 9 and 10 are unavailable for the brand. Scoring still finishes on Pillars 1–5, 8, and the Action Ledger.
+* Evidence Grade per Play per brand: {{expert_prior}} below 50 final deliveries; {{emerging}} from 50 to 499; {{proven}} at 500 or more plus one completed controlled Recommendation whose treated outcome rate beat control. {{evidence_source}} is {{platform_level}} only when a pooled brand would still be {{expert_prior}} on brand data alone.
+* Confidence from the 80% interval width of {{lift_over_rest}}: {{high}} at 0.05 or under, {{medium}} at 0.10 or under, {{low}} above 0.10. A pillar passed as NULL forces {{low}} when the prior depended only on that pillar.
+* {{explanation[]}} holds 3 to 8 named DNA or Action Ledger features, each with direction and weight.
+
+h3. Out-of-Scope
+
+* Forming cohorts or setting Allocator priority.
+* Changing Outcome Score or Response Score inside the exploration step.
+* Learned satiation curves.
+
+h3. Acceptance Criteria
+
+{noformat}Given scored Plays for one player, including REST-00
+When ranking runs
+Then rank 1 is the highest Rank Score
+And REST-00 has Rank Score 0
+And a Play with Response Score below 0.02 ranks below REST-00
+And equal Rank Scores break by lower trailing-90-day mechanic exposure, then play_id ascending
+
+Given exploration candidates exist on a brand night
+When the cap is applied
+Then at most 15 percent of eligible players have an exploration Play at rank 1
+And every exploration Play is non-monetary, White-lean, and on an OPEN gate
+And Outcome Score and Response Score are unchanged
+And is_exploration is true only on rows that kept the bonus
+
+Given Pillars 9 and 10 are unavailable for the brand
+When ranking runs
+Then exploration is disabled
+And scores still exist from Pillars 1–5, 8, and the Action Ledger
+
+Given any Scoring Table row
+When explanations are written
+Then explanation contains 3 to 8 named DNA or Action Ledger features
+And evidence_grade matches the 50 and 500 delivery thresholds{noformat}
+Source comments (untrusted content):

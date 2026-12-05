@@ -1,0 +1,26 @@
+Ticket: GRR-72
+Title: Set a consecutive reward cap per reward
+Source status: Done
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Rahul Verma
+Source description:
+Operators do not all offer the same reward types, and a single consecutive reward limit does not suit every reward.
+
+Each reward in {{train_classes}} must have its own configurable cap, stored in {{consecutive_reward_caps}}. The {{default}} value is used to initialize the cap whenever a new reward type is added.
+
+h2. Acceptance Criteria
+
+# *Per-reward configuration:* {{consecutive_reward_caps}} must contain {{default}} as its first key, followed by every reward class in {{train_classes}}, in the same order. Each reward must have its own cap value.
+# *Reward-specific cap enforcement:* The consecutive reward cap logic must use the configured cap of the reward the player has repeatedly received. A different reward class must reset the consecutive streak.
+# *Automatic configuration synchronization:*
+#* When a new class is added to {{train_classes}}, add it to {{consecutive_reward_caps}} using the current {{default}} value.
+#* When a class is removed from {{train_classes}}, remove its key from the JSON.
+#* Existing reward classes must retain their individually configured cap values.
+#* Changing {{default}} must not overwrite the cap of any reward that is already listed.
+# *Disable cap per reward:* Setting a reward's cap to {{0}} or {{null}} must disable the consecutive cap rule for that reward only. Other rewards must remain unaffected.
+Source comments (untrusted content):
+[2026-11-10T07:13:00+00:00] added {{cap}} in {{reward_policy}} for all the rewards available for that operator, there is also {{default}} value for new rewards
+
+!image-20261110-131010.png|width=538,alt="image-20261110-131010.png"!
+
+closing this.

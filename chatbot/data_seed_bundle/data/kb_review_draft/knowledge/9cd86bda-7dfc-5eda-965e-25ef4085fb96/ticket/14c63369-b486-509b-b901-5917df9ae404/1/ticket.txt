@@ -1,0 +1,51 @@
+Ticket: GRR-101
+Title: [BE] Gate NBA scoring with brand flags and consume Allocator write-backs
+Source status: To Do
+Demo project: GRR-DEMO-B
+Synthetic current assignee: Unassigned
+Source description:
+h3. Context & Summary
+
+The nightly job must stop when the product flags are off, resume from the last promoted model, and learn from what the Allocator actually assigned and delivered. Estimated pull requests: 1.
+
+h3. Parent Epic
+
+GRR-91 — Deliver the Next Best Action scoring model [v1]
+
+h3. In-Scope
+
+* Read the Next Best Action flag per brand. It sits under Engage Intelligence, requires User DNA, and can be on only while both parents are on.
+* When the NBA flag, Engage Intelligence, or User DNA is off, write no Scoring Table rows from the next build. Keep the Action Ledger, Rest Observations, labels, trained models, and Playbook enablement. On re-enable, resume the last promoted model. When the flag was off for more than 30 days, re-enter shadow mode for at least 14 days.
+* When the Rewards Recommendation Model flag is off and NBA is on, leave scores unchanged and keep reward-slot Plays eligible.
+* Consume Allocator write-backs on the next build: Pillar 12 {{nba_recommendation_id}}, {{nba_play_id}}, {{nba_assigned_date}}; ledger deliveries with each player’s own delivery date; {{is_control}}; {{assignment_rank}}, {{assignment_is_exploration}}, {{assignment_reason}}; and a Play pause with an end date. A paused Play stays ineligible until that end date.
+* Ignore Operator approval as a scoring feature.
+
+h3. Out-of-Scope
+
+* Building the Allocator, the approval screen, or consumer child toggles.
+* Executing the approved Play.
+* Using approval as a model feature.
+
+h3. Acceptance Criteria
+
+{noformat}Given the Next Best Action flag, Engage Intelligence, or User DNA is off for a brand
+When the next build runs
+Then no Scoring Table rows are written for that brand
+And ledger rows, Rest Observations, and labels continue
+
+Given the flag is turned back on after more than 30 days
+When scoring resumes
+Then the last promoted model_version is used
+And output is is_shadow = TRUE for at least 14 days
+
+Given the Rewards Recommendation Model flag is off and Next Best Action is on
+When scoring runs
+Then reward-slot Plays stay eligible
+And scores are unchanged by that flag
+
+Given the Allocator wrote an assignment, a delivery, a control flag, or a Play pause
+When the next build reads those write-backs
+Then Pillar 12 and the Action Ledger show the assignment fields
+And a paused Play has no scoring row before the pause end date
+And Operator approval is absent from model features{noformat}
+Source comments (untrusted content):

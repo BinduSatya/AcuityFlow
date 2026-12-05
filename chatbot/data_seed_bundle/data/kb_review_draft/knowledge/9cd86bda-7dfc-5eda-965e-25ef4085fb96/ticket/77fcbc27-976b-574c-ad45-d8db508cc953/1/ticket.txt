@@ -1,0 +1,28 @@
+Ticket: GRR-20
+Title: Provision BigQuery access and Python development setup for Jackpots MVP
+Source status: Done
+Demo project: GRR-DEMO-B
+Synthetic current assignee: Unassigned
+Source description:
+Set up the data access and development environment required to start Jackpots operator MVP work for the rewards recommendation model.
+
+Scope:
+
+* Provision BigQuery access for the project team.
+* Enable production data access for the Jackpots operator (MVP).
+* Receive and validate service account credentials for Python connectivity to BigQuery.
+* Confirm Git repository availability for the rewards-recommendations project.
+* Confirm intermediate / staging database provisioning for model-ready datasets.
+* Confirm Jackpots as the agreed pilot operator for MVP.
+
+This ticket is a prerequisite for EDA, target-variable definition, and model training.
+
+*Acceptance criteria*
+
+* BigQuery project access is granted and verified for the required datasets.
+* Jackpots production data is reachable from the agreed environment.
+* Service account credentials are received, stored securely, and validated via a successful Python connection to BigQuery.
+* Git repository is accessible.
+* Jackpots is confirmed as the MVP pilot operator.
+Source comments (untrusted content):
+[2026-09-11T07:37:00+00:00] BigQuery access provisioned. Production data access enabled for Jackpots (MVP). Service account credentials received and validated for Python connectivity. Project Git repository and intermediate database provisioned. Pilot operator (Jackpots) confirmed for MVP.

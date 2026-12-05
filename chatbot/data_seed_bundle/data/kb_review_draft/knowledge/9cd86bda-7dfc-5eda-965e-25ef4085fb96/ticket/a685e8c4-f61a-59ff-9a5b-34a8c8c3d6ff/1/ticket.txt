@@ -1,0 +1,46 @@
+Ticket: GRR-29
+Title: Build modeling tables for player-level features and reward-level data
+Source status: Done
+Demo project: GRR-DEMO-B
+Synthetic current assignee: Taylor Kim
+Source description:
+Build modeling tables covering player-level features and reward-level data, forming the foundation for feature engineering.
+
+Scope:
+
+* Implement the agreed join strategy into physical modeling tables.
+* Create a player-level feature table (aggregates / profile / activity signals).
+* Create a reward-level table (events, statuses, timestamps, outcomes).
+* Ensure grain, keys, and as-of logic are consistent between the two.
+* Land tables in the intermediate database for downstream cleaning and FE.
+
+These tables are the input to data cleaning and feature engineering.
+
+*Acceptance criteria*
+
+* Player-level modeling table exists in the intermediate database.
+* Reward-level modeling table exists in the intermediate database.
+* Grain and join keys are documented and validated on sample rows.
+* Tables are usable as the foundation for feature engineering.
+Source comments (untrusted content):
+[2026-09-15T03:27:00+00:00] h2. Modeling tables construction
+
+Completed the Jackpots modeling-tables foundation in the reward_recommendations_JP schema for downstream feature engineering.
+
+h3. Modeling structure
+
+We built the model around a reward-level spine with player-level snapshots, daily rollups, game rollups, prior-reward signals, and engagement rollups. The consolidated _reward_model_features_ table unites modeled columns with their source RMF tables and derivation or pass-through definitions.
+
+h3. Key identifiers and grain
+
+The reward-level and player-level tables use {{rewardId}} and {{playerId}} as core keys, preserving the reward-level grain for outcome modeling and attaching player aggregates via documented relationships.
+
+h3. Documentation and validation
+
+Table definitions, source mappings, and derived-column specifications are documented in the attached workbook. 
+
+{panel:bgColor=#deebff}
+These tables now provide the foundation for data cleaning and feature engineering.
+{panel}
+
+[^feature_engg_V01.1.xlsx]

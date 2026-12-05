@@ -1,0 +1,40 @@
+Ticket: GRR-32
+Title: Clean and transform modeling-table columns ahead of feature engineering
+Source status: Done
+Demo project: GRR-DEMO-B
+Synthetic current assignee: Sam Patel
+Source description:
+Review each column in the modeling tables systematically, document the cleaning/transformation changes needed, then apply those transformations before modeling.
+
+Scope:
+
+* Column-by-column review: nulls, types, outliers, codes, duplicates, invalid values.
+* Document required cleaning/transformation rules per column.
+* Apply cleaning and transformations across player-level and reward-level modeling tables.
+* Re-check distributions after cleaning so feature engineering starts from a stable base.
+
+*Acceptance criteria*
+
+* Cleaning/transformation rules are documented per in-scope column.
+* Cleaning and transformations are applied across the modeling tables.
+* Post-clean tables are ready for feature engineering.
+Source comments (untrusted content):
+[2026-09-15T03:30:00+00:00] h2. Jackpots Modeling Tables — Column-level Cleaning & Transformation Review
+
+Completed the column-level cleaning and transformation review for the Jackpots modeling tables.
+
+The review covered player- and reward-level columns, documenting missingness, outliers, skew, zero inflation, low variance, redundant features, invalid or inconsistent values, and timestamp issues.
+
+h3. Cleaning & Transformation Recommendations
+
+Recommendations were recorded per column, including winsorization/capping, log1p transformations, missing-value indicators, categorical handling, removal of constant or unsuitable fields, and preservation of nulls that convey business meaning.
+
+h3. Point-in-Time Considerations
+
+The review identifies columns needing point-in-time treatment—particularly lifetime, “last,” balance, activity, and reward-history fields—to avoid introducing future information into model features.
+
+{panel:bgColor=#deebff}
+The cleaning specification and detailed column-level recommendations are attached as the basis for applying and validating the transformations before feature engineering.
+{panel}
+
+[^data_cleaning.xlsx] 

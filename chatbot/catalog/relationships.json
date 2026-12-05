@@ -1,0 +1,20 @@
+{
+  "relationships": [
+    {"from":"people.projects.department_id","to":"people.org_units.id","cardinality":"many_to_one","basis":"physical foreign key"},
+    {"from":"people.memberships.user_id","to":"people.users.id","cardinality":"many_to_one","basis":"physical foreign key"},
+    {"from":"people.memberships.project_id","to":"people.projects.id","cardinality":"many_to_one_optional","basis":"physical foreign key"},
+    {"from":"work.work_items.project_id","to":"people.projects.id","cardinality":"many_to_one","basis":"physical foreign key"},
+    {"from":"work.work_assignments.item_id","to":"work.work_items.id","cardinality":"many_to_one","basis":"physical foreign key"},
+    {"from":"work.work_assignments.user_id","to":"people.users.id","cardinality":"many_to_one","basis":"physical foreign key"},
+    {"from":"work.sprints.project_id","to":"people.projects.id","cardinality":"many_to_one","basis":"physical foreign key"},
+    {"from":"work.sprint_items.sprint_id","to":"work.sprints.id","cardinality":"many_to_one","basis":"physical foreign key"},
+    {"from":"work.sprint_items.item_id","to":"work.work_items.id","cardinality":"many_to_one","basis":"physical foreign key"},
+    {"from":"work.work_comments.item_id","to":"work.work_items.id","cardinality":"many_to_one","basis":"physical foreign key"},
+    {"from":"work.work_links.item_id","to":"work.work_items.id","cardinality":"many_to_one","basis":"physical foreign key"},
+    {"from":"work.work_entries.item_id","to":"work.work_items.id","cardinality":"many_to_one_optional","basis":"physical foreign key"},
+    {"from":"work.work_entries.user_id","to":"people.users.id","cardinality":"many_to_one","basis":"physical foreign key"},
+    {"from":"work.work_assignments","to":"work.work_items","cardinality":"many_to_many_over_time","via":"assignment rows","counting_rule":"Aggregate distinct work item IDs; define assignment time window."},
+    {"from":"work.work_items","to":"work.sprints","cardinality":"many_to_many_over_time","via":"work.sprint_items","counting_rule":"Aggregate distinct item IDs within selected sprint; memberships can multiply joins."}
+  ],
+  "grain_warning": "Joining assignment rows and sprint memberships together can multiply rows. Aggregate each relationship independently or count distinct item IDs."
+}

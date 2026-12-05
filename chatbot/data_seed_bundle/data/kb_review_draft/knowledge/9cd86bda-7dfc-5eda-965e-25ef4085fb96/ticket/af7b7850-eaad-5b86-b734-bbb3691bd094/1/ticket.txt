@@ -1,0 +1,52 @@
+Ticket: GRR-92
+Title: [BE] Assemble nightly NBA inputs from DNA, the Action Ledger, and Playbook Library v0
+Source status: To Do
+Demo project: GRR-DEMO-B
+Synthetic current assignee: Unassigned
+Source description:
+h3. Context & Summary
+
+The nightly build needs one input set per brand: the current DNA row, action history, and the versioned Playbook. Later stories score only this input set. Estimated pull requests: 1.
+
+h3. Parent Epic
+
+GRR-91 — Deliver the Next Best Action scoring model [v1]
+
+h3. In-Scope
+
+* Read DNA Pillars 1–6 and 8–12 for the current {{dna_date}}, including Pillar 9 exposure and engagement as separate fields, Pillar 3’s daily 75th-percentile activity tier, Pillar 12 bonus-abuse band, and account status.
+* Read the Action Ledger for deliveries and Rest Observations. Leave the raw mechanic tables unread.
+* Load the brand’s enabled Plays for the current Library version, with {{play_id}}, intent, variant, {{required_modules[]}}, {{lifecycle_states[]}}, {{monetisation_bearing}}, lean, {{core_drives[]}}, {{has_reward_slot}}, {{response_event}}, {{cooldown_days}} (default 14), and {{expert_prior}}.
+* Apply a versioned mapper from mechanic and attributes to {{play_id}} for historical and manual actions. Keep {{play_id}} null when no Play matches, and still expose those rows for mechanic-level exposure counts.
+* Pass a missing or {{insufficient_data}} pillar through as NULL.
+* Read 12 months of history where it exists.
+
+h3. Out-of-Scope
+
+* Writing CRM or gamification deliveries into the ledger.
+* Eligibility, labels, scores, and the Scoring Table.
+* Authoring Expert Prior rule text.
+* The restricted Pillar 7 table.
+
+h3. Acceptance Criteria
+
+{noformat}Given a brand night after the DNA build
+When the input job runs
+Then it reads Pillars 1–6 and 8–12 and the Action Ledger only
+And the restricted Pillar 7 table is unread
+And raw mechanic event tables are unread
+
+Given a Playbook Library version is current for the brand
+When inputs are assembled
+Then every enabled Play is loaded with its attributes and that library_version
+And a disabled or retired Play is absent
+
+Given a historical or manual action matches a mapping rule
+When inputs are assembled
+Then the row has the mapped play_id
+And an unmatched action has play_id null and still contributes to mechanic exposure counts
+
+Given a DNA pillar is missing or marked insufficient_data
+When inputs are assembled
+Then features from that pillar are NULL{noformat}
+Source comments (untrusted content):

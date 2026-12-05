@@ -1,0 +1,34 @@
+services:
+  postgres:
+    build: ./docker/postgres
+    environment:
+      POSTGRES_DB: acuityflow
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${LOCAL_POSTGRES_PASSWORD:?Set LOCAL_POSTGRES_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:15432:5432"
+    volumes:
+      - acuityflow_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d acuityflow"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  seed:
+    image: python:3.11-slim
+    working_dir: /workspace
+    volumes:
+      - ./data_seed_bundle:/workspace/data_seed_bundle:ro
+      - ./scripts/bootstrap_local_postgres.py:/workspace/scripts/bootstrap_local_postgres.py:ro
+    environment:
+      PHASE2_SEED_DSN: postgresql://postgres:${LOCAL_POSTGRES_PASSWORD:?Set LOCAL_POSTGRES_PASSWORD in .env}@postgres:5432/acuityflow
+      ANALYTICS_DB_PASSWORD: ${ANALYTICS_DB_PASSWORD:?Set ANALYTICS_DB_PASSWORD in .env}
+    command: ["sh", "-ec", "pip install --no-cache-dir 'psycopg[binary]>=3.2,<4' && python scripts/bootstrap_local_postgres.py"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+volumes:
+  acuityflow_pgdata:

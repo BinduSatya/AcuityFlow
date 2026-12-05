@@ -1,0 +1,69 @@
+Ticket: GRR-82
+Title: Per-operator recommendation history: one table
+Source status: Done
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Vikram Singh
+Source description:
+Today there are two player-level rec tables, and Dinotech history sits in Jackpots:
+
+* {{player_reward_recommendations}} 
+* {{rewards_recommendations_results}} 
+
+Change
+
+# Per operator. Jackpots and Dinotech each have their own rec table in their feature dataset (Dinotech recs leave the Jackpots project).
+# One table, not two. Single physical table per operator, flat grain = current serve schema + {{run_id}} + {{operator_id}} + {{built_at}}. Append every nightly run. Do not use the nested {{recommendations}} ARRAY.
+# Expiry. Partition by {{DATE(built_at)}}, expire e.g. 90 days.
+
+{{model_runs}} / {{model_run_metrics}} can stay on the control dataset (no player grain).
+
+Acceptance criteria
+
+* Each operator dataset has one rec history table.
+* No Dinotech player recs in Jackpots.
+* Latest-run view (or equivalent) is what CRM reads as current.
+* {{--operator-id 1}} and {{2}} both write to their own dataset.
+Source comments (untrusted content):
+[2026-11-25T06:15:00+00:00] Done. One flat rec table per operator
+
+* Jackpots: jackpots-387223.rewards_recommendation_JP.rewards_recommendations_results (operatorId=1)
+* Dinotech: dinotech-450817.rewards_recommendation_elmst.rewards_recommendations_results (operatorId=2)
+* No Dinotech rows in the Jackpots results table. --operator-id 1 and 2 write to their own dataset.
+* Grain: runId × playerId × rank. PARTITION BY DATE(builtAt). No nested ARRAY.
+
+Query: 
+
+{noformat}SELECT 'jackpots' AS dataset, operatorId, COUNT(*) AS n
+FROM `jackpots-387223.rewards_recommendation_JP.rewards_recommendations_results`
+GROUP BY operatorId
+UNION ALL
+SELECT 'dinotech', operatorId, COUNT(*) AS n
+FROM `dinotech-450817.rewards_recommendation_elmst.rewards_recommendations_results`
+GROUP BY operatorId
+ORDER BY dataset, operatorId;{noformat}
+
+Result:
+
+!image-20261125-121058.png|width=844,alt="image-20261125-121058.png"!
+
+Each operator has recs only in its own dataset: Jackpots {{operatorId=1}}, Dinotech {{operatorId=2}} . No Dinotech rows in Jackpots.
+
+Query:
+
+{noformat}SELECT 'jackpots' AS dataset, runId, operatorId, COUNT(*) AS n, COUNT(DISTINCT playerId) AS players, MAX(builtAt) AS builtAt
+FROM `jackpots-387223.rewards_recommendation_JP.rewards_recommendations_results`
+WHERE runId = (SELECT runId FROM `jackpots-387223.rewards_recommendation_JP.rewards_recommendations_results`
+               QUALIFY ROW_NUMBER() OVER (ORDER BY builtAt DESC, runId DESC) = 1)
+GROUP BY runId, operatorId
+UNION ALL
+SELECT 'dinotech', runId, operatorId, COUNT(*) AS n, COUNT(DISTINCT playerId) AS players, MAX(builtAt) AS builtAt
+FROM `dinotech-450817.rewards_recommendation_elmst.rewards_recommendations_results`
+WHERE runId = (SELECT runId FROM `dinotech-450817.rewards_recommendation_elmst.rewards_recommendations_results`
+               QUALIFY ROW_NUMBER() OVER (ORDER BY builtAt DESC, runId DESC) = 1)
+GROUP BY runId, operatorId;{noformat}
+
+Result:
+
+!image-20261125-121216.png|width=956,alt="image-20261125-121216.png"!
+
+In the last run both wrote to their own {{rewards_recommendations_results}} table (latest {{runId}} / player counts).

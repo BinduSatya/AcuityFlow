@@ -1,0 +1,313 @@
+{
+  "as_of": "2026-12-05T00:00:00+00:00",
+  "assumptions": [
+    "Project A contains original parent groups GRR-49 and GRR-48; project B contains the rest. Original GRR source project and issue keys stay unchanged. No tickets are duplicated.",
+    "All employee accounts, roles, memberships, assignment allocation, assignment dates, manager handover, dependency links, sprint schedules and aggregate worklog attribution are synthetic. Sprint schedule ends are extended where necessary to contain observed issue creation dates; overlapping synthetic schedules are not evidence of real sprint boundaries. Source title, descriptions, comments, status, issue keys, issue-level timestamps, estimates and original assignee provenance come from Jira.",
+    "CSV timestamps have no timezone offset. Default UTC is an assumption, not a verified Jira timezone.",
+    "Unassigned issues remain unassigned. Missing estimates use mandatory zero placeholders ONLY with known=false flags; never report unknown as zero.",
+    "Jira parent epics are not present; retain source parent identifiers, do not fabricate parent issues.",
+    "Source worklog author IDs are unverified; keep original 43 logs as provenance, not as employee-attributed facts.",
+    "Provider sync is disabled, attachment contents are not provided, story points and true sprint event history are unavailable.",
+    "Current issue status and observed sprint membership do not establish historical completion at sprint close.",
+    "Do not upload raw files to Bedrock. The local preview needs explicit security review and application-specific metadata validation."
+  ],
+  "dataset_id": "jira-grr-phase2-demo-v1",
+  "deferred_tables": "All 40 tables remain in the approved baseline. Roles and permissions use baseline seed. Non-chat business workflows, real GitHub/PR data, review publications, embeddings and unavailable historical records are deliberately not fabricated.",
+  "demo_employee_counts": {
+    "admin": {
+      "display_name": "Alex Morgan",
+      "projects": {},
+      "statuses": {},
+      "tickets": 0
+    },
+    "daniel": {
+      "display_name": "Daniel Lee",
+      "projects": {},
+      "statuses": {},
+      "tickets": 0
+    },
+    "jordan": {
+      "display_name": "Jordan Wells",
+      "projects": {
+        "B": 6
+      },
+      "statuses": {
+        "done": 5,
+        "in_progress": 1
+      },
+      "tickets": 6
+    },
+    "leena": {
+      "display_name": "Leena Kapoor",
+      "projects": {},
+      "statuses": {},
+      "tickets": 0
+    },
+    "leo": {
+      "display_name": "Leo Chen",
+      "projects": {
+        "B": 4
+      },
+      "statuses": {
+        "done": 4
+      },
+      "tickets": 4
+    },
+    "mira": {
+      "display_name": "Mira Rao",
+      "projects": {
+        "A": 11
+      },
+      "statuses": {
+        "done": 10,
+        "withdrawn": 1
+      },
+      "tickets": 11
+    },
+    "no-project": {
+      "display_name": "Nisha Das",
+      "projects": {},
+      "statuses": {},
+      "tickets": 0
+    },
+    "priya": {
+      "display_name": "Priya Shah",
+      "projects": {},
+      "statuses": {},
+      "tickets": 0
+    },
+    "rahul-nair": {
+      "display_name": "Rahul Nair",
+      "projects": {
+        "B": 5
+      },
+      "statuses": {
+        "done": 4,
+        "in_progress": 1
+      },
+      "tickets": 5
+    },
+    "rahul-sharma": {
+      "display_name": "Rahul Sharma",
+      "projects": {
+        "A": 6
+      },
+      "statuses": {
+        "done": 6
+      },
+      "tickets": 6
+    },
+    "rahul-verma": {
+      "display_name": "Rahul Verma",
+      "projects": {
+        "A": 6
+      },
+      "statuses": {
+        "done": 6
+      },
+      "tickets": 6
+    },
+    "revoked": {
+      "display_name": "Arjun Mehta",
+      "projects": {},
+      "statuses": {},
+      "tickets": 0
+    },
+    "sam": {
+      "display_name": "Sam Patel",
+      "projects": {
+        "A": 11,
+        "B": 10
+      },
+      "statuses": {
+        "done": 19,
+        "in_progress": 2
+      },
+      "tickets": 21
+    },
+    "taylor": {
+      "display_name": "Taylor Kim",
+      "projects": {
+        "B": 6
+      },
+      "statuses": {
+        "done": 6
+      },
+      "tickets": 6
+    },
+    "vikram": {
+      "display_name": "Vikram Singh",
+      "projects": {
+        "A": 11
+      },
+      "statuses": {
+        "done": 10,
+        "withdrawn": 1
+      },
+      "tickets": 11
+    }
+  },
+  "demo_project_counts": {
+    "A": {
+      "code": "GRR-DEMO-A",
+      "project_id": "6a04ab5e-be03-5e64-9df8-76989e457159",
+      "sprints": {
+        "Sprint 2": 13,
+        "Sprint 3": 6,
+        "Sprint 4": 13,
+        "Sprint 5": 13,
+        "Sprint 6": 2
+      },
+      "statuses": {
+        "done": 43,
+        "withdrawn": 2
+      },
+      "tickets": 45,
+      "unassigned": 0
+    },
+    "B": {
+      "code": "GRR-DEMO-B",
+      "project_id": "9cd86bda-7dfc-5eda-965e-25ef4085fb96",
+      "sprints": {
+        "Scope definition / Requirement": 18,
+        "Sprint 4": 0,
+        "Sprint 6": 10
+      },
+      "statuses": {
+        "done": 30,
+        "in_progress": 4,
+        "todo": 10
+      },
+      "tickets": 44,
+      "unassigned": 13
+    }
+  },
+  "department_ids": {
+    "eng": "90528c85-a18d-5631-a854-276526152ef2",
+    "ops": "e5eba25a-b8c2-5797-bb30-957b74e82529"
+  },
+  "load_order": [
+    "people.org_units",
+    "people.users",
+    "people.user_roles",
+    "people.projects",
+    "people.memberships",
+    "integration.connections",
+    "integration.external_identities",
+    "work.sprints",
+    "work.work_items",
+    "work.work_assignments",
+    "work.sprint_items",
+    "work.work_comments",
+    "work.work_links",
+    "work.work_entries",
+    "integration.external_records",
+    "ops.history"
+  ],
+  "login_notes": "Use existing app auth/password hashing and explicit mapping to people.users.id. No passwords or real auth subjects are included. Email domains .example.test are synthetic.",
+  "original_status_counts": {
+    "Done": 73,
+    "In Progress": 4,
+    "To Do": 10,
+    "Withdraw": 2
+  },
+  "project_ids": {
+    "A": "6a04ab5e-be03-5e64-9df8-76989e457159",
+    "B": "9cd86bda-7dfc-5eda-965e-25ef4085fb96"
+  },
+  "source_counts": {
+    "attachment_references": 92,
+    "comments": 99,
+    "raw_worklogs": 43,
+    "tickets": 89,
+    "unassigned": 13
+  },
+  "source_file": "Jira (1).csv",
+  "source_sha256": "d335d0505ed7c7864aae3a15c4eab3a6aabf8797f43512756dcfba7152b58352",
+  "source_timezone_assumption": "UTC",
+  "sprint_ids": {
+    "A|Sprint 2": "3a90b919-0fb0-5918-a9e8-8c9b65656b97",
+    "A|Sprint 3": "b8b4cc12-f6a6-5508-abe5-13ff048785bc",
+    "A|Sprint 4": "c69c5f56-721c-5ed1-8e52-d986cde6843b",
+    "A|Sprint 5": "544f1649-c69c-51a2-950f-94a682ff8da2",
+    "A|Sprint 6": "30dbfa5d-bc87-5612-be8b-5b66978b02ca",
+    "B|Scope definition / Requirement": "eb2ca228-a131-5c3a-97c8-b03441bde2a0",
+    "B|Sprint 4": "560bc67d-a6ca-51fd-be00-c3a775711a3b",
+    "B|Sprint 6": "b81e4729-278c-56ee-bf35-db43e5af0c74"
+  },
+  "status_mapping": {
+    "Done": "done",
+    "In Progress": "in_progress",
+    "To Do": "todo",
+    "Withdraw": "withdrawn"
+  },
+  "synthetic_dependencies": [
+    {
+      "demo_project": "A",
+      "from": "GRR-41",
+      "id": "1aff0d4f-3ffb-5d9a-9a95-0b743bd3163e",
+      "kind": "depends_on",
+      "synthetic": true,
+      "to": "GRR-43"
+    },
+    {
+      "demo_project": "A",
+      "from": "GRR-43",
+      "id": "d95c589e-db28-50bb-837c-5f57824e326e",
+      "kind": "depends_on",
+      "synthetic": true,
+      "to": "GRR-44"
+    },
+    {
+      "demo_project": "A",
+      "from": "GRR-44",
+      "id": "3150c929-afa9-5970-ae33-e12d45456a8c",
+      "kind": "depends_on",
+      "synthetic": true,
+      "to": "GRR-45"
+    },
+    {
+      "demo_project": "B",
+      "from": "GRR-89",
+      "id": "39cd02c7-1094-59c7-bfdc-0fb061cb239a",
+      "kind": "depends_on",
+      "synthetic": true,
+      "to": "GRR-90"
+    },
+    {
+      "demo_project": "B",
+      "from": "GRR-90",
+      "id": "baeb6ef4-52da-5b04-a2f5-74ccc0fb39de",
+      "kind": "depends_on",
+      "synthetic": true,
+      "to": "GRR-92"
+    },
+    {
+      "demo_project": "B",
+      "from": "GRR-92",
+      "id": "ab999771-21b8-53ee-8e56-e32568d74ddd",
+      "kind": "depends_on",
+      "synthetic": true,
+      "to": "GRR-93"
+    }
+  ],
+  "synthetic_worklog_count": 41,
+  "table_row_counts": {
+    "integration.connections": 1,
+    "integration.external_identities": 9,
+    "integration.external_records": 190,
+    "ops.history": 95,
+    "people.memberships": 40,
+    "people.org_units": 4,
+    "people.projects": 2,
+    "people.user_roles": 15,
+    "people.users": 15,
+    "work.sprint_items": 75,
+    "work.sprints": 8,
+    "work.work_assignments": 76,
+    "work.work_comments": 99,
+    "work.work_entries": 41,
+    "work.work_items": 89,
+    "work.work_links": 6
+  }
+}

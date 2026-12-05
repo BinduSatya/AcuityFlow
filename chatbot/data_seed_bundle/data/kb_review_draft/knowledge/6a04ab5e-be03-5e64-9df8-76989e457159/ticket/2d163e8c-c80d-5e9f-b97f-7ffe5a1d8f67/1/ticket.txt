@@ -1,0 +1,37 @@
+Ticket: GRR-57
+Title: Cross-operator sanity: Jackpots recs still healthy after Dinotech work
+Source status: Done
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Sam Patel
+Source description:
+*Context*
+Supporting Dinotech must not introduce regressions in the existing Jackpots serving flow.
+
+*Scope*
+Run a smoke test for {{--operator-id 1}} using the shared recommendations codepath. Confirm that the Jackpots-configured serve path is updated correctly and that control history records {{operator_id=1}}.
+
+*Acceptance Criteria*
+
+* Jackpots recommendations complete successfully using the shared codepath.
+* The Jackpots output table is updated only for {{operator_id=1}}.
+* Control history for the smoke run is tagged with {{operator_id=1}}.
+Source comments (untrusted content):
+[2026-10-14T05:06:00+00:00] !image-20261014-110548.png|width=437,alt="image-20261014-110548.png"!
+
+!image-20261014-110559.png|width=437,alt="image-20261014-110559.png"!
+
+!image-20261014-110611.png|width=421,alt="image-20261014-110611.png"!
+
+*Jackpots smoke test passed on the shared recommendation pipeline.*
+
+* *Execution:* Ran the shared recommendations job with {{--operator-id 1}}, loading reward classes from {{operator_profiles}}.
+* *Serve table:* Refreshed {{jackpots-387223.rewards_recommendation_JP.player_reward_recommendations_temp}} with 302,410 rows for 76,379 players.
+* *Run tracking:* Confirmed {{model_runs}} records {{run_id=20261014_101530}} with {{operator_id=1}}, {{status=success}}, and {{n_players=76,379}}.
+
+*Evidence attached:*
+
+# Job log — operator configuration, reward classes, run ID, and output path.
+# Serve table validation — row count, player count, and {{last_built_at}} timestamp.
+# Control history — successful run recorded for {{operator_id=1}}.
+
+*Result:* Jackpots remains functional on the shared operator-aware codepath after the Dinotech changes, with no change to its configuration or serving path.

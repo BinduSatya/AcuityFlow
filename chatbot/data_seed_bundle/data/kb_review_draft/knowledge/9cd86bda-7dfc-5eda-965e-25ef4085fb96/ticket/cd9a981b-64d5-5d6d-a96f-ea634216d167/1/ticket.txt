@@ -1,0 +1,27 @@
+Ticket: GRR-13
+Title: Fix the Tokens Bias at the Model Level
+Source status: Done
+Demo project: GRR-DEMO-B
+Synthetic current assignee: Taylor Kim
+Source description:
+_Context:_ Right now the model over-recommends Tokens. We're fixing this properly, by improving how the model learns tokens, rather than manipulating scores after the fact, since score manipulation just masks the problem instead of solving it.
+
+* Acceptance Criteria: Tokens categories are expanded from 2 to 4 (used / not used / accumulating / inconclusive), and the model is retrained on this
+* Acceptance Criteria: We can show the retrained model performs better than the old binary version (accuracy, and how often Tokens show up first vs. other reward types)
+* Acceptance Criteria: The reasoning for going with a model-level fix (instead of scoring adjustments) is documented
+* Tasks:
+** Add the new tokens categories, retrain the model
+** Compare retrained model against the old binary version, with numbers
+** Write up why we went with the model-level fix over scoring manipulation
+Source comments (untrusted content):
+[2026-09-08T03:13:00+00:00] Tokens categories have been expanded from 2 to 4 (used / not_used / accumulating / inconclusive) and the model retrained on this target, per AC1.
+
+Result: the retrained model is no longer biased toward Tokens. In the current run, Tokens is Rank #1 for 12.3%, a sharp drop from the old binary model's rate. Before/after numbers supporting AC2 are in the attached analysis.
+
+The reasoning for a model-level fix (retraining on expanded Tokens categories) over a scoring-level adjustment is written up in the attached doc (AC3): adjusting scores after the fact would have masked the underlying issue rather than correcting how the model learns Tokens.
+
+New finding: Bonus is now the dominant Rank #1 reward, at 77.7% of players. Working hypothesis is that this reflects Bonus's higher historical success rate relative to the other reward types, not a defect in the Tokens fix, we'll confirm and address this in a follow-up work item.
+
+Full model analysis attached below.
+
+[^model_analysis.pdf] 

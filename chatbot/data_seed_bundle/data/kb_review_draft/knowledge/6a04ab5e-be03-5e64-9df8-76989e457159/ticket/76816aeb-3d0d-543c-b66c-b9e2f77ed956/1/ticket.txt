@@ -1,0 +1,80 @@
+Ticket: GRR-73
+Title: Recommended catalogue order from reward reaction rates
+Source status: Done
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Rahul Sharma
+Source description:
+h3. Context
+
+Catalogue order currently comes from an operator-configured list and is not backed by evidence of which rewards players actually respond to. Operators need a data-driven suggested order so they can prioritise rewards players are more likely to complete, without the job silently changing the served order.
+
+h3. Acceptance Criteria
+
+* {{operator_profiles.reward_policy}} stores per-class {{{cap, rank}}}; catalogue serve order follows the configured ranks.
+* While the operator gate fails, {{recommended_catalogue_order}} remains {{null}}, and {{reward_policy}} ranks stay aligned with {{train_classes}}.
+* When the gate passes, {{recommended_catalogue_order}} is populated as reward → rank, based on closed reaction rate ({{worked / finished}}).
+* Served order is never automatically updated from the recommendation; adopting the suggested order requires manually editing {{reward_policy}} ranks.
+Source comments (untrusted content):
+[2026-11-11T00:24:00+00:00] *Query 1:*
+
+{code:sql}SELECT
+  operator_id,
+  operator_name,
+  train_classes,
+  reward_policy,
+  recommended_catalogue_order
+FROM `jackpots-387223.rewards_recommendation_JP.operator_profiles`
+ORDER BY operator_id;{code}
+
+!image-20261111-062058.png|width=462,alt="image-20261111-062058.png"!
+
+*Query 2:*
+
+{noformat}SELECT
+  mvpRewardClass,
+  CASE
+    WHEN mvpRewardClass = 'tokens' THEN used_n
+    ELSE success_n
+  END AS worked,
+  CASE
+    WHEN mvpRewardClass = 'tokens' THEN used_n + not_used_n
+    ELSE success_n + fail_n
+  END AS finished,
+  SAFE_DIVIDE(
+    CASE WHEN mvpRewardClass = 'tokens' THEN used_n ELSE success_n END,
+    CASE
+      WHEN mvpRewardClass = 'tokens' THEN used_n + not_used_n
+      ELSE success_n + fail_n
+    END
+  ) AS reaction_rate
+FROM (
+  SELECT
+    CAST(mvpRewardClass AS STRING) AS mvpRewardClass,
+    COUNTIF(mvpRewardClass = 'tokens' AND tokenUsageState = 'used') AS used_n,
+    COUNTIF(mvpRewardClass = 'tokens' AND tokenUsageState = 'not_used') AS not_used_n,
+    COUNTIF(mvpRewardClass != 'tokens' AND rewardSuccess IS TRUE) AS success_n,
+    COUNTIF(mvpRewardClass != 'tokens' AND rewardSuccess IS FALSE) AS fail_n
+  FROM `jackpots-387223.rewards_recommendation_JP.reward_model_features`
+  WHERE mvpRewardClass IN ('tokens', 'token_booster', 'bonus', 'xp')
+  GROUP BY mvpRewardClass
+)
+ORDER BY reaction_rate DESC NULLS LAST, mvpRewardClass;{noformat}
+
+!image-20261111-062247.png|width=447,alt="image-20261111-062247.png"!
+
+Published a data-driven suggested catalogue order from closed reward reaction rates without changing the served catalogue order.
+
+*Approach*
+
+* The served order remains from {{operator_profiles.reward_policy}} ({{{cap, rank}}} per class).
+* If the operator gate fails, {{recommended_catalogue_order}} stays null and {{reward_policy}} ranks remain aligned with {{train_classes}}.
+* If the gate passes, {{recommended_catalogue_order}} is written as {{reward → rank}} based on closed reaction rate ({{worked / finished}}).
+* The suggestion is never auto-copied into {{reward_policy}}; adopting it requires a manual rank edit.
+
+*Evidence attached*
+
+# Query 1 - {{operator_profiles}}
+#* Jackpots / Dinotech (gate passed): {{reward_policy}} stores served {{{cap, rank}}}; {{recommended_catalogue_order}} is populated (e.g. Jackpots: {{bonus=1, token_booster=2, tokens=3, xp=4}}). Served ranks still differ from the suggestion (Jackpots still serves {{tokens=1 … bonus=3}}), so the job does not overwrite catalogue order.
+#* Tipico (gate not passed): {{recommended_catalogue_order}} is null, and {{reward_policy}} ranks ({{bonus=1}}, {{mini_game=2}}) match {{train_classes}} ({{bonus,mini_game}}).
+# Query 2 - Jackpots closed reaction rates
+Classes ordered by {{worked/finished}}: {{bonus}} → {{token_booster}} → {{tokens}} → {{xp}}, which matches Jackpots {{recommended_catalogue_order}} from Query 1. This confirms the suggestion is based on closed reaction rate, not the configured serve list.

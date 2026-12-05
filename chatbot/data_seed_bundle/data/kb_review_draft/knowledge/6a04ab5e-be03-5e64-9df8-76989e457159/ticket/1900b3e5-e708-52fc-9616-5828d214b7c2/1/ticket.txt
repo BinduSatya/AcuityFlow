@@ -1,0 +1,15 @@
+Ticket: GRR-83
+Title: Add Tipico EDA document to Confluence
+Source status: Done
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Sam Patel
+Source description:
+Description:
+
+The Tipico rewards-recommendation EDA is complete and the results document is on the EDA ticket. Add that document to the rewards-recommendation Confluence page.
+
+Acceptance criteria
+
+* Tipico EDA document is on the Confluence page.
+Source comments (untrusted content):
+[2026-11-18T04:13:00+00:00] The EDA of Tipico is documented in the confluence page [here|[URL REDACTED]].

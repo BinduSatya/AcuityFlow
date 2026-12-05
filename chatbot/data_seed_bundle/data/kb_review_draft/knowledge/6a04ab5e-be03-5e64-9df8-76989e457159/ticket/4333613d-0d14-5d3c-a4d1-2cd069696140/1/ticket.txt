@@ -1,0 +1,20 @@
+Ticket: GRR-59
+Title: Publish rewards-recommendation documentation to Confluence
+Source status: Done
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Vikram Singh
+Source description:
+*Summary:* 
+
+Collect the existing rewards-recommendation docs and publish them as one Confluence page. 
+
+*Acceptance criteria*:
+
+* All the docs added to the Confluence page
+Source comments (untrusted content):
+[2026-10-15T23:33:00+00:00] Published documents regarding MVP in the [confluence page|[URL REDACTED]]. There are 4 documents as of now:
+
+# [MVP Solution document|[URL REDACTED]]
+# [QnA before MVP|[URL REDACTED]]
+# [MVP demo results|[URL REDACTED]]
+# [Reward Outcome Labels|[URL REDACTED]]

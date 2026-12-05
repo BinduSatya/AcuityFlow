@@ -1,0 +1,38 @@
+Ticket: GRR-55
+Title: Shared SQL template renderer and profile-driven feature scripts
+Source status: Done
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Mira Rao
+Source description:
+*Context*
+Feature SQL still embeds Jackpots project, dataset, and table FQNs. Multi-operator execution requires a single SQL library rendered from the operator profile, including optional PAMS enrichment.
+
+*Scope*
+Introduce SQL placeholder rendering ({{project_id}}, {{source_dataset}}, {{feature_dataset}}, {{dna_dataset}}, PAM source). Convert {{rmf_*}} and {{reward_model_features}} SQL into templates. If {{pam_enabled}}, join the operator PAM table as-of grant time; otherwise zero-fill the same PAMS columns. Wire {{build_reward_model_features.py}} to render and execute SQL against the operator feature dataset.
+
+*Acceptance Criteria*
+
+* Feature builds for {{--operator-id 1}} and {{--operator-id 2}} use only rendered profile FQNs, with no Jackpots-specific literals remaining in the shared feature path.
+* Jackpots features populate PAMS columns when PAM is enabled.
+* Dinotech features retain the same PAMS schema with zero-filled values when PAM is disabled.
+* Dinotech feature writes target {{rewards_recommendation_elmst}} and do not modify Jackpots feature tables.
+Source comments (untrusted content):
+[2026-10-12T03:20:00+00:00] *Implemented and verified profile-driven SQL rendering for multi-operator feature builds.*
+
+* Added {{sql_render.py}} to render SQL placeholders ({{project_id}}, {{source_dataset}}, {{feature_dataset}}, {{dna_dataset}}, and {{pams_from}}) from {{operator_profiles}}.
+* Converted the shared {{rmf_*}} and {{reward_model_features}} SQL to use profile-driven placeholders, removing Jackpots-specific FQNs from the shared feature path.
+* *PAMS handling:* Jackpots ({{pam_enabled=true}}) uses the configured PAM source; Dinotech ({{pam_enabled=false}}) keeps the PAMS schema but fills values with zeros.
+* Updated {{build_reward_model_features.py}} to render and execute SQL against each operator’s configured feature dataset.
+
+*Verification evidence (attached screenshots):*
+
+# *Jackpots (*{{--operator-id 1}}*):* The final feature-build step completed successfully, writing *1,072,394 rows* to {{jackpots-387223.rewards_recommendation_JP.reward_model_features}}.
+# *Dinotech (*{{--operator-id 2}}*):* The final feature-build step completed successfully, writing *973,227 rows* to {{dinotech-450817.rewards_recommendation_elmst.reward_model_features}}.
+
+!image-20261012-092129.png|width=421,alt="image-20261012-092129.png"!
+
+!image-20261012-092142.png|width=421,alt="image-20261012-092142.png"!
+
+
+
+Both screenshots show the {{--only-steps 7}} execution, which runs only the final feature-build step and skips upstream SQL steps to avoid a full rebuild. This verifies operator-specific rendering and write targets without altering Jackpots tables during the Dinotech run.

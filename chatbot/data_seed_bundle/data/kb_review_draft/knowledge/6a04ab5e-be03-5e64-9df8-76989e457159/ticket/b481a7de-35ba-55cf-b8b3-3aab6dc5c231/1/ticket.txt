@@ -1,0 +1,86 @@
+Ticket: GRR-45
+Title: Dinotech data EDA
+Source status: Done
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Vikram Singh
+Source description:
+*Summary*: Map Dinotech BigQuery sources to the Jackpots pipeline and document pre-training distributions.
+
+Description: Before training on Dinotech ({{operator_id = 2}}), record how its data lines up with the Jackpots sources used by the {{rmf_*}} scripts. Analysis only — no profile or label changes.
+
+For Rewards, tokens, XP, daily transactions, DNA, and RG, record project, dataset, table, and location, and note any missing Jackpots equivalent.
+
+*Document:*
+
+* Grant counts by reward type
+* Token 4-state mix and the derived token-used rate
+* Bonus success rate: offer status vs a 14-day bonus-money wager (casino + sports)
+* DNA {{ggr_30d}} and {{value_tier}} distributions
+
+Acceptance criteria:
+
+* Source map is written (project, dataset, table, location, gaps).
+* Reward-type counts, token mix, token-used rate, bonus success rate, and DNA distributions are documented.
+* RG rule is clear enough to implement in the next ticket.
+Source comments (untrusted content):
+[2026-09-30T11:09:00+00:00] Hi [~accountid:[IDENTIFIER REDACTED]] [~accountid:5d6e8da08f0aa30dba0b0acf] [~accountid:5d418dcbb7f3ac0da80c94da] , we have reviewed the dinotech data we need 2 clarifications:
+*1. RG source*
+
+For Jackpots we were advised to use the player risk profile from the {{risk}} column in {{prediction_models_*.core-players-data-Player-BQView}}, and not {{prediction_models_*.core-risk-Players}}.
+
+On Dinotech the {{risk}} column in {{core-players-data-Player-BQView}} is completely null, whereas {{core-risk-Players}} has data with specific types (e.g. SelfExclusion, MarketingBlocked).
+
+What should we do for Dinotech: use {{core-risk-Players}}, or keep the RG profile null?
+
+*2.Model classes*
+
+Reward distribution for Dinotech:
+
+!image-20260930-170723.png|width=479,alt="image-20260930-170723.png"!
+
+Most grants are {{bonus_offer}} and {{tokens}}, so the model will learn mostly on that signal. There is not enough data for the other reward types.
+
+Should we train only for bonus, tokens, token_booster and level_booster? But since token_booster and level_booster numbers are too thin for a reliable per-type model, should we train only for bonus and tokens?
+[2026-10-07T07:40:00+00:00] Hi [~accountid:61604f8c2f6aed0068d410cc], can you help with this please?
+[2026-10-07T07:49:00+00:00] Hi [~accountid:[IDENTIFIER REDACTED]] [~accountid:[IDENTIFIER REDACTED]] 
+
+Hello, as we have mentioned, the information for each client differs;
+
+in this case, the risk is null because they do not use that property.
+
+Regarding the rewards, each client will use the rewards as they wish; they might use others in the future, but this is production data and cannot be forced.
+
+
+[2026-10-07T08:02:00+00:00] Hi[~accountid:5d6e8da08f0aa30dba0b0acf] [~accountid:[IDENTIFIER REDACTED]] ,
+Since {{Player.risk}} is empty for Dinotech, should we use {{core-risk-Players}} instead? That table has {{SelfExclusion}} and {{MarketingBlocked}} data. If we do not use it either, every player stays RG eligible, and self-excluded players can still receive monetary rewards (i.e. Bonus).
+[2026-10-07T14:44:00+00:00] Hi [~accountid:[IDENTIFIER REDACTED]] please remember to post a screenshot of the sections you are referring. 
+[2026-10-08T01:22:00+00:00] Hi, [~accountid:[IDENTIFIER REDACTED]] [~accountid:5d6e8da08f0aa30dba0b0acf] 
+
+Here are the screenshots along with the queries
+
+{{SELECT createdAt, eventDate, expirationDate, originalType, reason, type, updatedAt FROM `dinotech-450817.prediction_models_elmst.core-risk-Players` LIMIT 10;}}
+
+!image-20261008-072003.png|width=955,alt="image-20261008-072003.png"!
+
+In this table there are 87622 records, 62,691 {{SelfExclusion }}and 24,931 {{MarketingBlocked}}.
+
+{{select originalType,count(*) as total_count FROM `dinotech-450817.prediction_models_elmst.core-risk-Players` group by originalType;}}
+
+!image-20261008-072105.png|width=425,alt="image-20261008-072105.png"!
+
+And as previously mentioned {{core-players-data-Player-BQView.risk}} is null for every player, so {{risk.isBlockedByRisk}} never equals true. 
+
+*Should these core-risk-Players rows count as CRM-blocked for Dinotech, or should we follow isBlockedByRisk only and treat every Dinotech player as CRM-eligible?*
+[2026-10-08T03:15:00+00:00] [~accountid:[IDENTIFIER REDACTED]] 
+
+it’s the same answer: some customers don't have any risk, and the only property that gets blocked is {{risk.isBlockedByRisk}}.
+
+But you were also right, when the data migration to BigQuery began, that property didn't exist, so the schema was created without it. I updated the schema, and now it displays correctly. Thanks.
+
+!Captura de pantalla 2026-10-08 a la(s) 3.15.01 a. m..png|width=809,alt="Captura de pantalla 2026-10-08 a la(s) 3.15.01 a. m..png"!
+[2026-10-09T01:34:00+00:00] The EDA for Dinotech operator is done, we have documented our findings here.
+
+[^Dinotech_EDA.pdf]
+
+
+[2026-10-16T14:53:00+00:00] Hi [~accountid:[IDENTIFIER REDACTED]] yes, let’s just focus on those rewards if that’s how the data is behaving.  Let’s discuss next week some potential improvements around these cases.  Thanks!

@@ -1,0 +1,34 @@
+Ticket: GRR-64
+Title: Make value-tier method configurable per operator (percentile vs range)
+Source status: Done
+Demo project: GRR-DEMO-A
+Synthetic current assignee: Rahul Verma
+Source description:
+*Context:*
+
+Value tier (Platinum / Gold / Silver / Standard) is assigned in rmf_player_snapshots from DNA ggr_90d using PERCENT_RANK within operator/brand. Cutoffs already come from operator_profiles.value_tier_cutoffs (default 0.99 / 0.95 / 0.80). Null ggr_90d → Standard.
+
+Make this configurable:
+
+* percentile (current): rank players against each other
+* range: absolute bands on the metric (e.g. ggr_90d >= 10000 → Platinum)
+
+Store the method and the matching cutoffs/ranges on operator_profiles. Seed both operators (Jackpots and Dinotech) to percentile with the current cutoffs so nothing changes until someone edits the table.
+
+Acceptance criteria
+
+* An operator can be set to percentile or range from the profile.
+* Both operators stay on percentile after seed (same tier mix as today).
+* Switching one operator to range and rebuilding features changes only that operator’s value_tier.
+* Missing / null ggr_90d still maps to Standard.
+* Test the changes for Jackpots and Dinotech
+Source comments (untrusted content):
+[2026-11-06T02:03:00+00:00] A new column {{value_tier_method}} method was added to the {{operator_profile}} table, where {{percentile}} or {{range}} can be selected accordingly, here is a screenshot:
+
+!image-20261106-085425.png|width=987,alt="image-20261106-085425.png"!
+
+In the screenshot we can see *Dinotech* has {{range}} as {{value_tier_method}} , where as *Jackpots* has {{percentile}}  as {{value_tier_method}}.
+
+Here is a detailed distributions we got for different cases. [^value_tier_configurations.csv] 
+
+Note: turnover_90d is not yet there in player DNA table, so we used turnover_30d for testing.
