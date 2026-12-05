@@ -10,3 +10,4 @@ Copy `.env.example` to `.env`, fill in the five password values, and run `docker
 - [Product requirements, hackathon scope, workbook mappings, and Rishendra's delivery gates](docs/product-requirements.md)
 - [Current backend implementation status and known gaps](docs/backend-progress.md)
 - [Local demo walkthrough](docs/demo.md)
+- [Native PostgreSQL demo accounts and walkthrough](docs/native-demo.md)

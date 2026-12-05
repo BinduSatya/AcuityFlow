@@ -56,6 +56,22 @@ Enable polling on the connection to run the initial import and incremental recon
 
 Enable writes on the connection separately. To publish a native issue or push changes to a linked issue, use `POST /api/v2/integrations/github/connections/{connection_id}/work-items/{item_id}/sync` with the current work item `version`. The worker checks current authorization and compares GitHub and local values against the last agreed version. Use the returned job ID to inspect status at `GET /api/v2/integrations/github/connections/{connection_id}/outbound/{job_id}`. A normal local save updates AcuityFlow. An explicit sync submits a GitHub job.
 
+### Populate the native demo
+
+The current frontend uses `/api/v2` and PostgreSQL. The commands below populate the **local Compose database only**. The hosted Vercel frontend uses its separately configured backend, which must be seeded on its host with the migration login. To populate a disposable development database with two projects, two offline repository records, and ten accounts, start Compose and run the native seed using the migration login:
+
+```powershell
+docker compose up --build -d --wait
+docker compose run --rm --no-deps migrate python -m scripts.seed_native_demo --apply
+docker compose run --rm --no-deps migrate python -m scripts.seed_native_demo
+```
+
+The first command with `--apply` prompts for one shared demo password (at least 12 characters). You can instead pass it through `DEMO_PASSWORD` in the container environment. The password is never stored in the seed file or printed by the command. For the current local walkthrough, the shared password is `AcuityFlowDemo!2026`. See [the native demo accounts](../docs/native-demo.md) for all ten emails. The three roles are one Admin, two Managers, and seven Employees.
+
+Nova Commerce has Priya and four Employees; Atlas Operations has Daniel and three Employees. Each has an active and a completed sprint, nine varied tickets, work entries, evidence, reviews, notifications, and an offline repository. The repository records are sample data only: polling and outbound writes are disabled, and the seed has no GitHub credential or live webhook data. This does not populate the separate legacy `/api/v1` JSON runtime.
+
+The command inserts all rows in one transaction. A marker makes a second `--apply` leave subsequent demo edits intact. If the demo account prefix or project codes already exist without the marker, the command stops instead of merging with them. The read-only command prints the current demo counts. Use this only with a database where adding demo users and projects is appropriate.
+
 ### Schema and verification
 
 Alembic installs the documented 40 business tables across `people`, `work`, `integration`, `review`, `intelligence`, and `ops`. The migration login runs separately from the API and worker logins. The legacy API uses its compatibility table, while the native API writes the relational tables. The worker leases durable rows in `ops.jobs` and fences updates using the lease token.
