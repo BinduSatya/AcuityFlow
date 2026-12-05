@@ -6,6 +6,7 @@ import httpx
 from fastapi import HTTPException, Request
 
 from .chat_bedrock import ChatLookup
+from .chat_clarification import AmbiguousEmployee
 from .config import Settings
 from .relational_identity_routes import native_pool
 
@@ -47,7 +48,24 @@ def _label(value: str) -> str:
 
 
 def project_issues(request: Request, config: Settings, email: str, lookup: ChatLookup) -> str:
+    params = _params(email, lookup, manager_only=True)
     with native_pool(request).connection() as conn:
+        if lookup.employee:
+            matches = conn.execute(
+                PROJECTS
+                + """
+                SELECT DISTINCT u.display_name, u.email
+                FROM visible_projects p JOIN people.memberships m ON m.project_id=p.id
+                  AND m.role='member' AND tstzrange(m.valid_from, m.valid_to, '[)') @> now()
+                JOIN people.users u ON u.id=m.user_id AND u.status='active'
+                WHERE %(employee)s IN (lower(u.email), lower(u.display_name),
+                      split_part(lower(trim(u.display_name)), ' ', 1))
+                ORDER BY u.display_name, u.email LIMIT %(limit)s
+                """,
+                params,
+            ).fetchall()
+            if len(matches) > 1:
+                raise AmbiguousEmployee([(name, address) for name, address in matches if address])
         issues = conn.execute(
             PROJECTS
             + """
@@ -72,7 +90,7 @@ def project_issues(request: Request, config: Settings, email: str, lookup: ChatL
               ))
             ORDER BY i.due_date NULLS LAST, i.updated_at DESC, i.id LIMIT %(limit)s
             """,
-            _params(email, lookup, manager_only=True),
+            params,
         ).fetchall()
     if not issues:
         return "No matching issues were found in projects you currently lead."
@@ -91,7 +109,8 @@ def review_status(request: Request, email: str, lookup: ChatLookup) -> str:
         reviews = conn.execute(
             PROJECTS
             + """
-            SELECT employee.display_name, c.name, p.name, f.state, coalesce(f.deadline, c.deadline)
+            SELECT employee.id, employee.display_name, employee.email,
+                   c.name, p.name, f.state, coalesce(f.deadline, c.deadline)
             FROM visible_projects p
             JOIN review.review_submissions f ON f.project_id=p.id AND f.kind='feedback'
             JOIN review.reviews r ON r.id=f.review_id
@@ -112,12 +131,14 @@ def review_status(request: Request, email: str, lookup: ChatLookup) -> str:
         ).fetchall()
     if not reviews:
         return "No matching review feedback is visible in your current project scope."
+    if lookup.employee and len({employee_id for employee_id, *_ in reviews}) > 1:
+        raise AmbiguousEmployee([(name, address) for _, name, address, *_ in reviews if address])
     return "\n".join(
         ["Review feedback status (up to 12 results)"]
         + [
             f"{_label(name)} | {_label(cycle)} | {_label(project)} | "
             f"{'pending' if status == 'draft' else status} | deadline {deadline.isoformat()}"
-            for name, cycle, project, status, deadline in reviews
+            for _, name, _, cycle, project, status, deadline in reviews
         ]
     )
 
