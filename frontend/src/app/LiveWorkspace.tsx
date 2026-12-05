@@ -75,6 +75,7 @@ function SignIn({ onSignedIn }: { onSignedIn: (actor: Actor) => void }) {
         : <TextField label={mode === 'invite' ? 'Invitation token' : 'Reset token'} value={token} onChange={event => setToken(event.target.value)} required />}
       <TextField type="password" label={mode === 'login' ? 'Password' : 'New password'} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} slotProps={{ htmlInput: { minLength: mode === 'login' ? 1 : 12 } }} value={password} onChange={event => setPassword(event.target.value)} required />
       <Button variant="contained" type="submit" disabled={working}>{mode === 'login' ? 'Sign in' : mode === 'invite' ? 'Accept invitation' : 'Save password'}</Button>
+      {mode === 'login' && <Button href="/api/v2/auth/github/start?intent=login" variant="outlined">Sign in with GitHub</Button>}
       <Stack direction="row" flexWrap="wrap" gap={1}>
         {mode !== 'login' && <Button size="small" onClick={() => choose('login')}>Back to sign in</Button>}
         {mode !== 'invite' && <Button size="small" onClick={() => choose('invite')}>Accept invitation</Button>}
@@ -95,7 +96,7 @@ const navigation = [
   { id: 'reviews', label: 'Reviews', icon: RateReviewOutlinedIcon, permission: 'review.read' },
   { id: 'history', label: 'Evidence', icon: TimelineOutlinedIcon, permission: 'ai.read' },
   { id: 'directory', label: 'People & Projects', icon: GroupsOutlinedIcon, permission: 'project.manage' },
-  { id: 'github', label: 'GitHub', icon: SyncOutlinedIcon, permission: 'integration.manage', admin: true },
+  { id: 'github', label: 'GitHub', icon: SyncOutlinedIcon, permission: 'work.read' },
 ];
 
 function Workspace({ actor, logout }: { actor: Actor; logout: () => Promise<void> }) {
@@ -108,7 +109,7 @@ function Workspace({ actor, logout }: { actor: Actor; logout: () => Promise<void
   const [requestedView, workItemId] = location.pathname.split('/').slice(1);
   const aliases: Record<string, string> = { admin: 'directory', leave: 'work-entries', daily: 'my-work', retros: 'sprints', projects: 'overview', work: 'work-entries', tickets: 'work-items', board: 'work-items', notifications: 'actions' };
   const view = aliases[requestedView] || requestedView;
-  const menu = navigation.filter(item => can(actor, item.permission) && (!item.admin || actor.roles.includes('ADMIN')));
+  const menu = navigation.filter(item => can(actor, item.permission));
   const currentView = view ? menu.find(item => item.id === view) : menu[0];
   const projects = useList<Project>('/projects', can(actor, 'work.read'));
   const linkedItem = useRecord<WorkItem>(`/work-items/${workItemId}`, !!workItemId && view === 'work-items' && can(actor, 'work.read'));
@@ -138,7 +139,7 @@ function Workspace({ actor, logout }: { actor: Actor; logout: () => Promise<void
     case 'my-work': page = <MyWork actor={actor} project={project} />; break;
     case 'repositories': page = <NativeRepositories actor={actor} projects={projects.data || []} repositoryKey={workItemId} />; break;
     case 'directory': page = <NativePeople actor={actor} project={project} members={members.data || []} manages={manages} />; break;
-    case 'github': page = <NativeGitHub project={project} />; break;
+    case 'github': page = <NativeGitHub actor={actor} project={project} />; break;
     case 'work-entries': page = <NativeEntries actor={actor} project={project} members={members.data || []} manages={manages} />; break;
     case 'overview': if (project) page = <Overview key={project.id} project={project} actor={actor} />; break;
     case 'work-items':

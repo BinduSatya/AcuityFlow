@@ -69,9 +69,27 @@ Authorized review images and generated files use private S3 objects with recorde
 
 To accept native GitHub issue webhooks, set a dedicated `GITHUB_WEBHOOK_SECRET`, connect a repository to a project via `POST /api/v2/integrations/github/connections`, then configure the GitHub issues webhook at the returned connection's `/webhook` path. Signed payloads are archived before acknowledgment. The worker applies current provider revisions and records conflicts for a scoped Admin decision. Set `GITHUB_TOKEN` for GitHub API polling and outbound writes. Use a repository-scoped token with Issues read permission for polling and Issues write permission for outbound sync. Creating a GitHub issue requires a token that identifies its GitHub user so the worker can verify the author when reconciling an uncertain response. GitHub OAuth application credentials serve a different purpose. Set the token in the backend environment for both the API and worker.
 
+For native per-user GitHub connection and login, configure the GitHub App's user authorization with `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_TOKEN_ENCRYPTION_KEY`, and `GITHUB_CALLBACK_URL=https://YOUR_FRONTEND_ORIGIN/api/v2/auth/github/callback` on the API. Register that exact callback in the GitHub App. Migration `0012_github_users` creates the encrypted native credential table. Admins, Managers, and Employees can connect from the native GitHub page after accepting an AcuityFlow invitation, then use GitHub login on later visits. Direct issue and PR actions use each user's GitHub token; project polling and outbound work-item sync use the backend App installation token or `GITHUB_TOKEN`. See the [native user flow](../README.md#github-onboarding-and-work-flow-apiv2).
+
 Enable polling on the connection to run the initial import and incremental reconciliation every six hours. An Admin can also queue a run with `POST /api/v2/integrations/github/connections/{connection_id}/sync`. Use `{"full":true}` for a full scan. Inspect the run at `GET /api/v2/integrations/github/connections/{connection_id}/sync/{run_id}`. Archived responses use the configured private bucket.
 
 Enable writes on the connection separately. To publish a native issue or push changes to a linked issue, use `POST /api/v2/integrations/github/connections/{connection_id}/work-items/{item_id}/sync` with the current work item `version`. The worker checks current authorization and compares GitHub and local values against the last agreed version. Use the returned job ID to inspect status at `GET /api/v2/integrations/github/connections/{connection_id}/outbound/{job_id}`. A normal local save updates AcuityFlow. An explicit sync submits a GitHub job.
+
+### Populate the native demo
+
+The current frontend uses `/api/v2` and PostgreSQL. The commands below populate the **local Compose database only**. The hosted Vercel frontend uses its separately configured backend, which must be seeded on its host with the migration login. To populate a disposable development database with two projects, two offline repository records, and ten accounts, start Compose and run the native seed using the migration login:
+
+```powershell
+docker compose up --build -d --wait
+docker compose run --rm --no-deps migrate python -m scripts.seed_native_demo --apply
+docker compose run --rm --no-deps migrate python -m scripts.seed_native_demo
+```
+
+The first command with `--apply` prompts for one shared demo password (at least 12 characters). You can instead pass it through `DEMO_PASSWORD` in the container environment. The password is never stored in the seed file or printed by the command. For the current local walkthrough, the shared password is `AcuityFlowDemo!2026`. See [the native demo accounts](../docs/native-demo.md) for all ten emails. The three roles are one Admin, two Managers, and seven Employees.
+
+Nova Commerce has Priya and four Employees; Atlas Operations has Daniel and three Employees. Each has an active and a completed sprint, nine varied tickets, work entries, evidence, reviews, notifications, and an offline repository. The repository records are sample data only: polling and outbound writes are disabled, and the seed has no GitHub credential or live webhook data. This does not populate the separate legacy `/api/v1` JSON runtime.
+
+The command inserts all rows in one transaction. A marker makes a second `--apply` leave subsequent demo edits intact. If the demo account prefix or project codes already exist without the marker, the command stops instead of merging with them. The read-only command prints the current demo counts. Use this only with a database where adding demo users and projects is appropriate.
 
 ### Schema and verification
 
