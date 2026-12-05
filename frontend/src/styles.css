@@ -40,8 +40,10 @@ button { cursor: pointer; }
 .board-ticket + .board-ticket { margin-top: 10px; }
 .board-ticket:hover { border-color: #789b9b; }
 .board-ticket[draggable="true"] { cursor: grab; }
+.board-ticket-dragging { opacity: .55; }
 .board-ticket-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; }
-.board-ticket-heading svg { color: var(--af-secondary); flex-shrink: 0; pointer-events: none; }
+.board-ticket-grip { display: grid; place-items: center; flex: 0 0 32px; min-height: 32px; border: 1px solid var(--af-border); border-radius: 6px; color: var(--af-secondary); touch-action: none; user-select: none; }
+.board-ticket-grip svg { pointer-events: none; }
 .board-ticket-title { font-weight: 650; font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
 .board-ticket-title:hover { text-decoration: underline; }
 .board-ticket-meta { margin: 8px 0; font-size: 12px; color: var(--af-secondary); overflow-wrap: anywhere; }

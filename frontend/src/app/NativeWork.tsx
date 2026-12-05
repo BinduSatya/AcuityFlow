@@ -1,6 +1,6 @@
 import { Alert, Button, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type PointerEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ApiError, api, download, write } from '../api/client';
 import { type Actor, type Membership, type Project, type Sprint, type WorkItem, type WorkStatus, businessDate, can, display, Feedback, Panel, Status, useChange, useList, useRecord } from './native';
@@ -263,8 +263,15 @@ function TicketBoard({ items, actor, manages, itemMeta, refresh }: {
   const change = useChange();
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [message, setMessage] = useState('');
+  const board = useRef<HTMLDivElement>(null);
+  const touch = useRef<{ pointerId: number; startX: number; startY: number; x: number; frame: number | null } | null>(null);
   const draggedItem = items.find(item => item.id === draggedId);
   const ticketType = 'application/x-acuityflow-ticket';
+
+  useEffect(() => () => {
+    const frame = touch.current?.frame;
+    if (frame != null) cancelAnimationFrame(frame);
+  }, []);
 
   function canMove(item: WorkItem) {
     return !item.archived_at && item.allowed_statuses.length > 0 && can(actor, 'work.write') &&
@@ -291,16 +298,54 @@ function TicketBoard({ items, actor, manages, itemMeta, refresh }: {
     });
   }
 
+  function startTouchDrag(event: PointerEvent<HTMLElement>) {
+    if (event.pointerType === 'mouse' || !event.isPrimary || change.isPending || touch.current) return;
+    const { pointerId, clientX, clientY } = event;
+    event.currentTarget.setPointerCapture(pointerId);
+    touch.current = { pointerId, startX: clientX, startY: clientY, x: clientX, frame: null };
+  }
+
+  function trackTouchDrag(event: PointerEvent<HTMLElement>, item: WorkItem) {
+    const gesture = touch.current;
+    if (!gesture || gesture.pointerId !== event.pointerId) return;
+    gesture.x = event.clientX;
+    if (gesture.frame !== null || Math.hypot(event.clientX - gesture.startX, event.clientY - gesture.startY) < 8) return;
+    setDraggedId(item.id);
+
+    const scrollBoard = () => {
+      const grid = board.current;
+      if (!grid || touch.current !== gesture) return;
+      const { left, right } = grid.getBoundingClientRect();
+      if (gesture.x < left + 40) grid.scrollLeft -= 10;
+      else if (gesture.x > right - 40) grid.scrollLeft += 10;
+      gesture.frame = requestAnimationFrame(scrollBoard);
+    };
+
+    gesture.frame = requestAnimationFrame(scrollBoard);
+  }
+
+  function endTouchDrag(event: PointerEvent<HTMLElement>, item: WorkItem) {
+    const gesture = touch.current;
+    if (!gesture || gesture.pointerId !== event.pointerId) return;
+    touch.current = null;
+    if (gesture.frame === null) return;
+    cancelAnimationFrame(gesture.frame);
+    setDraggedId(null);
+    if (event.type !== 'pointerup') return;
+    const column = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-board-status]');
+    if (column && board.current?.contains(column)) move(item, column.dataset.boardStatus as WorkStatus);
+  }
+
   return <Stack spacing={1}>
     <Typography variant="body2" color="text.secondary" className="board-feedback" role="status">
-      {message || (items.some(canMove) ? 'Drag a ticket to another column or use its move menu.' : '')}
+      {message || (items.some(canMove) ? 'Drag a ticket by its grip or use its Move menu.' : '')}
     </Typography>
     {change.error && <Alert severity="error">{change.error.message}</Alert>}
-    <div className="board-grid" role="region" aria-label="Ticket status columns" tabIndex={0}>
+    <div ref={board} className="board-grid" role="region" aria-label="Ticket status columns" tabIndex={0}>
       {states.map(status => {
         const columnItems = items.filter(item => item.status === status);
         const acceptsDrop = !!draggedItem && canDrop(draggedItem, status);
-        return <section key={status} aria-labelledby={`board-${status}`}
+        return <section key={status} aria-labelledby={`board-${status}`} data-board-status={status}
           className={`board-column${acceptsDrop ? ' board-column-drop-target' : ''}`}
           onDragOver={event => {
             if (!acceptsDrop || !event.dataTransfer.types.includes(ticketType)) return;
@@ -317,9 +362,9 @@ function TicketBoard({ items, actor, manages, itemMeta, refresh }: {
           {!columnItems.length && <p className="board-column-empty">No tickets</p>}
           {columnItems.map(item => {
             const movable = canMove(item);
-            return <article className="board-ticket" key={item.id} draggable={movable && !change.isPending}
+            return <article className={`board-ticket${draggedId === item.id ? ' board-ticket-dragging' : ''}`} key={item.id} draggable={movable && !change.isPending}
               onDragStart={event => {
-                if (event.target !== event.currentTarget || !movable || change.isPending) {
+                if (event.target !== event.currentTarget || !movable || change.isPending || touch.current) {
                   event.preventDefault();
                   return;
                 }
@@ -330,7 +375,14 @@ function TicketBoard({ items, actor, manages, itemMeta, refresh }: {
               onDragEnd={() => setDraggedId(null)}>
               <div className="board-ticket-heading">
                 <Link className="board-ticket-title" to={`/board/${item.id}`} draggable={false}>{item.title}</Link>
-                {movable && <DragIndicatorIcon fontSize="small" />}
+                {movable && <span className="board-ticket-grip" aria-hidden="true"
+                  onPointerDown={startTouchDrag}
+                  onPointerMove={event => trackTouchDrag(event, item)}
+                  onPointerUp={event => endTouchDrag(event, item)}
+                  onPointerCancel={event => endTouchDrag(event, item)}
+                  onLostPointerCapture={event => endTouchDrag(event, item)}>
+                  <DragIndicatorIcon fontSize="small" />
+                </span>}
               </div>
               <div className="board-ticket-meta">{itemMeta(item)}</div>
               {movable && <TextField select size="small" fullWidth label={`Move ${item.title}`} value="" disabled={change.isPending}
