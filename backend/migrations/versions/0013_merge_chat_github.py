@@ -1,6 +1,6 @@
 """Merge Google Chat delivery and native GitHub user migrations."""
 
-revision = "0013_merge_google_chat_github_users"
+revision = "0013_merge_chat_github"
 down_revision = ("0012_google_chat", "0012_github_users")
 
 
