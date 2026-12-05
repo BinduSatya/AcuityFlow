@@ -11,7 +11,9 @@ from fastapi import APIRouter, HTTPException, Request
 from google.auth import exceptions
 from google.auth.transport.urllib3 import Request as GoogleRequest
 from google.oauth2 import id_token, service_account
+from pydantic import ValidationError
 
+from .chat_bedrock import ChatLookup, interpret_chat_question
 from .config import Settings
 from .mail import mail_enabled
 from .relational_mail import enqueue_email
@@ -39,9 +41,24 @@ PENDING_REVIEWS = re.compile(
     r"(?: in (?P<project>.+?))?(?: please)?[?.!]*",
     re.IGNORECASE,
 )
+WORKED_TICKETS = re.compile(
+    r"(?:what|which) (?:tickets|tasks) did (?P<employee>.+?) work on"
+    r"(?: in (?P<project>.+?))?[?.!]*",
+    re.IGNORECASE,
+)
+PROJECT_MANAGER = re.compile(
+    r"(?:(?:who is|who['’]s) (?:the )?manager of (?P<employee>.+?)"
+    r"|who manages (?P<managed>.+?)|(?:who is|who['’]s) my manager)"
+    r"(?: in (?P<project>.+?))?[?.!]*",
+    re.IGNORECASE,
+)
 TICKET_LIMIT = 10
 TEAM_MEMBER_LIMIT = 20
 TEAM_TICKET_PREVIEW = 3
+
+
+def _workspace_url(origin: str, path: str) -> str:
+    return f"{origin.rstrip('/')}/#/{path.lstrip('/')}"
 
 
 def _current_tickets(request: Request, config: Settings, email: str, *, closed: bool) -> str:
@@ -75,26 +92,26 @@ def _current_tickets(request: Request, config: Settings, email: str, *, closed: 
     state = "closed" if closed else "open"
     if not tickets:
         return f"You have no {state} tickets available to view."
-    origin = config.frontend_origin.rstrip("/")
     lines = [f"Your {state} tickets, ordered by due date:"]
     for item_id, title, status, due_date, project in tickets[:TICKET_LIMIT]:
         due = f", due {due_date.isoformat()}" if due_date else ""
         label = status.replace("_", " ").capitalize()
         lines.append(
             f"• {_chat_text(title[:160])} — {_chat_text(project[:80])} ({label}{due})\n"
-            f"{origin}/work-items/{item_id}"
+            f"{_workspace_url(config.frontend_origin, f'work-items/{item_id}')}"
         )
     if len(tickets) > TICKET_LIMIT:
         lines.append(f"Showing the first {TICKET_LIMIT}. See My Work in AcuityFlow for the rest.")
     return "\n".join(lines)
 
 
-def _team_tickets(request: Request, config: Settings, email: str, query: re.Match) -> str:
+def _team_tickets(request: Request, config: Settings, email: str, lookup: ChatLookup) -> str:
     from .relational_identity_routes import native_pool
 
-    employee = query["employee"]
-    project = query["project"]
-    closed = (query["status"] or "").lower() in {"closed", "completed"}
+    employee = lookup.employee
+    project = lookup.project
+    history = lookup.kind == "worked_tickets"
+    closed = lookup.status == "closed"
     state = "closed" if closed else "open"
     preview = TICKET_LIMIT if employee else TEAM_TICKET_PREVIEW
     with native_pool(request).connection() as conn:
@@ -119,24 +136,39 @@ def _team_tickets(request: Request, config: Settings, email: str, query: re.Matc
                   AND (%(project)s::text IS NULL OR lower(p.name) = %(project)s
                        OR lower(p.code) = %(project)s)
                   AND (%(employee)s::text IS NULL OR %(employee)s IN (
-                       lower(u.display_name), lower(u.email)))
+                       lower(u.display_name), lower(u.email),
+                       split_part(lower(trim(u.display_name)), ' ', 1)))
                 ORDER BY p.name, u.display_name, p.id, u.id
                 LIMIT %(member_limit)s
             )
             SELECT team.project_name, team.employee_id, team.display_name,
                    coalesce(max(t.total), 0), coalesce(
-                       jsonb_agg(jsonb_build_array(t.id, t.title, t.status, t.due_date)
-                           ORDER BY t.due_date NULLS LAST, t.created_at DESC, t.id)
+                       jsonb_agg(jsonb_build_array(t.id, t.title, t.status, t.due_date, t.work_date)
+                           ORDER BY t.work_date DESC NULLS LAST, t.due_date NULLS LAST,
+                                    t.created_at DESC, t.id)
                            FILTER (WHERE t.id IS NOT NULL), '[]'::jsonb)
             FROM team
             LEFT JOIN LATERAL (
-                SELECT i.id, i.title, i.status, i.due_date, i.created_at, count(*) OVER () AS total
-                FROM work.work_assignments a
-                JOIN work.work_items i ON i.id = a.item_id AND i.project_id = team.project_id
-                WHERE a.user_id = team.employee_id
-                  AND tstzrange(a.valid_from, a.valid_to, '[)') @> transaction_timestamp()
-                  AND i.kind = 'ticket' AND (i.status IN ('done', 'cancelled')) = %(closed)s
-                ORDER BY i.due_date NULLS LAST, i.created_at DESC, i.id
+                SELECT i.id, i.title, i.status, i.due_date, i.created_at, activity.work_date,
+                       count(*) OVER () AS total
+                FROM (
+                    SELECT a.item_id, NULL::date AS work_date
+                    FROM work.work_assignments a
+                    WHERE NOT %(history)s AND a.user_id = team.employee_id
+                      AND tstzrange(a.valid_from, a.valid_to, '[)') @> transaction_timestamp()
+                    UNION ALL
+                    SELECT w.item_id, max(w.business_date) AS work_date
+                    FROM work.work_entries w
+                    WHERE %(history)s AND w.user_id = team.employee_id
+                      AND w.project_id = team.project_id AND w.item_id IS NOT NULL
+                      AND w.kind = 'worklog' AND w.state = 'approved'
+                    GROUP BY w.item_id
+                ) activity
+                JOIN work.work_items i ON i.id = activity.item_id AND i.project_id = team.project_id
+                WHERE i.kind = 'ticket'
+                  AND (%(history)s OR (i.status IN ('done', 'cancelled')) = %(closed)s)
+                ORDER BY activity.work_date DESC NULLS LAST, i.due_date NULLS LAST,
+                         i.created_at DESC, i.id
                 LIMIT %(preview)s
             ) t ON true
             GROUP BY team.project_id, team.project_name, team.employee_id, team.display_name
@@ -147,6 +179,7 @@ def _team_tickets(request: Request, config: Settings, email: str, query: re.Matc
                 "project": project.lower() if project else None,
                 "employee": employee.lower() if employee else None,
                 "closed": closed,
+                "history": history,
                 "member_limit": TEAM_MEMBER_LIMIT + 1,
                 "preview": preview,
             },
@@ -159,17 +192,22 @@ def _team_tickets(request: Request, config: Settings, email: str, query: re.Matc
     if employee and len({employee_id for _, employee_id, *_ in teams}) > 1:
         return "More than one team member matches that name. Try their AcuityFlow email address."
 
-    origin = config.frontend_origin.rstrip("/")
-    lines = [f"Team {state} tickets"]
+    lines = ["Tickets with approved work logs" if history else f"Team {state} tickets"]
     for project_name, _, name, total, tickets in teams[:TEAM_MEMBER_LIMIT]:
         lines.append(
-            f"\n{_chat_text(name[:80])} · {_chat_text(project_name[:80])} · {total} {state}"
+            f"\n{_chat_text(name[:80])} · {_chat_text(project_name[:80])} · "
+            f"{total} {'with logged work' if history else state}"
         )
-        for item_id, title, status, due_date in tickets:
-            due = f", due {due_date}" if due_date else ""
+        for item_id, title, status, due_date, work_date in tickets:
+            when = (
+                f", last worked {work_date}"
+                if work_date
+                else (f", due {due_date}" if due_date else "")
+            )
             label = status.replace("_", " ").capitalize()
             lines.append(
-                f"• {_chat_text(title[:120])} ({label}{due})\n{origin}/work-items/{item_id}"
+                f"• {_chat_text(title[:120])} ({label}{when})\n"
+                f"{_workspace_url(config.frontend_origin, f'work-items/{item_id}')}"
             )
         if total > len(tickets):
             lines.append(f"Showing {len(tickets)} of {total}.")
@@ -232,6 +270,93 @@ def _pending_reviews(request: Request, email: str, project: str | None) -> str:
     return "\n".join(lines)
 
 
+def _project_managers(request: Request, email: str, lookup: ChatLookup) -> str:
+    from .relational_identity_routes import native_pool
+
+    with native_pool(request).connection() as conn:
+        managers = conn.execute(
+            """
+            SELECT employee.id, employee.display_name, p.name, manager.display_name
+            FROM people.users viewer
+            JOIN people.memberships member
+              ON tstzrange(member.valid_from, member.valid_to, '[)') @> transaction_timestamp()
+            JOIN people.users employee ON employee.id = member.user_id AND employee.status = 'active'
+            JOIN people.projects p ON p.id = member.project_id AND p.status = 'active'
+            JOIN people.memberships lead ON lead.project_id = p.id AND lead.role = 'manager'
+              AND tstzrange(lead.valid_from, lead.valid_to, '[)') @> transaction_timestamp()
+            JOIN people.users manager ON manager.id = lead.user_id AND manager.status = 'active'
+            WHERE lower(viewer.email) = %(email)s AND viewer.status = 'active'
+              AND people.has_permission(viewer.id, 'work.read')
+              AND (%(project)s::text IS NULL OR lower(p.name) = %(project)s
+                   OR lower(p.code) = %(project)s)
+              AND (
+                (%(employee)s::text IS NULL AND employee.id = viewer.id)
+                OR (
+                  %(employee)s IN (lower(employee.display_name), lower(employee.email),
+                      split_part(lower(trim(employee.display_name)), ' ', 1))
+                  AND (employee.id = viewer.id OR (
+                    lead.user_id = viewer.id AND member.role = 'member'
+                    AND people.has_role(viewer.id, 'MANAGER', transaction_timestamp())
+                  ))
+                )
+              )
+            ORDER BY p.name, employee.display_name, p.id, employee.id
+            LIMIT %(limit)s
+            """,
+            {
+                "email": email,
+                "project": lookup.project.lower() if lookup.project else None,
+                "employee": lookup.employee.lower() if lookup.employee else None,
+                "limit": TICKET_LIMIT + 1,
+            },
+        ).fetchall()
+    if not managers:
+        return "I couldn’t find a current project manager for that person in your project scope."
+    if len({employee_id for employee_id, *_ in managers}) > 1:
+        return "More than one person matches that name. Try their AcuityFlow email address."
+    lines = [
+        f"{_chat_text(manager[:80])} manages {_chat_text(employee[:80])} "
+        f"in {_chat_text(project[:80])}."
+        for _, employee, project, manager in managers[:TICKET_LIMIT]
+    ]
+    if len(managers) > TICKET_LIMIT:
+        lines.append("Include the project name or code to narrow the results.")
+    return "\n".join(lines)
+
+
+def _chat_lookup(question: str) -> ChatLookup | None:
+    for pattern, kind in (
+        (CURRENT_TICKETS, "my_tickets"),
+        (WORKED_TICKETS, "worked_tickets"),
+        (TEAM_TICKETS, "team_tickets"),
+        (PENDING_REVIEWS, "pending_reviews"),
+        (PROJECT_MANAGER, "project_manager"),
+    ):
+        if match := pattern.fullmatch(question):
+            fields = match.groupdict()
+            status = (fields.get("status") or "").lower()
+            try:
+                return ChatLookup(
+                    kind=kind,
+                    status="closed" if status in {"closed", "completed"} else "open",
+                    employee=fields.get("employee") or fields.get("managed"),
+                    project=fields.get("project"),
+                )
+            except ValidationError:
+                return None
+    return None
+
+
+def _lookup_reply(request: Request, config: Settings, email: str, lookup: ChatLookup) -> str:
+    if lookup.kind == "my_tickets":
+        return _current_tickets(request, config, email, closed=lookup.status == "closed")
+    if lookup.kind == "pending_reviews":
+        return _pending_reviews(request, email, lookup.project)
+    if lookup.kind == "project_manager":
+        return _project_managers(request, email, lookup)
+    return _team_tickets(request, config, email, lookup)
+
+
 def chat_router(config: Settings) -> APIRouter:
     router = APIRouter()
     email_by_chat_id = {user_id: email for email, user_id in config.google_chat_users.items()}
@@ -271,33 +396,30 @@ def chat_router(config: Settings) -> APIRouter:
             chat_id = user_name.removeprefix("users/")
             email = email_by_chat_id.get(chat_id)
             query = " ".join((incoming.get("text") or "").split())
-            ticket_request = CURRENT_TICKETS.fullmatch(query)
-            team_request = TEAM_TICKETS.fullmatch(query)
-            review_request = PENDING_REVIEWS.fullmatch(query)
-            if ticket_request or team_request or review_request:
-                if not email:
-                    message = (
-                        "Ask your AcuityFlow administrator to link your account. "
-                        f"Your Google Chat user ID is {chat_id}."
-                    )
-                elif ticket_request:
-                    message = _current_tickets(
-                        request,
-                        config,
-                        email,
-                        closed=(ticket_request["status"] or "").lower() in {"closed", "completed"},
-                    )
-                elif team_request:
-                    message = _team_tickets(request, config, email, team_request)
-                elif review_request:
-                    message = _pending_reviews(request, email, review_request["project"])
-            else:
+            message = (
+                "Ask “What are my open tickets?” or “What are my closed tickets?” "
+                "Managers can ask “Show my team’s open tickets in [project].” "
+                "Or ask “Whose reviews in my team are pending?” "
+                "You can also ask “Who is my manager?” "
+                f"Your Google Chat user ID is {chat_id}."
+            )
+            lookup = _chat_lookup(query) if len(query) <= 1500 else None
+            if not email and lookup:
                 message = (
-                    "Ask “What are my open tickets?” or “What are my closed tickets?” "
-                    "Managers can ask “Show my team’s open tickets in [project].” "
-                    "Or ask “Whose reviews in my team are pending?” "
+                    "Ask your AcuityFlow administrator to link your account. "
                     f"Your Google Chat user ID is {chat_id}."
                 )
+            elif email:
+                lookups = [lookup] if lookup else []
+                greeting = query.lower().strip("!?.") in {"hello", "hi", "hey", "help", "my id"}
+                if not greeting and (
+                    not lookups or re.search(r"\b(?:and|also)\b", query, flags=re.IGNORECASE)
+                ):
+                    lookups = interpret_chat_question(config, query) or lookups
+                if lookups:
+                    message = "\n\n".join(
+                        _lookup_reply(request, config, email, lookup) for lookup in lookups
+                    )
         return {
             "hostAppDataAction": {
                 "chatDataAction": {"createMessageAction": {"message": {"text": message}}}
@@ -397,9 +519,9 @@ def _message(event: dict, origin: str) -> str:
         project = _chat_text(event["context"])
         return (
             f"Your feedback for {title} in {project} is still pending. "
-            f"Deadline: {event['deadline']}.\n{origin}/reviews"
+            f"Deadline: {event['deadline']}.\n{_workspace_url(origin, 'reviews')}"
         )
-    link = f"{origin}/work-items/{event['item_id']}"
+    link = _workspace_url(origin, f"work-items/{event['item_id']}")
     if event["kind"] == "assignment":
         return f"You were assigned an issue: {title}.\n{link}"
     sprint = _chat_text(event["context"])
@@ -442,7 +564,7 @@ def _queue_event_email(conn, config: Settings, event: dict) -> None:
         conn,
         recipient=event["email"],
         subject=subjects[event["kind"]],
-        text_body=_message(event, config.frontend_origin.rstrip("/") + "/#"),
+        text_body=_message(event, config.frontend_origin),
         dedup_key=f"chat-fallback:{event['event_key']}",
     )
 
@@ -477,7 +599,7 @@ def send_google_chat_notifications(pool, config: Settings) -> None:
             account, scopes=[CHAT_SCOPE]
         )
         credentials.refresh(GOOGLE_REQUEST)
-    except (exceptions.GoogleAuthError, ValueError, TypeError):
+    except (exceptions.GoogleAuthError, urllib3.exceptions.HTTPError, ValueError, TypeError):
         if not email_enabled:
             raise
         logger.warning("Google Chat authentication failed, queuing email fallback")
@@ -501,7 +623,7 @@ def send_google_chat_notifications(pool, config: Settings) -> None:
                     client,
                     chat_users[event["email"]],
                     key,
-                    _message(event, config.frontend_origin.rstrip("/")),
+                    _message(event, config.frontend_origin),
                 )
             except (httpx.HTTPError, ValueError, KeyError) as exc:
                 logger.warning("Google Chat delivery %s failed (%s)", key, type(exc).__name__)
