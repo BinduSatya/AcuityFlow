@@ -28,10 +28,14 @@ charset-normalizer==3.5.3
 click==8.5.1
     # via uvicorn
 cryptography==49.0.0
-    # via acuityflow-backend (pyproject.toml)
+    # via
+    #   acuityflow-backend (pyproject.toml)
+    #   google-auth
 et-xmlfile==2.0.0
     # via openpyxl
 fastapi==0.165.1
+    # via acuityflow-backend (pyproject.toml)
+google-auth==2.55.1
     # via acuityflow-backend (pyproject.toml)
 greenlet==3.2.4
     # via sqlalchemy
@@ -77,6 +81,10 @@ psycopg-binary==3.3.3
     # via psycopg
 psycopg-pool==3.3.0
     # via acuityflow-backend (pyproject.toml)
+pyasn1==0.6.3
+    # via pyasn1-modules
+pyasn1-modules==0.4.2
+    # via google-auth
 pycparser==3.0
     # via cffi
 pydantic==2.14.4
@@ -135,7 +143,9 @@ typing-inspection==0.4.5
 tzdata==2026.6
     # via acuityflow-backend (pyproject.toml)
 urllib3==2.7.0
-    # via botocore
+    # via
+    #   acuityflow-backend (pyproject.toml)
+    #   botocore
 uvicorn==0.55.0
     # via acuityflow-backend (pyproject.toml)
 alembic==1.17.2

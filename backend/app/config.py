@@ -1,8 +1,7 @@
 from datetime import datetime
 from pathlib import Path
 
-from pydantic import AliasChoices, Field, SecretStr
-from pydantic import field_validator
+from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE = Path(__file__).resolve().parents[1]
@@ -41,6 +40,28 @@ class Settings(BaseSettings):
     provider_mode: str = "simulated"
     ai_mode: str = "deterministic"
     notification_mode: str = "local"
+    google_mail_sender: str = "rishendra.tiruveedhula@bizacuity.com"
+    google_app_password: SecretStr | None = None
+    google_chat_endpoint_url: str = ""
+    google_chat_invoker_email: str = ""
+    google_chat_service_account_json: SecretStr | None = None
+    google_chat_users: dict[str, str] = Field(default_factory=dict)
+    google_chat_sprint_days: int = Field(default=2, ge=0, le=30)
+    google_chat_review_hours: int = Field(default=48, ge=1, le=720)
+
+    @field_validator("google_chat_users")
+    @classmethod
+    def _chat_users(cls, users: dict[str, str]) -> dict[str, str]:
+        normalized = {email.strip().lower(): user for email, user in users.items()}
+        if (
+            len(normalized) != len(users)
+            or len(set(users.values())) != len(users)
+            or any("@" not in email for email in normalized)
+            or any(not user.isascii() or not user.isdecimal() for user in users.values())
+        ):
+            raise ValueError("Map each employee email to a distinct numeric Google Chat user ID")
+        return normalized
+
     github_token: str = ""
     github_webhook_secret: str = ""
     github_app_id: str = ""
@@ -69,6 +90,14 @@ class Settings(BaseSettings):
         if self.clock_mode == "fixed":
             return datetime.fromisoformat(self.demo_now)
         return datetime.now().astimezone()
+
+    @property
+    def google_chat_enabled(self) -> bool:
+        return bool(
+            self.google_chat_users
+            and self.google_chat_service_account_json
+            and self.google_chat_service_account_json.get_secret_value()
+        )
 
     def validate_deployment(self) -> None:
         if not self.legacy_api_enabled:

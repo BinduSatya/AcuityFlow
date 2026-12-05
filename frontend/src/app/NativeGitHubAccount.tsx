@@ -1,0 +1,160 @@
+import { useEffect, useState } from 'react';
+import { Alert, Button, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { api, write } from '../api/client';
+import { Panel } from './native';
+
+type Status = { linked: boolean; authorized: boolean; login: string | null };
+type Repo = { id: number; fullName: string; url: string };
+type Item = { number: number; title: string; state: string; html_url: string; pull_request?: unknown; assignees?: { login: string }[] };
+type Comment = { id: number; body: string; user?: { login: string } };
+const message = (error: unknown) => error instanceof Error ? error.message : 'GitHub request failed';
+
+export default function NativeGitHubAccount() {
+  const [status, setStatus] = useState<Status>();
+  const [repos, setRepos] = useState<Repo[]>([]);
+  const [repoId, setRepoId] = useState<number | ''>('');
+  const [kind, setKind] = useState<'issues' | 'pulls'>('issues');
+  const [items, setItems] = useState<Item[]>([]);
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
+  const [selected, setSelected] = useState<Item>();
+  const [comments, setComments] = useState<Comment[]>([]);
+  const [title, setTitle] = useState('');
+  const [body, setBody] = useState('');
+  const [head, setHead] = useState('');
+  const [base, setBase] = useState('main');
+  const [assignees, setAssignees] = useState('');
+  const [reviewers, setReviewers] = useState('');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const path = repoId ? `/github/repositories/${repoId}` : '';
+  const names = (value: string) => value.split(',').map(name => name.trim()).filter(Boolean);
+
+  async function refreshAccount() {
+    const next = await api<Status>('/github/status');
+    setStatus(next);
+    if (next.authorized) {
+      const found = await api<Repo[]>('/github/repositories');
+      setRepos(found);
+      setRepoId(current => found.some(repo => repo.id === current) ? current : found[0]?.id ?? '');
+    } else {
+      setRepos([]); setRepoId('');
+    }
+  }
+
+  async function refreshItems() {
+    if (!path) return;
+    const found = await api<Item[]>(`${path}/${kind}?page=1`);
+    setItems(kind === 'issues' ? found.filter(item => !item.pull_request) : found);
+    setPage(1); setHasMore(found.length === 100);
+  }
+
+  async function loadMore() {
+    if (!path || !hasMore) return;
+    const next = page + 1;
+    const found = await api<Item[]>(`${path}/${kind}?page=${next}`);
+    setItems(current => [...current, ...(kind === 'issues' ? found.filter(item => !item.pull_request) : found)]);
+    setPage(next); setHasMore(found.length === 100);
+  }
+
+  useEffect(() => { void refreshAccount().catch(failure => setError(message(failure))); }, []);
+  useEffect(() => {
+    setSelected(undefined); setComments([]); setItems([]);
+    void refreshItems().catch(failure => setError(message(failure)));
+  }, [repoId, kind]);
+
+  async function run(action: () => Promise<unknown>, success: string) {
+    setBusy(true); setError(''); setNotice('');
+    try { await action(); setNotice(success); await refreshItems(); }
+    catch (failure) { setError(message(failure)); }
+    finally { setBusy(false); }
+  }
+
+  async function show(item: Item) {
+    setSelected(item);
+    try { setComments(await api<Comment[]>(`${path}/issues/${item.number}/comments`)); }
+    catch (failure) { setError(message(failure)); }
+  }
+
+  const auth = new URLSearchParams(window.location.search);
+  return <Stack spacing={2}>
+    {auth.get('github_auth') === 'error' && <Alert severity="error">{auth.get('message') || 'GitHub connection failed'}</Alert>}
+    {error && <Alert severity="error">{error}</Alert>}
+    {notice && <Alert severity="success">{notice}</Alert>}
+    <Panel title="Your GitHub account">
+      {status?.authorized ? <Stack spacing={1}>
+        <Typography>Connected as {status.login}. You can use repositories available to this GitHub App installation.</Typography>
+        <Stack direction="row" gap={1} flexWrap="wrap">
+          <Button onClick={() => void refreshAccount().catch(failure => setError(message(failure)))}>Refresh repositories</Button>
+          <Button disabled={busy} onClick={() => void run(async () => { await api('/github/authorization', { method: 'DELETE' }); await refreshAccount(); }, 'GitHub disconnected')}>Disconnect</Button>
+        </Stack>
+      </Stack> : <Stack spacing={1}>
+        <Typography>Connect your GitHub account to browse and work on repositories you can access.</Typography>
+        <Button href="/api/v2/auth/github/start?intent=link" variant="contained" sx={{ alignSelf: 'flex-start' }}>Connect GitHub</Button>
+      </Stack>}
+    </Panel>
+    {status?.authorized && <>
+      {!repos.length && <Alert severity="info">No accessible repositories. Install the GitHub App on a repository or ask its owner to grant access.</Alert>}
+      {!!repos.length && <Panel title="GitHub repositories">
+        <Stack direction={{ xs: 'column', sm: 'row' }} gap={1}>
+          <TextField select label="Repository" size="small" value={repoId} onChange={event => setRepoId(Number(event.target.value))} sx={{ minWidth: 250 }}>
+            {repos.map(repo => <MenuItem key={repo.id} value={repo.id}>{repo.fullName}</MenuItem>)}
+          </TextField>
+          <TextField select label="View" size="small" value={kind} onChange={event => setKind(event.target.value as 'issues' | 'pulls')} sx={{ minWidth: 160 }}>
+            <MenuItem value="issues">Issues</MenuItem><MenuItem value="pulls">Pull requests</MenuItem>
+          </TextField>
+          <Button onClick={() => void refreshItems().catch(failure => setError(message(failure)))}>Refresh</Button>
+        </Stack>
+      </Panel>}
+      {repoId && <Panel title={`Create ${kind === 'issues' ? 'issue' : 'pull request'}`}>
+        <Stack spacing={1}>
+          <TextField label="Title" value={title} onChange={event => setTitle(event.target.value)} />
+          <TextField label="Description" multiline minRows={2} value={body} onChange={event => setBody(event.target.value)} />
+          {kind === 'issues' && <TextField label="GitHub assignees (comma separated logins)" value={assignees} onChange={event => setAssignees(event.target.value)} />}
+          {kind === 'pulls' && <Stack direction={{ xs: 'column', sm: 'row' }} gap={1}>
+            <TextField label="Head branch with changes" value={head} onChange={event => setHead(event.target.value)} />
+            <TextField label="Base branch" value={base} onChange={event => setBase(event.target.value)} />
+          </Stack>}
+          <Button variant="contained" sx={{ alignSelf: 'flex-start' }} disabled={busy || !title.trim() || (kind === 'pulls' && (!head.trim() || !base.trim()))}
+            onClick={() => void run(async () => {
+              await write(`${path}/${kind}`, 'POST', kind === 'issues'
+                ? { title: title.trim(), body, assignees: names(assignees) }
+                : { title: title.trim(), body, head: head.trim(), base: base.trim() });
+              setTitle(''); setBody(''); setHead(''); setAssignees('');
+            }, 'Created on GitHub')}>Create on GitHub</Button>
+        </Stack>
+      </Panel>}
+      {repoId && <Panel title={kind === 'issues' ? 'Issues' : 'Pull requests'}>
+        <Stack spacing={1}>{items.map(item => <Stack key={item.number} direction="row" gap={1} alignItems="center" flexWrap="wrap">
+          <Button onClick={() => void show(item)}>#{item.number} {item.title}</Button>
+          <Typography variant="body2">{item.state}</Typography>
+          <Button href={item.html_url} target="_blank" rel="noopener noreferrer">GitHub</Button>
+          <Button disabled={busy} onClick={() => void run(() => write(`${path}/${kind}/${item.number}`, 'PATCH', { state: item.state === 'open' ? 'closed' : 'open' }), 'Updated on GitHub')}>{item.state === 'open' ? 'Close' : 'Reopen'}</Button>
+        </Stack>)}{!items.length && !hasMore && <Typography>No items found.</Typography>}
+          {hasMore && <Button disabled={busy} onClick={() => void loadMore().catch(failure => setError(message(failure)))}>Load more</Button>}
+        </Stack>
+      </Panel>}
+      {selected && repoId && <Panel title={`#${selected.number} ${selected.title}`}>
+        <Stack spacing={1}>
+          {comments.map(comment => <Typography key={comment.id} variant="body2">{comment.user?.login || 'GitHub user'}: {comment.body}</Typography>)}
+          <TextField label="Comment or review note" multiline value={note} onChange={event => setNote(event.target.value)} />
+          <Stack direction="row" gap={1} flexWrap="wrap">
+            <Button disabled={busy || !note.trim()} onClick={() => void run(async () => { await write(`${path}/issues/${selected.number}/comments`, 'POST', { body: note.trim() }); setNote(''); await show(selected); }, 'Comment posted')}>Comment</Button>
+            {kind === 'pulls' && (['APPROVE', 'REQUEST_CHANGES', 'COMMENT'] as const).map(event =>
+              <Button key={event} disabled={busy || (event !== 'APPROVE' && !note.trim())} onClick={() => void run(async () => { await write(`${path}/pulls/${selected.number}/reviews`, 'POST', { event, body: note.trim() }); setNote(''); }, 'Review submitted')}>{event.replace('_', ' ')}</Button>)}
+          </Stack>
+          {kind === 'pulls' && <Stack direction="row" gap={1}>
+            <TextField label="Reviewers (comma separated logins)" size="small" value={reviewers} onChange={event => setReviewers(event.target.value)} />
+            <Button disabled={busy || !names(reviewers).length} onClick={() => void run(async () => { await write(`${path}/pulls/${selected.number}/requested_reviewers`, 'POST', { reviewers: names(reviewers) }); setReviewers(''); }, 'Reviewers requested')}>Request review</Button>
+          </Stack>}
+          <Stack direction="row" gap={1}>
+            <TextField label="GitHub assignees (comma separated logins)" size="small" value={assignees} onChange={event => setAssignees(event.target.value)} />
+            <Button disabled={busy} onClick={() => void run(() => write(`${path}/issues/${selected.number}`, 'PATCH', { assignees: names(assignees) }), 'Assignees updated')}>Set assignees</Button>
+          </Stack>
+        </Stack>
+      </Panel>}
+    </>}
+  </Stack>;
+}

@@ -1,6 +1,6 @@
 # AcuityFlow backend prototype
 
-> **Current status (4 December 2026):** The backend and live workspace support local signup/verification, atomic bulk invitations, password reset, organisation switching, manual project and sprint planning/reopening, ticket assignments/comments/dependencies, explicit remaining effort, leave cancellation, versioned capacity and burndown snapshots, local scheduled check-in/report jobs, deterministic scoped chat with confirmed manual ticket actions, evidence, retrospectives, review template/cycle creation, reviewer exception resolution, scoring, approval/publication, submitted form returns, versioned result corrections, private individual/cycle PDF/DOCX/XLSX exports and image attachments, expired credential/export cleanup, and GitHub issue sync, signed webhooks and optional verified issue writes. Run `python -m pytest -q`, `python -m ruff check .`, and `python -m ruff format --check .` in `backend`; run `npm.cmd test` and `npm.cmd run build` in `frontend`. The full requested backend remains incomplete; see `docs/backend-progress.md`. Signup verification and password reset tokens are shown locally in this development-only demo; they are not emailed.
+> **Current status (4 December 2026):** The backend and live workspace support local signup/verification, atomic bulk invitations, password reset, organisation switching, manual project and sprint planning/reopening, ticket assignments/comments/dependencies, explicit remaining effort, leave cancellation, versioned capacity and burndown snapshots, local scheduled check-in/report jobs, deterministic scoped chat with confirmed manual ticket actions, evidence, retrospectives, review template/cycle creation, reviewer exception resolution, scoring, approval/publication, submitted form returns, versioned result corrections, private individual/cycle PDF/DOCX/XLSX exports and image attachments, expired credential/export cleanup, and GitHub issue sync, signed webhooks and optional verified issue writes. Run `python -m pytest -q`, `python -m ruff check .`, and `python -m ruff format --check .` in `backend`; run `npm.cmd test` and `npm.cmd run build` in `frontend`. The full requested backend remains incomplete; see `docs/backend-progress.md`. The local demo returns development tokens when Google Workspace email is disabled.
 
 The demo reads the immutable supplied seed on first startup. A local launch writes a separate JSON runtime file. Docker Compose uses PostgreSQL. Simulated writes enter an outbox and become visible after an authorised manager runs local sync. The GitHub adapter contacts GitHub when explicitly configured and invoked.
 
@@ -32,9 +32,37 @@ docker compose run --rm --no-deps migrate python -m scripts.bootstrap_admin \
   --name "Company Admin" --operator "Deploy operator"
 ```
 
+### Google Workspace email
+
+Set `GOOGLE_APP_PASSWORD` in the deployment environment to enable Gmail SMTP over STARTTLS on port 587. The default `GOOGLE_MAIL_SENDER` is `rishendra.tiruveedhula@bizacuity.com`. If you override it, use the Google Workspace mailbox that issued the app password. Google requires 2-Step Verification and must allow app passwords for the account. Keep the secret in the environment or a deployment secret store. [Google App Passwords](https://support.google.com/accounts/answer/185833)
+
+Docker Compose passes these settings to both the API and the worker. Set `FRONTEND_ORIGIN` to the public AcuityFlow URL so recipients can open the email links. Start the worker and apply all migrations before enabling mail. Leave `GOOGLE_APP_PASSWORD` empty for local mode without SMTP.
+
+- The API sends invitation, verification and password reset emails for the corresponding identity flows. Native invitation and reset emails open the matching sign-in form. Legacy verification and reset emails describe the API workflow.
+- The worker sends check-in reminders, recipient-scoped daily reports, and separate incomplete-ticket lists for assignees. Native projects with an enabled check-in policy are eligible for daily reports at 19:00 project-local time.
+- The worker sends review assignments and publication notices. Ticket assignments, sprint deadline reminders and pending manager feedback use email when Google Chat is unavailable or delivery fails.
+- Native notification emails use the PostgreSQL job queue for deduplication, retries and failed-delivery state. A timeout after Gmail accepts an email can still result in a duplicate on retry.
+
+### Google Chat notifications
+
+Use the public HTTPS hostname that routes to the FastAPI service. In Google Cloud Console under Google Chat API → Configuration → Triggers, select **Use a common HTTP endpoint URL for all triggers** and enter:
+
+```text
+https://<public-backend-host>/api/v2/integrations/google-chat/events
+```
+
+1. Set `GOOGLE_CHAT_ENDPOINT_URL` on the API to that exact URL. Save the Google Chat configuration and copy the service account email shown in **Connection settings** to `GOOGLE_CHAT_INVOKER_EMAIL`. This endpoint handles Google Workspace add-on Chat events and verifies a Google ID token with that URL as its audience. [Verify requests from Google Chat](https://developers.google.com/workspace/chat/verify-requests-from-chat)
+2. Create a service account for outbound Chat API calls in the same Google Cloud project as the Chat app. Inject its JSON key as `GOOGLE_CHAT_SERVICE_ACCOUNT_JSON` into the worker through your deployment secrets. The worker uses the `chat.bot` scope. [Authenticate as a Google Chat app](https://developers.google.com/workspace/chat/authenticate-authorize-chat-app)
+3. Give recipients access to the Chat app. Each recipient opens a DM with it and sends a message. The app replies with their numeric Google Chat user ID. Set `GOOGLE_CHAT_USERS` on the worker to a JSON object mapping each employee or manager's AcuityFlow account email to their verified Google Chat ID, for example `{"employee@example.com":"123456789","manager@example.com":"987654321"}`. Workspace-wide installation can also provision the DM, and administrators can look up IDs in the Workspace Directory. Recreate the API and worker containers after changing the mapping so both pick up the new environment. [Find a direct message space](https://developers.google.com/workspace/chat/find-direct-message-in-spaces)
+4. Apply migrations with `alembic upgrade head` and run the standalone `python -m app.worker` process alongside the API. Docker Compose runs both steps and reads the Google Chat settings from the root environment. Set `FRONTEND_ORIGIN` to the app URL so notification links open the workspace. When deploying the API and worker separately, give both processes the same `GOOGLE_CHAT_USERS` mapping.
+
+Mapped employees can ask **“What are my current tickets?”** or **“my tickets”** in a direct message. AcuityFlow returns up to ten of their open assignments, ordered by due date, with status and a link to each ticket.
+
+The worker sends one DM per new ticket assignment. It also reminds the current assignees of unfinished tickets in an active sprint within `GOOGLE_CHAT_SPRINT_DAYS` calendar days of the end date, or earlier if a ticket's planned due date exceeds the sprint end. It uses the project's time zone. During the final `GOOGLE_CHAT_REVIEW_HOURS` before an active review cycle deadline, it reminds each assigned manager whose feedback is still pending. The defaults are 2 days and 48 hours. The worker retries delivery failures and records successful sends in PostgreSQL. To smoke-test delivery, assign an open ticket to a mapped employee and check their DM after the next worker run.
+
 Log in at `POST /api/v2/auth/login`. On native writes, send the `af_native_csrf` cookie value in `X-CSRF-Token`. An Admin creates a department, invites a Manager, assigns the Manager to the department, and creates a project with that Manager as the initial responsible person. The invitation response contains the one-time token for the operator to share privately. Restricted routes recheck the current role grant, capability, and resource scope.
 
-Create a project check-in policy through `PUT /api/v2/projects/{project_id}/checkin-policy`. Use `{"revision":0,"enabled":true,"local_time":"17:00"}` for its first revision. The worker creates deduplicated in-app reminders after the project-local cutoff. Members can read and mark their own notifications through `/api/v2/notifications`.
+Create a project check-in policy through `PUT /api/v2/projects/{project_id}/checkin-policy`. Use `{"revision":0,"enabled":true,"local_time":"18:00"}` for its first revision. The worker creates deduplicated in-app reminders after the project-local cutoff. Members can read and mark their own notifications through `/api/v2/notifications`.
 
 The scoped sprint dashboard at `/api/v2/sprints/{sprint_id}/dashboard/{view}` provides overview, burndown, ticket, capacity, category, and reviewer views.
 
@@ -52,9 +80,27 @@ Authorized review images and generated files use private S3 objects with recorde
 
 To accept native GitHub issue webhooks, set a dedicated `GITHUB_WEBHOOK_SECRET`, connect a repository to a project via `POST /api/v2/integrations/github/connections`, then configure the GitHub issues webhook at the returned connection's `/webhook` path. Signed payloads are archived before acknowledgment. The worker applies current provider revisions and records conflicts for a scoped Admin decision. Set `GITHUB_TOKEN` for GitHub API polling and outbound writes. Use a repository-scoped token with Issues read permission for polling and Issues write permission for outbound sync. Creating a GitHub issue requires a token that identifies its GitHub user so the worker can verify the author when reconciling an uncertain response. GitHub OAuth application credentials serve a different purpose. Set the token in the backend environment for both the API and worker.
 
+For native per-user GitHub connection and login, configure the GitHub App's user authorization with `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_TOKEN_ENCRYPTION_KEY`, and `GITHUB_CALLBACK_URL=https://YOUR_FRONTEND_ORIGIN/api/v2/auth/github/callback` on the API. Register that exact callback in the GitHub App. Migration `0012_github_users` creates the encrypted native credential table. Admins, Managers, and Employees can connect from the native GitHub page after accepting an AcuityFlow invitation, then use GitHub login on later visits. Direct issue and PR actions use each user's GitHub token; project polling and outbound work-item sync use the backend App installation token or `GITHUB_TOKEN`. See the [native user flow](../README.md#github-onboarding-and-work-flow-apiv2).
+
 Enable polling on the connection to run the initial import and incremental reconciliation every six hours. An Admin can also queue a run with `POST /api/v2/integrations/github/connections/{connection_id}/sync`. Use `{"full":true}` for a full scan. Inspect the run at `GET /api/v2/integrations/github/connections/{connection_id}/sync/{run_id}`. Archived responses use the configured private bucket.
 
 Enable writes on the connection separately. To publish a native issue or push changes to a linked issue, use `POST /api/v2/integrations/github/connections/{connection_id}/work-items/{item_id}/sync` with the current work item `version`. The worker checks current authorization and compares GitHub and local values against the last agreed version. Use the returned job ID to inspect status at `GET /api/v2/integrations/github/connections/{connection_id}/outbound/{job_id}`. A normal local save updates AcuityFlow. An explicit sync submits a GitHub job.
+
+### Populate the native demo
+
+The current frontend uses `/api/v2` and PostgreSQL. The commands below populate the **local Compose database only**. The hosted Vercel frontend uses its separately configured backend, which must be seeded on its host with the migration login. To populate a disposable development database with two projects, two offline repository records, and ten accounts, start Compose and run the native seed using the migration login:
+
+```powershell
+docker compose up --build -d --wait
+docker compose run --rm --no-deps migrate python -m scripts.seed_native_demo --apply
+docker compose run --rm --no-deps migrate python -m scripts.seed_native_demo
+```
+
+The first command with `--apply` prompts for one shared demo password (at least 12 characters). You can instead pass it through `DEMO_PASSWORD` in the container environment. The password is never stored in the seed file or printed by the command. For the current local walkthrough, the shared password is `AcuityFlowDemo!2026`. See [the native demo accounts](../docs/native-demo.md) for all ten emails. The three roles are one Admin, two Managers, and seven Employees.
+
+Nova Commerce has Priya and four Employees; Atlas Operations has Daniel and three Employees. Each has an active and a completed sprint, nine varied tickets, work entries, evidence, reviews, notifications, and an offline repository. The repository records are sample data only: polling and outbound writes are disabled, and the seed has no GitHub credential or live webhook data. This does not populate the separate legacy `/api/v1` JSON runtime.
+
+The command inserts all rows in one transaction. A marker makes a second `--apply` leave subsequent demo edits intact. If the demo account prefix or project codes already exist without the marker, the command stops instead of merging with them. The read-only command prints the current demo counts. Use this only with a database where adding demo users and projects is appropriate.
 
 ### Schema and verification
 
@@ -192,5 +238,5 @@ ruff check .
 
 Runtime data under `data/runtime` is gitignored. To reset, stop the server and run `python -m scripts.reset_demo --confirm RESET_DEMO`. The script backs up `state.json`, then bootstraps a fresh runtime from the immutable seed. This discards local demo mutations in active state; generated attachments and exports remain on disk for manual review and cleanup.
 
-See [backend progress](../docs/backend-progress.md) for implemented and missing requirements. The default fixture runs locally. A write-enabled GitHub connection can create and update sandbox issues using verified employee permissions. AI and notification delivery remain local.
+See [backend progress](../docs/backend-progress.md) for implemented and missing requirements. The default fixture runs locally. A write-enabled GitHub connection can create and update sandbox issues using verified employee permissions. AI runs locally. Google Workspace email and Google Chat delivery depend on deployment configuration.
 

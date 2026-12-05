@@ -42,6 +42,17 @@ organisation token carries the selected membership; an old token cannot be repla
 No per-session revocation list is required. The legacy `auth_sessions` table remains
 in the JSON format for compatibility but receives no new rows.
 
+## Credential email
+
+The legacy signup API emails a verification token when `GOOGLE_APP_PASSWORD` is set.
+The public password reset endpoint sends a reset token to the account address. Its
+response is the same for known and unknown accounts. The credential emails explain
+which legacy endpoint accepts each token.
+
+Native invitations and administrator-issued password resets link to the AcuityFlow
+sign-in form. Recipients copy the one-time token from the email into the form.
+The administrator can share the token privately if email delivery fails or is disabled.
+
 ## Deployment
 
 Set `SESSION_SIGNING_SECRET` to a stable random value in the **backend Vercel project**

@@ -9,6 +9,7 @@ from psycopg.types.json import Jsonb
 from pydantic import AwareDatetime, BaseModel, Field
 
 from .relational_work import Code, Name, Version, audit, required, row, rows, secured
+from .review_mail import enqueue_cycle_emails, enqueue_publication_email
 
 router = APIRouter(prefix="/api/v2")
 
@@ -191,6 +192,7 @@ def create_cycle(payload: CycleCreate, request: Request):
                 payload.period_end,
             ),
         )
+        enqueue_cycle_emails(conn, request.app.state.settings, cycle)
         audit(conn, actor, "review_cycle", "created", cycle)
         return cycle
 
@@ -479,6 +481,7 @@ def publish(review_id: UUID, payload: PublishReview, request: Request):
             updated_at=now(),version=version+1 WHERE id=%s RETURNING *""",
             (publication["id"], review_id),
         )
+        enqueue_publication_email(conn, request.app.state.settings, review, publication)
         audit(conn, actor, "review", "published", updated)
         return {"review": updated, "publication": publication}
 

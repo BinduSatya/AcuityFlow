@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from uuid import uuid4
 
@@ -10,7 +11,14 @@ from .services import find, now
 ROLES = {"ADMIN", "MANAGER", "CONTRIBUTOR"}
 
 
-def signup_organisation(store, name: str, email: str, organisation_name: str) -> dict:
+def signup_organisation(
+    store,
+    name: str,
+    email: str,
+    organisation_name: str,
+    *,
+    deliver_verification: Callable[[dict], None] | None = None,
+) -> dict:
     name = name.strip()
     email = email.strip().casefold()
     organisation_name = organisation_name.strip()
@@ -93,6 +101,8 @@ def signup_organisation(store, name: str, email: str, organisation_name: str) ->
             after={"email": email},
             occurred_at=stamp,
         )
+        if deliver_verification is not None:
+            deliver_verification(issued)
         return {"organisationId": organisation_id, "verification": issued}
 
 
@@ -370,7 +380,7 @@ def accept_invitation(store, plaintext: str, email: str, password: str) -> dict:
 
 
 def request_password_reset(store, email: str) -> dict:
-    """Issue a local-only demo token; no email or external delivery occurs."""
+    """Issue a reset token for an active user and revoke previous reset tokens."""
     plaintext = token()
     with store.transaction() as tables:
         user = next(

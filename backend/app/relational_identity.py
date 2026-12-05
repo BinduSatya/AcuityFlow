@@ -203,6 +203,28 @@ def login(
         return session, csrf, require_actor(conn, session)
 
 
+def login_user_id(
+    pool: ConnectionPool, user_id: UUID, ttl_minutes: int
+) -> tuple[str, str, NativeActor]:
+    """Issue a native session for a GitHub identity already linked to an active user."""
+    with pool.connection() as conn:
+        user = conn.execute(
+            "SELECT id FROM people.users WHERE id=%s AND status='active' FOR UPDATE", (user_id,)
+        ).fetchone()
+        if not user:
+            raise HTTPException(403, "AcuityFlow account is inactive")
+        csrf = token()
+        session = _issue_token(
+            conn, user_id, "session", ttl_minutes * 60, details={"csrf_hash": token_digest(csrf)}
+        )
+        conn.execute(
+            "UPDATE people.users SET last_login_at=transaction_timestamp(), "
+            "updated_at=transaction_timestamp(), version=version+1 WHERE id=%s",
+            (user_id,),
+        )
+        return session, csrf, require_actor(conn, session)
+
+
 def logout(pool: ConnectionPool, session: str, csrf: str) -> None:
     with pool.connection() as conn:
         require_actor(conn, session, csrf_token=csrf)
@@ -271,14 +293,15 @@ def issue_invitation(
 
 def issue_password_reset(
     pool: ConnectionPool, session: str, csrf: str, user_id: UUID, reason: str
-) -> dict:
-    def mutate(conn: Connection) -> dict:
+) -> tuple[dict, str]:
+    def mutate(conn: Connection) -> tuple[dict, str]:
         admin = require_actor(conn, session, csrf_token=csrf)
         admin.require("rbac.manage", role="ADMIN")
-        if not conn.execute(
-            "SELECT 1 FROM people.users WHERE id = %s AND status = 'active' FOR UPDATE",
+        account = conn.execute(
+            "SELECT email FROM people.users WHERE id = %s AND status = 'active' FOR UPDATE",
             (user_id,),
-        ).fetchone():
+        ).fetchone()
+        if account is None:
             raise HTTPException(404, "Active account not found")
         revoke_tokens(conn, user_id, ["reset"])
         plaintext = _issue_token(conn, user_id, "reset", 900, invited_by=admin.user_id)
@@ -290,7 +313,8 @@ def issue_password_reset(
             actor_id=admin.user_id,
             reason=reason,
         )
-        return {"userId": user_id, "resetToken": plaintext, "expiresInSeconds": 900}
+        issued = {"userId": user_id, "resetToken": plaintext, "expiresInSeconds": 900}
+        return issued, account[0]
 
     return people_change(pool, mutate)
 
