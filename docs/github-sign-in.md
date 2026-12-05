@@ -1,4 +1,9 @@
-# GitHub App access in AcuityFlow
+# Legacy GitHub App access (`/api/v1`)
+
+The active frontend uses `/api/v2`. Its current GitHub connection, login, issue and
+PR flow is documented in the [root README](../README.md#github-onboarding-and-work-flow-apiv2).
+The details below apply only to the older JSON/S3 `/api/v1` implementation. The
+legacy frontend GitHub screen has been removed from the active source tree.
 
 The GitHub App authorization links an existing AcuityFlow account to GitHub. Each
 AcuityFlow request uses the signed `af_session` cookie. The backend stores each person's

@@ -4,6 +4,8 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, write } from '../api/client';
 import { type Project, type WorkItem, display, Feedback, Panel, Status, useChange, useList, useRecord } from './native';
+import { type Actor, can } from './native';
+import NativeGitHubAccount from './NativeGitHubAccount';
 
 type Connection = { id: string; project_id: string; repository: string; repository_id: string; state: string; version: number; poll_enabled: boolean; write_enabled: boolean; last_success_at: string | null };
 type OrgRepository = { id: number; fullName: string; url: string; private: boolean; defaultBranch: string; installationId: number };
@@ -199,11 +201,14 @@ export function OutboundIssue({ item }: { item: WorkItem }) {
   </Panel>;
 }
 
-export default function NativeGitHub({ project }: { project?: Project }) {
-  const records = useList<Connection>(connectionsPath, !!project);
-  if (!project) return <Alert severity="info">Create or select a project to configure GitHub.</Alert>;
+export default function NativeGitHub({ actor, project }: { actor: Actor; project?: Project }) {
+  const manages = can(actor, 'integration.manage') && actor.roles.includes('ADMIN');
+  const records = useList<Connection>(connectionsPath, !!project && manages);
 
   return <Stack spacing={2}>
+    <NativeGitHubAccount />
+    {manages && !project && <Alert severity="info">Create or select a project to configure GitHub.</Alert>}
+    {manages && project && <>
     <ConnectRepository key={project.id} project={project} />
     <Feedback error={records.error} loading={records.isPending}>
       {records.data?.filter(connection => connection.project_id === project.id).map(connection => <Panel key={connection.id} title={connection.repository}>
@@ -215,5 +220,6 @@ export default function NativeGitHub({ project }: { project?: Project }) {
         <ConnectionConflicts connection={connection} />
       </Panel>)}
     </Feedback>
+    </>}
   </Stack>;
 }
