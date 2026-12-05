@@ -13,6 +13,7 @@ def upgrade() -> None:
         CREATE TEMP TABLE github_comment_copies ON COMMIT DROP AS
         SELECT DISTINCT r.id AS record_id, r.comment_id
         FROM integration.external_records r
+        JOIN work.work_comments c ON c.id=r.comment_id AND c.source='github'
         JOIN work.work_items w ON w.id=r.item_id
         JOIN integration.github_comments gc ON gc.item_id=w.github_item_id
             AND gc.kind='conversation' AND gc.github_id::text=r.external_id
@@ -20,7 +21,7 @@ def upgrade() -> None:
           AND r.author_identity_id IS NOT NULL;
 
         UPDATE integration.external_records r
-        SET comment_id=NULL,data=r.data || '{"canonical_comment_retired":true}'::jsonb
+        SET comment_id=NULL,data=r.data || jsonb_build_object('canonical_comment_retired',true)
         FROM github_comment_copies copy WHERE r.id=copy.record_id;
 
         DELETE FROM work.work_comments c
