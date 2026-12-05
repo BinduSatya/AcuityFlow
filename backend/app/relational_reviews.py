@@ -72,16 +72,16 @@ def create_template(payload: TemplateCreate, request: Request):
             previous = required(
                 row(
                     conn,
-                    "SELECT * FROM review.review_templates WHERE id=%s",
-                    (payload.previous_id,),
+                    "SELECT * FROM review.review_templates WHERE id=%s AND organisation_id=%s",
+                    (payload.previous_id, actor.organisation_id),
                 ),
                 "Template",
             )
             template_key = previous["template_key"]
             latest = row(
                 conn,
-                "SELECT max(revision) AS revision FROM review.review_templates WHERE template_key=%s",
-                (template_key,),
+                "SELECT max(revision) AS revision FROM review.review_templates WHERE organisation_id=%s AND template_key=%s",
+                (actor.organisation_id, template_key),
             )["revision"]
             if previous["revision"] != latest:
                 raise HTTPException(409, "Template revision changed")
@@ -89,9 +89,10 @@ def create_template(payload: TemplateCreate, request: Request):
         template = row(
             conn,
             """INSERT INTO review.review_templates
-              (template_key,revision,name,state,definition,published_at)
-              VALUES (%s,%s,%s,'published',%s,now()) RETURNING *""",
+              (organisation_id,template_key,revision,name,state,definition,published_at)
+              VALUES (%s,%s,%s,%s,'published',%s,now()) RETURNING *""",
             (
+                actor.organisation_id,
                 template_key,
                 revision,
                 payload.name,
@@ -111,10 +112,10 @@ def list_templates(
     return secured(
         request,
         "review.formal",
-        lambda conn, _: rows(
+        lambda conn, actor: rows(
             conn,
-            "SELECT * FROM review.review_templates ORDER BY created_at DESC,id LIMIT %s OFFSET %s",
-            (limit, offset),
+            "SELECT * FROM review.review_templates WHERE organisation_id=%s ORDER BY created_at DESC,id LIMIT %s OFFSET %s",
+            (actor.organisation_id, limit, offset),
         ),
         role="ADMIN",
     )
@@ -135,25 +136,26 @@ def create_cycle(payload: CycleCreate, request: Request):
             len(employees)
             != row(
                 conn,
-                "SELECT count(*) AS total FROM people.users WHERE id=ANY(%s) AND status='active'",
-                (employees,),
+                "SELECT count(*) AS total FROM people.users WHERE id=ANY(%s) AND status='active' AND organisation_id=%s",
+                (employees, actor.organisation_id),
             )["total"]
         ):
             raise HTTPException(422, "Every review employee must be active")
         required(
             row(
                 conn,
-                "SELECT id FROM review.review_templates WHERE id=%s AND state='published'",
-                (payload.template_id,),
+                "SELECT id FROM review.review_templates WHERE id=%s AND state='published' AND organisation_id=%s",
+                (payload.template_id, actor.organisation_id),
             ),
             "Template",
         )
         cycle = row(
             conn,
             """INSERT INTO review.review_cycles
-              (kind,name,period_start,period_end,deadline,template_id,state,created_by)
-              VALUES (%s,%s,%s,%s,%s,%s,'active',%s) RETURNING *""",
+              (organisation_id,kind,name,period_start,period_end,deadline,template_id,state,created_by)
+              VALUES (%s,%s,%s,%s,%s,%s,%s,'active',%s) RETURNING *""",
             (
+                actor.organisation_id,
                 payload.kind,
                 payload.name,
                 payload.period_start,
@@ -164,9 +166,9 @@ def create_cycle(payload: CycleCreate, request: Request):
             ),
         )
         conn.execute(
-            """INSERT INTO review.reviews (cycle_id,employee_id,admin_id,state)
-               SELECT %s,unnest(%s::uuid[]),%s,'draft'""",
-            (cycle["id"], employees, actor.user_id),
+            """INSERT INTO review.reviews (organisation_id,cycle_id,employee_id,admin_id,state)
+               SELECT %s,%s,unnest(%s::uuid[]),%s,'draft'""",
+            (actor.organisation_id, cycle["id"], employees, actor.user_id),
         )
         # Use overlapping historical assignment intervals and each project's local review period.
         conn.execute(
@@ -211,11 +213,20 @@ def list_reviews(
             """SELECT r.id, r.employee_id, r.state, r.version, r.cycle_id,
                 c.name, c.kind, c.period_start, c.period_end, c.deadline
                 FROM review.reviews r JOIN review.review_cycles c ON c.id=r.cycle_id
-                WHERE (%s AND r.admin_id=%s) OR r.employee_id=%s OR EXISTS
+                WHERE c.organisation_id=%s AND ((%s AND r.admin_id=%s) OR r.employee_id=%s OR EXISTS
                   (SELECT 1 FROM review.review_submissions f WHERE f.review_id=r.id
                    AND f.kind='feedback' AND f.assignee_id=%s)
+                )
                 ORDER BY c.period_end DESC,r.id LIMIT %s OFFSET %s""",
-            ("ADMIN" in actor.roles, actor.user_id, actor.user_id, actor.user_id, limit, offset),
+            (
+                actor.organisation_id,
+                "ADMIN" in actor.roles,
+                actor.user_id,
+                actor.user_id,
+                actor.user_id,
+                limit,
+                offset,
+            ),
         ),
     )
 

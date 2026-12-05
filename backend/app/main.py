@@ -623,6 +623,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(chat_router(config))
     if config.database_url:
+        from . import relational_sprint_operations, relational_team_operations  # noqa: F401
         from .relational_files import router as native_files_router
         from .relational_github import native_github_router
         from .relational_github_outbound import native_github_outbound_router
