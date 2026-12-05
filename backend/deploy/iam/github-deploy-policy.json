@@ -16,7 +16,9 @@
         "ecr:InitiateLayerUpload",
         "ecr:PutImage",
         "ecr:UploadLayerPart",
-        "ecr:DescribeImages"
+        "ecr:DescribeImages",
+        "ecr:BatchGetImage",
+        "ecr:GetDownloadUrlForLayer"
       ],
       "Resource": "arn:aws:ecr:ap-southeast-2:945379027186:repository/acuityflow-backend"
     },
