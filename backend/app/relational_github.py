@@ -28,7 +28,7 @@ from .relational_work import audit, project_scope, required, row, rows, secured
 
 MAX_BODY = 1024 * 1024
 DELIVERY_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
-ISSUE_ACTIONS = {"opened", "edited", "closed", "reopened"}
+ISSUE_ACTIONS = {"opened", "edited", "closed", "reopened", "assigned", "unassigned", "labeled", "unlabeled"}
 COMMENT_ACTIONS = {"created", "edited", "deleted"}
 
 
@@ -59,6 +59,16 @@ class GitHubIssueAuthor(Input):
     id: int = Field(gt=0, le=2**63 - 1, strict=True)
 
 
+class GitHubIssueAssignee(GitHubIssueAuthor):
+    login: str = Field(min_length=1, max_length=100)
+
+
+class GitHubIssueLabel(Input):
+    model_config = ConfigDict(extra="ignore")
+
+    name: str = Field(min_length=1, max_length=100)
+
+
 class GitHubIssue(Input):
     model_config = ConfigDict(extra="ignore")
 
@@ -69,6 +79,18 @@ class GitHubIssue(Input):
     state: str = Field(pattern=r"^(open|closed)$")
     updated_at: AwareDatetime
     user: GitHubIssueAuthor | None = None
+    assignees: list[GitHubIssueAssignee] | None = None
+    labels: list[GitHubIssueLabel | str] | None = None
+
+    def sprint_facts(self) -> dict:
+        facts = {}
+        if self.assignees is not None:
+            facts["assignees"] = [a.model_dump() for a in self.assignees]
+        if self.labels is not None:
+            facts["labels"] = [
+                label if isinstance(label, str) else label.name for label in self.labels
+            ]
+        return facts
 
     def fields(self) -> dict:
         from .relational_github_outbound import remove_sync_marker
@@ -664,12 +686,25 @@ def apply_github_issue(
     ):
         raise PermanentJobError("GITHUB_ISSUE_SCOPE_CHANGED")
     if record:
-        return _update_existing(conn, repository, record, issue, reference)
+        result = _update_existing(conn, repository, record, issue, reference)
+    else:
+        from .relational_github_outbound import recover_outbound_item
 
-    from .relational_github_outbound import recover_outbound_item
-
-    recovered = recover_outbound_item(conn, repository, issue, reference)
-    return recovered if recovered is not None else _create_item(conn, repository, issue, reference)
+        recovered = recover_outbound_item(conn, repository, issue, reference)
+        result = (
+            recovered if recovered is not None else _create_item(conn, repository, issue, reference)
+        )
+    facts = issue.sprint_facts()
+    if facts and result["status"] != "stale":
+        conn.execute(
+            """
+            UPDATE integration.external_records SET sprint_facts=sprint_facts || %s
+            WHERE connection_id=%s AND kind='issue' AND external_id=%s
+              AND sprint_facts IS DISTINCT FROM sprint_facts || %s
+        """,
+            (Jsonb(facts), repository["id"], str(issue.id), Jsonb(facts)),
+        )
+    return result
 
 
 def apply_github_comment(conn, repository, issue, comment, action, reference) -> dict:

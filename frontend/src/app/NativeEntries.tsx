@@ -43,6 +43,7 @@ function EntryForm({ project, manages, members }: { project?: Project; manages: 
   const [blockers,setBlockers] = useState('');
   const [attendance,setAttendance] = useState('present');
   const [allocation,setAllocation] = useState('meeting');
+  const [leaveKind,setLeaveKind] = useState('planned');
   const [employee,setEmployee] = useState('');
   const change = useChange();
   const items = useList<WorkItem>(`/projects/${project?.id}/work-items`, !!project);
@@ -58,6 +59,7 @@ function EntryForm({ project, manages, members }: { project?: Project; manages: 
           minutes: ['checkin','attendance'].includes(kind) ? null : Number(minutes),
           ...(kind === 'checkin' ? { completed, planned, blockers } : {}),
           ...(kind === 'attendance' ? { attendance } : {}),
+          ...(kind === 'leave' ? { leave_kind:leaveKind } : {}),
           ...(kind === 'allocation' ? { allocation_kind:allocation, employee_id:employee || null } : {}),
           project_id: projectScoped ? project?.id : null,
           item_id: projectScoped && kind === 'worklog' ? item || null : null,
@@ -74,6 +76,9 @@ function EntryForm({ project, manages, members }: { project?: Project; manages: 
         <TextField type="date" label="Business date" value={date} onChange={event => setDate(event.target.value)} required slotProps={{ inputLabel: { shrink: true } }} />
         {!['checkin','attendance'].includes(kind) && <TextField type="number" label="Minutes" value={minutes} onChange={event => setMinutes(event.target.value)} required slotProps={{ htmlInput: { min: 0, max: 1440 } }} />}
       </Stack>
+      {kind === 'leave' && <TextField select label="Leave type" value={leaveKind} onChange={event => setLeaveKind(event.target.value)}>
+        <MenuItem value="planned">Planned leave</MenuItem><MenuItem value="unplanned">Unplanned leave</MenuItem>
+      </TextField>}
       {kind === 'leave' && project && <FormControlLabel label="Company-wide leave" control={<Checkbox checked={companyLeave} onChange={event => setCompanyLeave(event.target.checked)} />} />}
       {projectScoped && ['worklog', 'allocation'].includes(kind) && <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
         <TextField select label="Sprint" value={sprint} onChange={event => setSprint(event.target.value)} required={kind === 'allocation'} sx={{ minWidth: 175 }}>
@@ -143,7 +148,9 @@ function CalendarRevision({ path, today, calendar }: { path: string; today: stri
 }
 
 type EntryChange = { id: string; event_type: string; actor_name: string; occurred_at: string; reason: string | null; before_data: Partial<Entry>; after_data: Partial<Entry> };
-function EntryActions({ entry, canApprove, canCorrect }: { entry: Entry; canApprove: boolean; canCorrect: boolean }) {
+function EntryActions({ entry, canApprove, canCorrect, canEditLeave }: { entry: Entry; canApprove: boolean; canCorrect: boolean; canEditLeave: boolean }) {
+  const [editingLeave,setEditingLeave] = useState(false);
+  const [leaveType,setLeaveType] = useState(entry.details?.leave_kind || 'planned');
   const [show,setShow] = useState(false);
   const [reject,setReject] = useState(false);
   const [reason,setReason] = useState('');
@@ -167,6 +174,17 @@ function EntryActions({ entry, canApprove, canCorrect }: { entry: Entry; canAppr
     </Stack>}
     {canApprove && reject && <Stack gap={1}><TextField label="Rejection reason" value={reason} onChange={event => setReason(event.target.value)} />
       <Button disabled={!reason.trim() || change.isPending} onClick={() => change.mutate(() => write(`${path}/decision`,'PATCH',{state:'rejected',version:entry.version,reason}))}>Confirm rejection</Button></Stack>}
+    {canEditLeave && <Button size="small" onClick={() => setEditingLeave(!editingLeave)}>Edit leave</Button>}
+    {canEditLeave && editingLeave && <Stack component="form" gap={1} onSubmit={event => {
+      event.preventDefault(); change.mutate(() => write(`${path}/leave`,'PATCH',{version:entry.version,business_date:date,minutes:Number(minutes),leave_kind:leaveType}));
+    }}>
+      <TextField select label="Leave type" value={leaveType} onChange={event => setLeaveType(event.target.value)}>
+        <MenuItem value="planned">Planned</MenuItem><MenuItem value="unplanned">Unplanned</MenuItem>
+      </TextField>
+      <TextField type="date" label="Leave date" required value={date} onChange={event => setDate(event.target.value)} slotProps={{inputLabel:{shrink:true}}} />
+      <TextField type="number" label="Leave minutes" required value={minutes} onChange={event => setMinutes(event.target.value)} slotProps={{htmlInput:{min:1,max:1440}}} />
+      <Button type="submit" disabled={change.isPending}>Save and resubmit leave</Button>
+    </Stack>}
     {canCorrect && <Stack component="form" gap={1} onSubmit={event => {
       event.preventDefault(); change.mutate(() => write(`${path}/resubmit`,'POST',{version:entry.version,business_date:date,minutes:Number(minutes),notes}));
     }}>
@@ -204,7 +222,7 @@ export function NativeEntries({ actor, project, members, manages, ownOnly = fals
           </div><Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems="center">
             <Status value={row.state} />
             {cancelLeave && <Button size="small" disabled={leaveChange.isPending} onClick={() => leaveChange.mutate(() => write(`/work-entries/${row.id}/cancel`, 'PATCH', { version: row.version }))}>Cancel leave</Button>}
-            <EntryActions key={row.version} entry={row} canApprove={approve} canCorrect={row.kind === 'worklog' && row.state === 'rejected' && row.user_id === actor.userId && can(actor,'work.write')} />
+            <EntryActions key={row.version} entry={row} canEditLeave={row.kind === 'leave' && ['submitted','approved','rejected'].includes(row.state) && (row.user_id === actor.userId || (row.project_id ? manages : actor.roles.includes('ADMIN')))} canApprove={approve} canCorrect={row.kind === 'worklog' && row.state === 'rejected' && row.user_id === actor.userId && can(actor,'work.write')} />
           </Stack></div>;
         })}
       </Feedback>

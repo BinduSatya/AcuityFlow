@@ -42,6 +42,8 @@ class Settings(BaseSettings):
     notification_mode: str = "local"
     google_mail_sender: str = "rishendra.tiruveedhula@bizacuity.com"
     google_app_password: SecretStr | None = None
+    sprint_teams_webhooks: SecretStr | None = None
+    sprint_summary_hour: int = Field(default=19, ge=0, le=23)
     google_chat_endpoint_url: str = ""
     google_chat_invoker_email: str = ""
     google_chat_service_account_json: SecretStr | None = None
@@ -76,6 +78,7 @@ class Settings(BaseSettings):
     @classmethod
     def _empty_installation_id(cls, value):
         return None if value == "" else value
+
     github_client_id: str = ""
     github_client_secret: str = ""
     github_callback_url: str = ""
