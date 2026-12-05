@@ -12,10 +12,11 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.encoders import jsonable_encoder
 from psycopg import Connection
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
-from pydantic import AwareDatetime, Field, ValidationError
+from pydantic import AwareDatetime, ConfigDict, Field, ValidationError
 
 from .config import Settings
 from .github_app_service import app_configured, list_org_repositories
@@ -28,6 +29,7 @@ from .relational_work import audit, project_scope, required, row, rows, secured
 MAX_BODY = 1024 * 1024
 DELIVERY_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 ISSUE_ACTIONS = {"opened", "edited", "closed", "reopened"}
+COMMENT_ACTIONS = {"created", "edited", "deleted"}
 
 
 class RepositoryConnect(Input):
@@ -52,13 +54,13 @@ class ConflictResolution(Input):
 
 
 class GitHubIssueAuthor(Input):
-    model_config = {"extra": "ignore"}
+    model_config = ConfigDict(extra="ignore")
 
     id: int = Field(gt=0, le=2**63 - 1, strict=True)
 
 
 class GitHubIssue(Input):
-    model_config = {"extra": "ignore"}
+    model_config = ConfigDict(extra="ignore")
 
     id: int = Field(gt=0, le=2**63 - 1, strict=True)
     number: int = Field(gt=0, le=2**63 - 1, strict=True)
@@ -76,6 +78,20 @@ class GitHubIssue(Input):
             "description": remove_sync_marker(self.body),
             "state": self.state,
         }
+
+
+class GitHubCommentAuthor(GitHubIssueAuthor):
+    login: str = Field(min_length=1, max_length=100)
+
+
+class GitHubComment(Input):
+    model_config = ConfigDict(extra="ignore")
+
+    id: int = Field(gt=0, le=2**63 - 1, strict=True)
+    body: str = Field(max_length=100000)
+    user: GitHubCommentAuthor
+    created_at: AwareDatetime
+    updated_at: AwareDatetime
 
 
 def _connect(conn: Connection, actor: NativeActor, payload: RepositoryConnect) -> dict:
@@ -142,12 +158,13 @@ def _repository(
     return required(row(conn, query, (connection_id, str(repository_id))), "GitHub repository")
 
 
-def _valid_event(content: bytes) -> tuple[dict, int] | None:
+def _valid_event(content: bytes, event_type: str = "issues") -> tuple[dict, int] | None:
     try:
         raw = json.loads(content)
         if not isinstance(raw, dict):
-            raise ValueError
-        if raw.get("action") not in ISSUE_ACTIONS:
+            raise TypeError
+        actions = COMMENT_ACTIONS if event_type == "issue_comment" else ISSUE_ACTIONS
+        if raw.get("action") not in actions:
             return None
         repo_id = raw["repository"]["id"]
         if type(repo_id) is not int or not 0 < repo_id <= 2**63 - 1:
@@ -163,13 +180,19 @@ def _receive(
     connection_id: UUID,
     delivery_id: str,
     content: bytes,
+    event_type: str = "issues",
 ) -> dict:
-    event = _valid_event(content)
+    event = _valid_event(content, event_type)
     if event is None:
         return {"status": "ignored"}
     raw, repository_id = event
     try:
         issue = GitHubIssue.model_validate(raw.get("issue"))
+        comment = (
+            GitHubComment.model_validate(raw.get("comment"))
+            if event_type == "issue_comment"
+            else None
+        )
     except ValidationError as exc:
         raise HTTPException(422, "Invalid GitHub issue") from exc
     key = f"native-github:{connection_id}:{delivery_id}"
@@ -178,7 +201,7 @@ def _receive(
         previous = row(conn, "SELECT id FROM ops.jobs WHERE dedupe_key = %s", (key,))
     if previous:
         return {"status": "duplicate", "job_id": previous["id"]}
-    date = issue.updated_at.astimezone(UTC).date()
+    date = (comment or issue).updated_at.astimezone(UTC).date()
     object_key = f"raw/github/{connection_id}/{date}/{delivery_id}.json.gz"
     reference = storage.archive_json(object_key, content)
     with pool.connection() as conn:
@@ -192,6 +215,7 @@ def _receive(
                 "schema": "relational",
                 "connection_id": str(connection_id),
                 "delivery_id": delivery_id,
+                "event_type": event_type,
                 "raw_object": reference,
             },
         )
@@ -341,10 +365,17 @@ def native_github_router(settings: Settings) -> APIRouter:
         signature = request.headers.get("x-hub-signature-256", "")
         if not hmac.compare_digest(expected.encode(), signature.encode()):
             raise HTTPException(401, "Invalid GitHub webhook signature")
-        if request.headers.get("x-github-event") != "issues":
+        event_type = request.headers.get("x-github-event", "")
+        if event_type not in {"issues", "issue_comment"}:
             return {"status": "ignored"}
         return await asyncio.to_thread(
-            _receive, native_pool(request), storage, connection_id, delivery_id, bytes(body)
+            _receive,
+            native_pool(request),
+            storage,
+            connection_id,
+            delivery_id,
+            bytes(body),
+            event_type,
         )
 
     @router.get("/connections/{connection_id}/conflicts")
@@ -370,7 +401,8 @@ def native_github_router(settings: Settings) -> APIRouter:
     return router
 
 
-def _read_issue(storage: S3Storage, payload: dict) -> tuple[GitHubIssue, int, ObjectReference]:
+def _read_delivery(storage: S3Storage, payload: dict):
+    event_type = payload.get("event_type", "issues")
     try:
         reference = payload["raw_object"]
         compressed = storage.read(reference)
@@ -378,11 +410,15 @@ def _read_issue(storage: S3Storage, payload: dict) -> tuple[GitHubIssue, int, Ob
             raw_content = stream.read(MAX_BODY + 1)
         if len(raw_content) > MAX_BODY:
             raise ValueError
-        event = _valid_event(raw_content)
+        event = _valid_event(raw_content, event_type)
         if event is None:
             raise ValueError
         raw, repository_id = event
-        return GitHubIssue.model_validate(raw["issue"]), repository_id, reference
+        issue = GitHubIssue.model_validate(raw["issue"])
+        comment = (
+            GitHubComment.model_validate(raw["comment"]) if event_type == "issue_comment" else None
+        )
+        return issue, repository_id, reference, comment, raw["action"]
     except HTTPException as exc:
         if exc.status_code in {404, 422}:
             raise PermanentJobError("GITHUB_PAYLOAD_UNAVAILABLE") from exc
@@ -453,7 +489,7 @@ def _write_item(
     reason: str,
 ) -> None:
     local = _item_fields(item)
-    if values == local:
+    if item.get("archived_at") is not None or values == local:
         return
     status = (
         _native_status(values["state"]) if values["state"] != local["state"] else item["status"]
@@ -465,7 +501,7 @@ def _write_item(
             closed_at = CASE WHEN %s = 'done' THEN coalesce(closed_at, transaction_timestamp())
                              WHEN %s = 'cancelled' THEN closed_at ELSE NULL END,
             updated_at = transaction_timestamp(), version = version + 1
-        WHERE id = %s RETURNING id, version
+        WHERE id = %s RETURNING *
         """,
         (values["title"], values["description"], status, status, status, item["id"]),
     )
@@ -476,8 +512,8 @@ def _write_item(
         event=event,
         actor_id=actor_id,
         reason=reason,
-        before=local,
-        after=values,
+        before=jsonable_encoder(item),
+        after=jsonable_encoder(updated),
         version=updated["version"],
     )
 
@@ -560,7 +596,7 @@ def _create_item(
         VALUES (%s, 'ticket', %s, %s, %s, %s,
             CASE WHEN %s = 'closed' THEN transaction_timestamp() END,
             jsonb_build_object('github_issue_number', %s::bigint))
-        RETURNING id, version
+        RETURNING *
         """,
         (
             repository["project_id"],
@@ -604,7 +640,7 @@ def _create_item(
         actor_id=None,
         reason="Verified GitHub delivery",
         version=item["version"],
-        after={"repository_id": str(repository["repository_id"]), "issue_number": issue.number},
+        after=jsonable_encoder(item),
     )
     return {"status": "created", "item_id": item["id"]}
 
@@ -636,8 +672,126 @@ def apply_github_issue(
     return recovered if recovered is not None else _create_item(conn, repository, issue, reference)
 
 
+def apply_github_comment(conn, repository, issue, comment, action, reference) -> dict:
+    # The webhook transaction locks the repository connection before applying deliveries.
+    linked_issue = row(
+        conn,
+        """
+        SELECT id,item_id FROM integration.external_records
+        WHERE connection_id=%s AND kind='issue' AND external_id=%s
+          AND parent_id=%s AND project_id=%s
+    """,
+        (repository["id"], str(issue.id), repository["repository_id"], repository["project_id"]),
+    )
+    if not linked_issue:
+        apply_github_issue(conn, repository, issue, reference)
+        linked_issue = row(
+            conn,
+            """
+            SELECT id,item_id FROM integration.external_records
+            WHERE connection_id=%s AND kind='issue' AND external_id=%s
+        """,
+            (repository["id"], str(issue.id)),
+        )
+    record = row(
+        conn,
+        """
+        SELECT * FROM integration.external_records
+        WHERE connection_id=%s AND kind='comment' AND external_id=%s
+    """,
+        (repository["id"], str(comment.id)),
+    )
+    if record:
+        if (
+            record["parent_id"] != linked_issue["id"]
+            or record["item_id"] != linked_issue["item_id"]
+        ):
+            raise PermanentJobError("GITHUB_COMMENT_SCOPE_CHANGED")
+        if record["state"] == "deleted" or (
+            action != "deleted" and record["provider_updated_at"] >= comment.updated_at
+        ):
+            return {"status": "stale"}
+        if action != "deleted":
+            conn.execute(
+                """
+                UPDATE work.work_comments SET body=%s,edited_at=%s,updated_at=now(),version=version+1
+                WHERE id=%s
+            """,
+                (comment.body, comment.updated_at, record["comment_id"]),
+            )
+        conn.execute(
+            """
+            UPDATE integration.external_records SET state=%s,provider_updated_at=%s,
+                synced_at=now(),updated_at=now(),version=version+1,
+                raw_payload_key=%s,raw_payload_version=%s WHERE id=%s
+        """,
+            (
+                "deleted" if action == "deleted" else "active",
+                comment.updated_at,
+                reference["key"],
+                reference["version_id"],
+                record["id"],
+            ),
+        )
+        return {"status": action, "item_id": linked_issue["item_id"]}
+
+    identity = row(
+        conn,
+        """
+        INSERT INTO integration.external_identities (connection_id,external_account_id,login)
+        VALUES (%s,%s,%s) ON CONFLICT (connection_id,external_account_id) DO NOTHING RETURNING id
+    """,
+        (repository["id"], str(comment.user.id), comment.user.login),
+    )
+    if not identity:
+        identity = row(
+            conn,
+            """
+            SELECT id FROM integration.external_identities WHERE connection_id=%s AND external_account_id=%s
+        """,
+            (repository["id"], str(comment.user.id)),
+        )
+    saved = row(
+        conn,
+        """
+        INSERT INTO work.work_comments (item_id,external_author_id,body,posted_at,edited_at,source)
+        VALUES (%s,%s,%s,%s,%s,'github') RETURNING id
+    """,
+        (
+            linked_issue["item_id"],
+            identity["id"],
+            comment.body,
+            comment.created_at,
+            comment.updated_at if comment.updated_at > comment.created_at else None,
+        ),
+    )
+    conn.execute(
+        """
+        INSERT INTO integration.external_records
+            (connection_id,kind,external_id,parent_id,project_id,item_id,comment_id,author_identity_id,
+             state,occurred_at,provider_updated_at,synced_at,raw_payload_key,raw_payload_version)
+        VALUES (%s,'comment',%s,%s,%s,%s,%s,%s,%s,%s,%s,now(),%s,%s)
+    """,
+        (
+            repository["id"],
+            str(comment.id),
+            linked_issue["id"],
+            repository["project_id"],
+            linked_issue["item_id"],
+            saved["id"],
+            identity["id"],
+            "deleted" if action == "deleted" else "active",
+            comment.created_at,
+            comment.updated_at,
+            reference["key"],
+            reference["version_id"],
+        ),
+    )
+    return {"status": action, "item_id": linked_issue["item_id"]}
+
+
 def apply_github_webhook(pool: ConnectionPool, storage: S3Storage, job: ClaimedJob) -> dict:
-    issue, repo_id, reference = _read_issue(storage, job.payload)
+    issue, repo_id, reference, comment, action = _read_delivery(storage, job.payload)
     try:
         connection_id = UUID(job.payload["connection_id"])
     except (KeyError, TypeError, ValueError) as exc:
@@ -648,7 +802,10 @@ def apply_github_webhook(pool: ConnectionPool, storage: S3Storage, job: ClaimedJ
             repository = _repository(conn, connection_id, repo_id, lock=True)
         except HTTPException as exc:
             raise PermanentJobError("GITHUB_REPOSITORY_NOT_LINKED") from exc
-        result = apply_github_issue(conn, repository, issue, reference)
+        if comment is None:
+            result = apply_github_issue(conn, repository, issue, reference)
+        else:
+            result = apply_github_comment(conn, repository, issue, comment, action, reference)
         conn.execute(
             "UPDATE integration.connections SET last_success_at = transaction_timestamp() WHERE id = %s",
             (connection_id,),

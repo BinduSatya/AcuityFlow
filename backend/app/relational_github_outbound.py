@@ -70,7 +70,11 @@ def _with_marker(body: str | None, marker: tuple[UUID, str]) -> str:
 
 def _allowed(conn: Connection, actor_id: UUID, item_id: UUID, connection_id: UUID) -> bool:
     return conn.execute(
-        "SELECT integration.github_actor_can_write(%s,%s,%s)", (actor_id, item_id, connection_id)
+        """SELECT EXISTS (
+            SELECT FROM work.work_items WHERE id=%s AND archived_at IS NULL
+                AND integration.github_actor_can_write(%s,id,%s)
+        )""",
+        (item_id, actor_id, connection_id),
     ).fetchone()[0]
 
 
@@ -410,7 +414,7 @@ def _known_create(client: httpx.Client, path: str, job: ClaimedJob) -> tuple[Git
         try:
             records = response.json()
             if not isinstance(records, list):
-                raise ValueError("Expected issue page")
+                raise TypeError("Expected issue page")
             for raw in records:
                 marker = _marker(raw.get("body"))
                 if "pull_request" not in raw and marker and marker[0] == job.id:

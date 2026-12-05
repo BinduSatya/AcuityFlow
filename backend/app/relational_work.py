@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
 from psycopg import Connection, errors
 from psycopg.rows import dict_row
@@ -53,6 +53,7 @@ class SprintCreate(BaseModel):
     name: Name
     start_date: date
     end_date: date
+    goal: str | None = Field(default=None, max_length=2000)
 
 
 class SprintTransition(BaseModel):
@@ -63,19 +64,45 @@ class SprintTransition(BaseModel):
 WorkStatus = Literal["open", "in_progress", "blocked", "done", "cancelled"]
 
 
-class ItemCreate(BaseModel):
+WORK_TRANSITIONS = {
+    "open": ("in_progress", "blocked", "done", "cancelled"),
+    "in_progress": ("open", "blocked", "done", "cancelled"),
+    "blocked": ("open", "in_progress", "done", "cancelled"),
+    "done": ("open", "in_progress"),
+    "cancelled": ("open",),
+}
+Minutes = Annotated[int, Field(ge=0, le=600000)]
+Priority = Literal["low", "normal", "high", "urgent"]
+Severity = Literal["minor", "moderate", "major", "critical"]
+
+
+class ItemFields(BaseModel):
+    description: str | None = Field(default=None, max_length=16000)
+    requirements: str | None = Field(default=None, max_length=16000)
+    acceptance_criteria: str | None = Field(default=None, max_length=16000)
+    due_date: date | None = None
+    priority: Priority | None = None
+    severity: Severity | None = None
+    category_id: UUID | None = None
+    estimate_minutes: Minutes | None = None
+
+
+class ItemCreate(ItemFields):
     kind: Literal["ticket", "action"] = "ticket"
     title: Name
-    description: str | None = Field(default=None, max_length=16000)
-    due_date: date | None = None
 
 
-class ItemUpdate(BaseModel):
+class ItemVersion(BaseModel):
     version: Version
-    title: Name
-    status: WorkStatus
-    description: str | None = Field(default=None, max_length=16000)
-    due_date: date | None = None
+
+
+class ItemUpdate(ItemFields, ItemVersion):
+    title: Name | None = None
+    status: WorkStatus | None = None
+
+
+class ItemRemaining(ItemVersion):
+    remaining_minutes: Minutes
 
 
 class ItemComment(BaseModel):
@@ -97,13 +124,19 @@ class SprintItemCreate(BaseModel):
 
 
 class WorkEntryCreate(BaseModel):
-    kind: Literal["worklog", "checkin", "leave", "allocation"]
+    kind: Literal["worklog", "checkin", "leave", "allocation", "attendance"]
     business_date: date
     project_id: UUID | None = None
     sprint_id: UUID | None = None
     item_id: UUID | None = None
     minutes: int | None = Field(default=None, ge=0, le=1440)
     notes: str | None = Field(default=None, max_length=8000)
+    completed: str | None = Field(default=None, max_length=4000)
+    planned: str | None = Field(default=None, max_length=4000)
+    blockers: str | None = Field(default=None, max_length=4000)
+    attendance: Literal["present", "remote", "absent"] | None = None
+    allocation_kind: Literal["meeting", "training", "other"] | None = None
+    employee_id: UUID | None = None
 
 
 class RetroAction(BaseModel):
@@ -116,6 +149,7 @@ class RetroCreate(BaseModel):
 
 
 class WorkEntryDecision(BaseModel):
+    reason: str | None = Field(default=None, max_length=2000)
     state: Literal["approved", "rejected"]
     version: Version
 
@@ -391,12 +425,21 @@ def list_sprints(
 @router.post("/projects/{project_id}/sprints", status_code=201)
 def create_sprint(project_id: UUID, payload: SprintCreate, request: Request):
     def create(conn, actor):
-        project_scope(conn, actor, project_id, manage=True)
+        from .relational_capacity import validate_dates
+
+        project = project_scope(conn, actor, project_id, manage=True)
+        validate_dates(conn, project, payload.start_date, payload.end_date)
         sprint = row(
             conn,
-            """INSERT INTO work.sprints (project_id,name,start_date,end_date,state)
-            VALUES (%s,%s,%s,%s,'planned') RETURNING *""",
-            (project_id, payload.name, payload.start_date, payload.end_date),
+            """INSERT INTO work.sprints (project_id,name,start_date,end_date,state,capacity_rules)
+            VALUES (%s,%s,%s,%s,'planned',%s) RETURNING *""",
+            (
+                project_id,
+                payload.name,
+                payload.start_date,
+                payload.end_date,
+                Jsonb({"goal": payload.goal}),
+            ),
         )
         audit(conn, actor, "sprint", "created", sprint)
         return sprint
@@ -410,20 +453,40 @@ def transition_sprint(sprint_id: UUID, payload: SprintTransition, request: Reque
         sprint = required(
             row(conn, "SELECT * FROM work.sprints WHERE id=%s FOR UPDATE", (sprint_id,)), "Sprint"
         )
-        project_scope(conn, actor, sprint["project_id"], manage=True)
+        from .relational_capacity import schedule, validate_dates
+        from .relational_sprint_operations import live_scope
+
+        project = project_scope(conn, actor, sprint["project_id"], manage=True)
         previous = {"active": "planned", "closed": "active"}[payload.state]
         if sprint["state"] != previous or sprint["version"] != payload.version:
             raise HTTPException(409, "Sprint state or version changed")
+        baseline = None
+        if payload.state == "active":
+            validate_dates(conn, project, sprint["start_date"], sprint["end_date"])
+            items = [v for v in live_scope(conn, sprint_id) if v["included"]]
+            baseline = Jsonb(
+                jsonable_encoder(
+                    {
+                        "item_count": len(items),
+                        "estimate_minutes": sum(v["current_estimate_minutes"] for v in items),
+                        "items": [
+                            {"id": v["id"], "minutes": v["current_estimate_minutes"]} for v in items
+                        ],
+                        "schedule": schedule(
+                            conn, project, sprint["start_date"], sprint["end_date"]
+                        ),
+                    }
+                )
+            )
         updated = row(
             conn,
-            """UPDATE work.sprints SET state=%s,
+            """UPDATE work.sprints SET state=%s,planning_baseline=coalesce(%s,planning_baseline),
             started_at=CASE WHEN %s='active' THEN now() ELSE started_at END,
             closed_at=CASE WHEN %s='closed' THEN now() ELSE closed_at END,
             updated_at=now(),version=version+1 WHERE id=%s RETURNING *""",
-            (payload.state, payload.state, payload.state, sprint_id),
+            (payload.state, baseline, payload.state, payload.state, sprint_id),
         )
-        if payload.state == "closed":
-            capture_sprint_snapshot(conn, updated)
+        capture_sprint_snapshot(conn, updated)
         audit(conn, actor, "sprint", payload.state, updated, sprint)
         return updated
 
@@ -431,37 +494,23 @@ def transition_sprint(sprint_id: UUID, payload: SprintTransition, request: Reque
 
 
 def capture_sprint_snapshot(conn, sprint):
-    facts = row(
-        conn,
-        """SELECT (transaction_timestamp() AT TIME ZONE p.timezone)::date AS business_date,
-                  count(wi.id) FILTER (WHERE wi.status='done') AS completed_count,
-                  coalesce(sum(si.remaining_minutes) FILTER
-                    (WHERE wi.status NOT IN ('done','cancelled')),0)::integer AS remaining_minutes,
-                  coalesce((SELECT sum(minutes) FROM work.work_entries WHERE sprint_id=s.id
-                    AND kind='worklog' AND state='approved'),0)::integer AS logged_minutes,
-                  count(si.id)::integer AS item_count
-           FROM work.sprints s JOIN people.projects p ON p.id=s.project_id
-           LEFT JOIN work.sprint_items si ON si.sprint_id=s.id AND si.removed_at IS NULL
-           LEFT JOIN work.work_items wi ON wi.id=si.item_id
-           WHERE s.id=%s GROUP BY s.id,p.timezone""",
-        (sprint["id"],),
-    )
-    if not facts:
+    from .relational_sprint_operations import metrics, review_contributions
+
+    if "project_id" not in sprint:
+        sprint = row(conn, "SELECT * FROM work.sprints WHERE id=%s", (sprint["id"],))
+    project = row(conn, "SELECT * FROM people.projects WHERE id=%s", (sprint["project_id"],))
+    if not project:
         return
-    business_date = facts["business_date"]
-    completed = facts["completed_count"]
-    remaining = facts["remaining_minutes"]
-    logged = facts["logged_minutes"]
-    item_count = facts["item_count"]
-    lock_snapshot(conn, sprint["id"], business_date)
-    capacity = capacity_after_approved_leave(
+    details = metrics(conn, sprint, project)
+    if sprint["state"] == "closed":
+        details["reviewers"] = review_contributions(conn, sprint, project["timezone"])
+    business_date = row(
         conn,
-        {
-            "id": sprint["id"],
-            "start_date": sprint["start_date"],
-            "end_date": sprint["end_date"],
-        },
-    )
+        "SELECT (transaction_timestamp() AT TIME ZONE %s)::date AS day",
+        (project["timezone"],),
+    )["day"]
+    lock_snapshot(conn, sprint["id"], business_date)
+    details["capacity_minutes"] = capacity_after_approved_leave(conn, sprint)
     prior = row(
         conn,
         """SELECT revision FROM work.sprint_snapshots
@@ -478,11 +527,63 @@ def capture_sprint_snapshot(conn, sprint):
             sprint["id"],
             business_date,
             (prior["revision"] + 1) if prior else 1,
-            int(completed or 0),
-            int(remaining or 0),
-            int(logged or 0),
-            capacity,
-            Jsonb({"item_count": int(item_count or 0)}),
+            details["completed_count"],
+            details["remaining_minutes"],
+            details["logged_minutes"],
+            details["capacity_minutes"],
+            Jsonb(jsonable_encoder(details)),
+        ),
+    )
+
+
+def capture_for_item(conn, item_id):
+    for sprint in rows(
+        conn,
+        """
+        SELECT s.* FROM work.sprints s WHERE s.state='active' AND EXISTS (
+            SELECT FROM work.sprint_items si WHERE si.sprint_id=s.id AND si.item_id=%s
+                AND si.removed_at IS NULL
+        ) ORDER BY s.id
+    """,
+        (item_id,),
+    ):
+        capture_sprint_snapshot(conn, sprint)
+
+
+ITEM_SUMMARY = """
+    SELECT i.*,
+        ARRAY(SELECT a.user_id FROM work.work_assignments a
+              WHERE a.item_id=i.id
+                AND tstzrange(a.valid_from,a.valid_to,'[)') @> transaction_timestamp()
+              ORDER BY a.valid_from,a.id) AS assignee_ids,
+        ARRAY(SELECT target.id FROM work.work_links l
+              JOIN work.work_items target ON target.id=l.related_id AND target.project_id=i.project_id
+              WHERE l.item_id=i.id AND l.kind='depends_on'
+                AND target.status NOT IN ('done','cancelled')
+              ORDER BY target.id) AS blocked_by_ids
+    FROM work.work_items i
+"""
+
+
+CURRENT_CATEGORIES = """
+    SELECT DISTINCT ON (setting_key) id, setting_key, state,
+        coalesce(config->>'name',setting_key) AS name
+    FROM ops.settings WHERE kind='category'
+    ORDER BY setting_key,revision DESC
+"""
+
+
+@router.get("/work-item-categories")
+def list_item_categories(request: Request):
+    return secured(
+        request,
+        "work.read",
+        lambda conn, _: rows(
+            conn,
+            f"""
+        SELECT id,setting_key,name FROM ({CURRENT_CATEGORIES}) categories
+        WHERE state='active' ORDER BY name,id
+    """,
         ),
     )
 
@@ -493,15 +594,22 @@ def list_items(
     request: Request,
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
+    archived: bool = False,
 ):
     def load(conn, actor):
         project_scope(conn, actor, project_id)
-        return rows(
+        items = rows(
             conn,
-            """SELECT * FROM work.work_items WHERE project_id=%s
-            ORDER BY created_at DESC,id LIMIT %s OFFSET %s""",
-            (project_id, limit, offset),
+            ITEM_SUMMARY
+            + """
+            WHERE i.project_id=%s AND (i.archived_at IS NOT NULL)=%s
+            ORDER BY i.created_at DESC,i.id LIMIT %s OFFSET %s
+        """,
+            (project_id, archived, limit, offset),
         )
+        return [
+            {**item, "allowed_statuses": WORK_TRANSITIONS.get(item["status"], ())} for item in items
+        ]
 
     return secured(request, "work.read", load)
 
@@ -518,7 +626,7 @@ def list_my_items(
         return rows(
             conn,
             """SELECT i.* FROM work.work_items i
-            WHERE i.project_id=%s AND EXISTS (
+            WHERE i.project_id=%s AND i.archived_at IS NULL AND EXISTS (
                 SELECT 1 FROM work.work_assignments a
                 WHERE a.item_id=i.id AND a.user_id=%s
                   AND tstzrange(a.valid_from,a.valid_to,'[)') @> transaction_timestamp()
@@ -530,15 +638,29 @@ def list_my_items(
     return secured(request, "work.read", load)
 
 
+def validate_category(conn, category_id):
+    if category_id and not row(
+        conn,
+        f"""
+        SELECT id FROM ({CURRENT_CATEGORIES}) categories WHERE id=%s AND state='active'
+    """,
+        (category_id,),
+    ):
+        raise HTTPException(422, "Select an active work category")
+
+
 @router.post("/projects/{project_id}/work-items", status_code=201)
 def create_item(project_id: UUID, payload: ItemCreate, request: Request):
     def create(conn, actor):
         project_scope(conn, actor, project_id)
+        validate_category(conn, payload.category_id)
         item = row(
             conn,
             """INSERT INTO work.work_items
-            (project_id,kind,title,description,status,creator_id,due_date)
-            VALUES (%s,%s,%s,%s,'open',%s,%s) RETURNING *""",
+            (project_id,kind,title,description,status,creator_id,due_date,requirements,
+             acceptance_criteria,priority,severity,category_id,estimate_minutes,
+             baseline_estimate_minutes,remaining_minutes)
+            VALUES (%s,%s,%s,%s,'open',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
             (
                 project_id,
                 payload.kind,
@@ -546,6 +668,14 @@ def create_item(project_id: UUID, payload: ItemCreate, request: Request):
                 payload.description,
                 actor.user_id,
                 payload.due_date,
+                payload.requirements,
+                payload.acceptance_criteria,
+                payload.priority,
+                payload.severity,
+                payload.category_id,
+                payload.estimate_minutes,
+                payload.estimate_minutes,
+                payload.estimate_minutes,
             ),
         )
         audit(conn, actor, "work_item", "created", item)
@@ -561,37 +691,145 @@ def scoped_item(conn, actor, item_id, *, lock=False) -> dict:
     return item
 
 
+def require_current_item(item):
+    if item["archived_at"] is not None:
+        raise HTTPException(409, "Work item is archived")
+
+
+def require_item_editor(conn, actor, item):
+    require_current_item(item)
+    if item["creator_id"] != actor.user_id and not row(
+        conn,
+        """SELECT id FROM work.work_assignments WHERE item_id=%s AND user_id=%s
+           AND tstzrange(valid_from,valid_to,'[)') @> transaction_timestamp()""",
+        (item["id"], actor.user_id),
+    ):
+        project_scope(conn, actor, item["project_id"], manage=True)
+
+
+def check_item_version(item, version):
+    if item["version"] != version:
+        raise HTTPException(409, "Work item version changed")
+
+
 @router.patch("/work-items/{item_id}")
 def update_item(item_id: UUID, payload: ItemUpdate, request: Request):
     def update(conn, actor):
         item = scoped_item(conn, actor, item_id, lock=True)
-        if item["creator_id"] != actor.user_id:
-            assignee = row(
-                conn,
-                """SELECT id FROM work.work_assignments
-                WHERE item_id=%s AND user_id=%s
-                  AND tstzrange(valid_from,valid_to,'[)') @> transaction_timestamp()""",
-                (item_id, actor.user_id),
-            )
-            if not assignee:
-                project_scope(conn, actor, item["project_id"], manage=True)
-        if item["version"] != payload.version:
-            raise HTTPException(409, "Work item version changed")
+        require_item_editor(conn, actor, item)
+        check_item_version(item, payload.version)
+        changes = payload.model_dump(exclude_unset=True, exclude={"version"})
+        for field in ("title", "status"):
+            if field in changes and changes[field] is None:
+                raise HTTPException(422, f"{field.title()} is required")
+        changes = {key: value for key, value in changes.items() if item[key] != value}
+        if not changes:
+            return item
+        status = changes.get("status", item["status"])
+        if status != item["status"] and status not in WORK_TRANSITIONS.get(item["status"], ()):
+            raise HTTPException(422, "Status transition is unavailable")
+        validate_category(conn, changes.get("category_id"))
+        fields = item | changes
         result = row(
             conn,
             """UPDATE work.work_items SET title=%s,status=%s,description=%s,due_date=%s,
+            requirements=%s,acceptance_criteria=%s,priority=%s,severity=%s,category_id=%s,
+            estimate_minutes=%s,baseline_estimate_minutes=coalesce(baseline_estimate_minutes,%s),
             closed_at=CASE WHEN %s IN ('done','cancelled') THEN coalesce(closed_at,now()) END,
             version=version+1,updated_at=now() WHERE id=%s RETURNING *""",
-            (
-                payload.title,
-                payload.status,
-                payload.description,
-                payload.due_date,
-                payload.status,
-                item_id,
+            tuple(
+                fields[key]
+                for key in (
+                    "title",
+                    "status",
+                    "description",
+                    "due_date",
+                    "requirements",
+                    "acceptance_criteria",
+                    "priority",
+                    "severity",
+                    "category_id",
+                    "estimate_minutes",
+                    "estimate_minutes",
+                    "status",
+                    "id",
+                )
             ),
         )
         audit(conn, actor, "work_item", "updated", result, item)
+        if result["status"] != item["status"]:
+            capture_for_item(conn, item_id)
+        return result
+
+    return secured(request, "work.write", update)
+
+
+@router.post("/work-items/{item_id}/archive")
+def archive_item(item_id: UUID, payload: ItemVersion, request: Request):
+    def archive(conn, actor):
+        item = scoped_item(conn, actor, item_id, lock=True)
+        project_scope(conn, actor, item["project_id"], manage=True)
+        check_item_version(item, payload.version)
+        require_current_item(item)
+        result = row(
+            conn,
+            """
+            UPDATE work.work_items SET archived_at=now(),updated_at=now(),version=version+1
+            WHERE id=%s RETURNING *
+        """,
+            (item_id,),
+        )
+        audit(conn, actor, "work_item", "archived", result, item)
+        return result
+
+    return secured(request, "work.write", archive)
+
+
+@router.put("/work-items/{item_id}/remaining")
+def update_item_remaining(item_id: UUID, payload: ItemRemaining, request: Request):
+    def update(conn, actor):
+        item = scoped_item(conn, actor, item_id, lock=True)
+        require_item_editor(conn, actor, item)
+        check_item_version(item, payload.version)
+        result = row(
+            conn,
+            """
+            UPDATE work.work_items SET remaining_minutes=%s,updated_at=now(),version=version+1
+            WHERE id=%s RETURNING *
+        """,
+            (payload.remaining_minutes, item_id),
+        )
+        audit(conn, actor, "work_item", "remaining_updated", result, item)
+        memberships = rows(
+            conn,
+            """
+            SELECT si.* FROM work.sprint_items si JOIN work.sprints s ON s.id=si.sprint_id
+            WHERE si.item_id=%s AND si.removed_at IS NULL AND s.state IN ('planned','active')
+            ORDER BY si.id FOR UPDATE OF si
+        """,
+            (item_id,),
+        )
+        for membership in memberships:
+            updated = row(
+                conn,
+                """
+                UPDATE work.sprint_items SET remaining_minutes=%s,updated_at=now(),version=version+1
+                WHERE id=%s RETURNING *
+            """,
+                (payload.remaining_minutes, membership["id"]),
+            )
+            audit(conn, actor, "sprint_item", "remaining_updated", updated, membership)
+        for sprint in rows(
+            conn,
+            """
+            SELECT s.id FROM work.sprints s WHERE s.state='active' AND EXISTS (
+                SELECT FROM work.sprint_items si
+                WHERE si.sprint_id=s.id AND si.item_id=%s AND si.removed_at IS NULL
+            ) ORDER BY s.id
+        """,
+            (item_id,),
+        ):
+            capture_sprint_snapshot(conn, sprint)
         return result
 
     return secured(request, "work.write", update)
@@ -600,7 +838,7 @@ def update_item(item_id: UUID, payload: ItemUpdate, request: Request):
 @router.post("/work-items/{item_id}/comments", status_code=201)
 def add_comment(item_id: UUID, payload: ItemComment, request: Request):
     def add(conn, actor):
-        scoped_item(conn, actor, item_id)
+        require_current_item(scoped_item(conn, actor, item_id))
         comment = row(
             conn,
             """INSERT INTO work.work_comments (item_id,author_id,body,posted_at,source)
@@ -622,6 +860,22 @@ def add_sprint_item(sprint_id: UUID, payload: SprintItemCreate, request: Request
         project_scope(conn, actor, sprint["project_id"], manage=True)
         if sprint["state"] == "closed":
             raise HTTPException(409, "Sprint is closed")
+        item = scoped_item(conn, actor, payload.item_id)
+        if item["project_id"] != sprint["project_id"]:
+            raise HTTPException(422, "Work item must belong to the sprint project")
+        require_current_item(item)
+        if item["retro_id"]:
+            origin = row(
+                conn,
+                """
+                SELECT s.end_date FROM work.retrospectives r JOIN work.sprints s ON s.id=r.sprint_id
+                WHERE r.id=%s
+            """,
+                (item["retro_id"],),
+            )
+            if origin and sprint["start_date"] <= origin["end_date"]:
+                raise HTTPException(422, "Retrospective actions can be planned into a later sprint")
+
         result = row(
             conn,
             """INSERT INTO work.sprint_items
@@ -632,65 +886,104 @@ def add_sprint_item(sprint_id: UUID, payload: SprintItemCreate, request: Request
                 sprint_id,
                 payload.item_id,
                 payload.initial_minutes,
-                payload.initial_minutes,
+                item["remaining_minutes"]
+                if item["remaining_minutes"] is not None
+                else payload.initial_minutes,
             ),
         )
         audit(conn, actor, "sprint_item", "added", result)
+        if sprint["state"] == "active":
+            capture_sprint_snapshot(conn, sprint)
         return result
 
     return secured(request, "project.manage", add)
 
 
+def validate_entry_scope(conn, actor, project_id, sprint_id, item_id, business_date, user_id):
+    if project_id:
+        project_scope(conn, actor, project_id)
+        if "ADMIN" not in actor.roles or user_id != actor.user_id:
+            verify_entry_membership(conn, project_id, user_id, business_date)
+    if item_id:
+        item = scoped_item(conn, actor, item_id)
+        if item["project_id"] != project_id:
+            raise HTTPException(422, "Work item must belong to the entry project")
+    if sprint_id:
+        sprint = required(
+            row(
+                conn,
+                "SELECT * FROM work.sprints WHERE id=%s AND project_id=%s",
+                (sprint_id, project_id),
+            ),
+            "Sprint",
+        )
+        if (
+            sprint["state"] == "closed"
+            or not sprint["start_date"] <= business_date <= sprint["end_date"]
+        ):
+            raise HTTPException(422, "Entry date falls outside a writable sprint")
+
+
+def verify_entry_membership(conn, project_id, user_id, day):
+    if not row(
+        conn,
+        """
+        SELECT 1 FROM people.memberships m JOIN people.projects p ON p.id=m.project_id
+        WHERE p.id=%s AND m.user_id=%s
+          AND m.valid_from < ((%s::date + 1)::timestamp AT TIME ZONE p.timezone)
+          AND (m.valid_to IS NULL OR m.valid_to > (%s::date::timestamp AT TIME ZONE p.timezone))
+    """,
+        (project_id, user_id, day, day),
+    ):
+        raise HTTPException(422, "No project membership for that business date")
+
+
 @router.post("/work-entries", status_code=201)
 def create_work_entry(payload: WorkEntryCreate, request: Request):
     def create(conn, actor):
-        if payload.project_id:
-            project_scope(conn, actor, payload.project_id, manage=payload.kind == "allocation")
-            if "ADMIN" not in actor.roles:
-                historical = row(
-                    conn,
-                    """SELECT m.id FROM people.memberships m
-                    JOIN people.projects p ON p.id=m.project_id
-                    WHERE p.id=%s AND m.user_id=%s
-                      AND (m.valid_from AT TIME ZONE p.timezone)::date <= %s
-                      AND (m.valid_to IS NULL OR (m.valid_to AT TIME ZONE p.timezone)::date >= %s)""",
-                    (
-                        payload.project_id,
-                        actor.user_id,
-                        payload.business_date,
-                        payload.business_date,
-                    ),
-                )
-                if not historical:
-                    raise HTTPException(422, "No project membership for that business date")
-        if payload.sprint_id:
-            sprint = required(
-                row(
-                    conn,
-                    "SELECT * FROM work.sprints WHERE id=%s AND project_id=%s",
-                    (payload.sprint_id, payload.project_id),
-                ),
-                "Sprint",
-            )
-            if (
-                sprint["state"] == "closed"
-                or not sprint["start_date"] <= payload.business_date <= sprint["end_date"]
-            ):
-                raise HTTPException(422, "Entry date falls outside a writable sprint")
+        user_id = payload.employee_id or actor.user_id
+        if payload.kind == "allocation" and payload.project_id:
+            project_scope(conn, actor, payload.project_id, manage=True)
+        elif user_id != actor.user_id:
+            raise HTTPException(403, "Only project managers may allocate time to other users")
+        if payload.kind == "attendance" and not payload.attendance:
+            raise HTTPException(422, "Attendance requires a presence status")
+        validate_entry_scope(
+            conn,
+            actor,
+            payload.project_id,
+            payload.sprint_id,
+            payload.item_id,
+            payload.business_date,
+            user_id,
+        )
+        details = payload.model_dump(
+            exclude_none=True,
+            include={
+                "completed",
+                "planned",
+                "blockers",
+                "attendance",
+                "allocation_kind",
+            },
+        )
         entry = row(
             conn,
-            """INSERT INTO work.work_entries
-            (kind,user_id,project_id,sprint_id,item_id,business_date,minutes,state,notes)
-            VALUES (%s,%s,%s,%s,%s,%s,%s,'submitted',%s) RETURNING *""",
+            """
+            INSERT INTO work.work_entries (kind,user_id,project_id,sprint_id,item_id,
+                business_date,minutes,state,notes,details)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,'submitted',%s,%s) RETURNING *
+        """,
             (
                 payload.kind,
-                actor.user_id,
+                user_id,
                 payload.project_id,
                 payload.sprint_id,
                 payload.item_id,
                 payload.business_date,
                 payload.minutes,
                 payload.notes,
+                Jsonb(details),
             ),
         )
         audit(conn, actor, "work_entry", "submitted", entry)
@@ -714,15 +1007,43 @@ def decide_work_entry(entry_id: UUID, payload: WorkEntryDecision, request: Reque
             raise HTTPException(403, "An approver cannot approve their own entry")
         if entry["version"] != payload.version or entry["state"] != "submitted":
             raise HTTPException(409, "Work entry state or version changed")
+        reason = (payload.reason or "").strip()
+        if payload.state == "rejected" and not reason:
+            raise HTTPException(422, "A rejection reason is required")
+        if payload.state == "approved" and entry["project_id"]:
+            verify_entry_membership(
+                conn, entry["project_id"], entry["user_id"], entry["business_date"]
+            )
         result = row(
             conn,
-            """UPDATE work.work_entries SET state=%s,approved_by=%s,
+            """UPDATE work.work_entries SET state=%s,approved_by=%s,details=%s,
             updated_at=now(),version=version+1 WHERE id=%s RETURNING *""",
-            (payload.state, actor.user_id, entry_id),
+            (
+                payload.state,
+                actor.user_id,
+                Jsonb(entry["details"] | {"decision_reason": reason or None}),
+                entry_id,
+            ),
         )
         if payload.state == "approved":
             record_work_evidence(conn, result)
-        audit(conn, actor, "work_entry", payload.state, result, entry)
+            for sprint in rows(
+                conn,
+                """
+                SELECT * FROM work.sprints WHERE state='active' AND (project_id=%s OR %s)
+                  AND %s BETWEEN start_date AND end_date AND (%s::uuid IS NULL OR id=%s)
+                ORDER BY id
+            """,
+                (
+                    entry["project_id"],
+                    entry["project_id"] is None and entry["kind"] == "leave",
+                    entry["business_date"],
+                    entry["sprint_id"],
+                    entry["sprint_id"],
+                ),
+            ):
+                capture_sprint_snapshot(conn, sprint)
+        audit(conn, actor, "work_entry", payload.state, result, entry, reason=reason or None)
         return result
 
     return secured(request, "work.approve", decide)
@@ -758,24 +1079,39 @@ def cancel_leave(entry_id: UUID, payload: WorkEntryCancel, request: Request):
 @router.get("/work-items/{item_id}")
 def get_work_item(item_id: UUID, request: Request):
     def load(conn, actor):
-        item = scoped_item(conn, actor, item_id)
+        scoped_item(conn, actor, item_id)
+        item = row(conn, ITEM_SUMMARY + " WHERE i.id=%s", (item_id,))
         return {
             **item,
+            "retro_sprint_id": row(
+                conn, "SELECT sprint_id FROM work.retrospectives WHERE id=%s", (item["retro_id"],)
+            )["sprint_id"]
+            if item["retro_id"]
+            else None,
+            "allowed_statuses": WORK_TRANSITIONS.get(item["status"], ()),
             "assignments": rows(
                 conn,
-                """SELECT * FROM work.work_assignments WHERE item_id=%s
-                ORDER BY valid_from DESC,id LIMIT 100""",
+                """SELECT a.*,u.display_name,
+                    tstzrange(a.valid_from,a.valid_to,'[)') @> transaction_timestamp() AS active
+                FROM work.work_assignments a JOIN people.users u ON u.id=a.user_id
+                WHERE a.item_id=%s ORDER BY a.valid_from DESC,a.id""",
                 (item_id,),
             ),
             "links": rows(
                 conn,
-                "SELECT * FROM work.work_links WHERE item_id=%s ORDER BY id LIMIT 100",
-                (item_id,),
+                """SELECT l.*,target.title AS related_title FROM work.work_links l
+                JOIN work.work_items target ON target.id=l.related_id AND target.project_id=%s
+                WHERE l.item_id=%s ORDER BY l.id""",
+                (item["project_id"], item_id),
             ),
             "comments": rows(
                 conn,
-                """SELECT * FROM work.work_comments WHERE item_id=%s
-                ORDER BY posted_at DESC,id LIMIT 100""",
+                """SELECT c.*,coalesce(u.display_name,e.login) AS author_name
+                FROM work.work_comments c LEFT JOIN people.users u ON u.id=c.author_id
+                LEFT JOIN integration.external_identities e ON e.id=c.external_author_id
+                LEFT JOIN integration.external_records r ON r.comment_id=c.id AND r.kind='comment'
+                WHERE c.item_id=%s AND r.state IS DISTINCT FROM 'deleted'
+                ORDER BY c.posted_at DESC,c.id""",
                 (item_id,),
             ),
         }
@@ -783,30 +1119,95 @@ def get_work_item(item_id: UUID, request: Request):
     return secured(request, "work.read", load)
 
 
+def create_assignment(conn, actor, item, user_id):
+    target = row(
+        conn,
+        """SELECT m.id FROM people.memberships m JOIN people.users u ON u.id=m.user_id
+         WHERE m.project_id=%s AND m.user_id=%s AND u.status='active'
+           AND tstzrange(m.valid_from,m.valid_to,'[)') @> transaction_timestamp()""",
+        (item["project_id"], user_id),
+    )
+    if not target:
+        raise HTTPException(422, "Assignee must have an active project membership")
+    result = row(
+        conn,
+        """INSERT INTO work.work_assignments (item_id,user_id,assigned_by,valid_from)
+        VALUES (%s,%s,%s,now()) RETURNING *""",
+        (item["id"], user_id, actor.user_id),
+    )
+    audit(conn, actor, "work_assignment", "created", result)
+    return result
+
+
 @router.post("/work-items/{item_id}/assignments", status_code=201)
 def assign_item(item_id: UUID, payload: ItemAssignment, request: Request):
     def assign(conn, actor):
         item = scoped_item(conn, actor, item_id, lock=True)
         project_scope(conn, actor, item["project_id"], manage=True)
-        target = row(
-            conn,
-            """SELECT m.id FROM people.memberships m JOIN people.users u ON u.id=m.user_id
-             WHERE m.project_id=%s AND m.user_id=%s AND u.status='active'
-               AND tstzrange(m.valid_from,m.valid_to,'[)') @> transaction_timestamp()""",
-            (item["project_id"], payload.user_id),
-        )
-        if not target:
-            raise HTTPException(422, "Assignee must have an active project membership")
-        result = row(
-            conn,
-            """INSERT INTO work.work_assignments (item_id,user_id,assigned_by,valid_from)
-            VALUES (%s,%s,%s,now()) RETURNING *""",
-            (item_id, payload.user_id, actor.user_id),
-        )
-        audit(conn, actor, "work_assignment", "created", result)
-        return result
+        require_current_item(item)
+        return create_assignment(conn, actor, item, payload.user_id)
 
     return secured(request, "work.write", assign)
+
+
+@router.delete("/work-items/{item_id}/assignments/{assignment_id}")
+def end_item_assignment(item_id: UUID, assignment_id: UUID, request: Request):
+    def end(conn, actor):
+        item = scoped_item(conn, actor, item_id, lock=True)
+        project_scope(conn, actor, item["project_id"], manage=True)
+        require_current_item(item)
+        previous = required(
+            row(
+                conn,
+                """
+            SELECT * FROM work.work_assignments WHERE id=%s AND item_id=%s
+              AND valid_from<transaction_timestamp()
+              AND tstzrange(valid_from,valid_to,'[)') @> transaction_timestamp()
+            FOR UPDATE
+        """,
+                (assignment_id, item_id),
+            ),
+            "Active assignment",
+        )
+        result = row(
+            conn,
+            """
+            UPDATE work.work_assignments SET valid_to=now(),updated_at=now(),version=version+1
+            WHERE id=%s RETURNING *
+        """,
+            (assignment_id,),
+        )
+        audit(conn, actor, "work_assignment", "ended", result, previous)
+        return result
+
+    return secured(request, "work.write", end)
+
+
+@router.get("/work-items/{item_id}/history")
+def item_history(
+    item_id: UUID,
+    request: Request,
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+):
+    def load(conn, actor):
+        scoped_item(conn, actor, item_id)
+        return rows(
+            conn,
+            """
+            SELECT h.id,h.entity_kind,h.event_type,h.actor_id,u.display_name AS actor_name,
+                h.occurred_at,h.before_data,h.after_data,
+                CASE WHEN h.entity_kind='work.work_items' THEN 'github' ELSE 'manual' END AS source
+            FROM work.v_work_item_history h LEFT JOIN people.users u ON u.id=h.actor_id
+            WHERE (h.entity_kind IN ('work_item','work.work_items') AND h.entity_id=%s)
+                OR (h.entity_kind IN ('work_assignment','work_link','sprint_item')
+                    AND h.after_data->>'item_id'=%s)
+            ORDER BY h.occurred_at DESC,h.id DESC LIMIT %s OFFSET %s
+        """,
+            (item_id, str(item_id), limit, offset),
+        )
+
+    return secured(request, "work.read", load)
 
 
 @router.post("/work-items/{item_id}/links", status_code=201)
@@ -814,9 +1215,14 @@ def link_item(item_id: UUID, payload: ItemLink, request: Request):
     def link(conn, actor):
         item = scoped_item(conn, actor, item_id)
         project_scope(conn, actor, item["project_id"], manage=True)
+        require_current_item(item)
+        # secured() uses SERIALIZABLE, so concurrent inserts that jointly close a
+        # cycle cannot both commit after reading the reachable dependency edges.
+        if item_id == payload.related_id:
+            raise HTTPException(422, "A work item cannot link to itself")
         if not row(
             conn,
-            "SELECT id FROM work.work_items WHERE id=%s AND project_id=%s",
+            "SELECT id FROM work.work_items WHERE id=%s AND project_id=%s AND archived_at IS NULL",
             (payload.related_id, item["project_id"]),
         ):
             raise HTTPException(404, "Related work item not found")
@@ -840,6 +1246,28 @@ def link_item(item_id: UUID, payload: ItemLink, request: Request):
         return result
 
     return secured(request, "work.write", link)
+
+
+@router.delete("/work-items/{item_id}/links/{link_id}", status_code=204)
+def remove_item_link(item_id: UUID, link_id: UUID, request: Request):
+    def remove(conn, actor):
+        item = scoped_item(conn, actor, item_id, lock=True)
+        project_scope(conn, actor, item["project_id"], manage=True)
+        require_current_item(item)
+        link = required(
+            row(
+                conn,
+                """
+            DELETE FROM work.work_links WHERE id=%s AND item_id=%s RETURNING *
+        """,
+                (link_id, item_id),
+            ),
+            "Work item link",
+        )
+        audit(conn, actor, "work_link", "removed", link, link)
+
+    secured(request, "work.write", remove)
+    return Response(status_code=204)
 
 
 @router.get("/work-entries")
@@ -889,12 +1317,16 @@ def list_sprint_snapshots(
             row(conn, "SELECT project_id FROM work.sprints WHERE id=%s", (sprint_id,)), "Sprint"
         )
         project_scope(conn, actor, sprint["project_id"])
-        return rows(
+        from .relational_sprint_operations import public_snapshot
+
+        snapshots = rows(
             conn,
             """SELECT * FROM work.sprint_snapshots WHERE sprint_id=%s
             ORDER BY business_date DESC,revision DESC,id LIMIT %s OFFSET %s""",
             (sprint_id, limit, offset),
         )
+
+        return [public_snapshot(v) for v in snapshots]
 
     return secured(request, "work.read", load)
 
@@ -909,7 +1341,12 @@ def create_retro(sprint_id: UUID, payload: RetroCreate, request: Request):
         if sprint["state"] != "closed":
             raise HTTPException(409, "Close the sprint before publishing a retrospective")
         entries = [
-            {"id": str(uuid4()), "kind": "observation", "text": value}
+            {
+                "id": str(uuid4()),
+                "kind": "observation",
+                "text": value,
+                "author_id": str(actor.user_id),
+            }
             for value in payload.observations
         ]
         actions = [(str(uuid4()), entry.title) for entry in payload.actions]
@@ -946,10 +1383,34 @@ def get_retro(sprint_id: UUID, request: Request):
             row(conn, "SELECT project_id FROM work.sprints WHERE id=%s", (sprint_id,)), "Sprint"
         )
         project_scope(conn, actor, sprint["project_id"])
-        return required(
+        from .relational_team_operations import action_rows
+
+        retro = required(
             row(conn, "SELECT * FROM work.retrospectives WHERE sprint_id=%s", (sprint_id,)),
             "Retrospective",
         )
+
+        authors = {UUID(entry["author_id"]) for entry in retro["entries"] if entry.get("author_id")}
+        names = (
+            {
+                str(user["id"]): user["display_name"]
+                for user in rows(
+                    conn,
+                    "SELECT id,display_name FROM people.users WHERE id=ANY(%s)",
+                    (list(authors),),
+                )
+            }
+            if authors
+            else {}
+        )
+        return {
+            **retro,
+            "entries": [
+                entry | {"author_name": names.get(entry.get("author_id"))}
+                for entry in retro["entries"]
+            ],
+            "work_items": action_rows(conn, "i.retro_id=%s", (retro["id"],)),
+        }
 
     return secured(request, "work.read", load)
 

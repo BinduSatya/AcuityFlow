@@ -16,7 +16,7 @@ curl -fsS http://localhost:8000/ready
 docker compose ps -a
 ```
 
-The API, scheduler, and migration services use the `acuityflow-backend:local` image. Change the image tag with `ACUITY_BACKEND_IMAGE`. Compose waits for PostgreSQL before running `alembic upgrade head` under the migration login. The API starts after migration succeeds, and the leased worker starts after the API is ready. PostgreSQL stays on the Compose network. Nginx on the host can proxy to the API's loopback port. For a hosted demo, configure HTTPS, set `COOKIE_SECURE=true`, set `FRONTEND_ORIGIN` to the exact frontend origin, and point the frontend's same-origin Vercel rewrite at the Nginx endpoint.
+The API, scheduler, and migration services use the `acuityflow-backend:local` image. Change the image tag with `ACUITY_BACKEND_IMAGE`. Compose waits for PostgreSQL before running `alembic upgrade head` under the migration login. The migration service checks that the database is at the release head before it exits. The API starts after migration succeeds, and the leased worker starts after the API is ready. The EC2 deployment script explicitly runs the new image?s migration command before it updates the API and worker containers. PostgreSQL stays on the Compose network. Nginx on the host can proxy to the API's loopback port. For a hosted demo, configure HTTPS, set `COOKIE_SECURE=true`, set `FRONTEND_ORIGIN` to the exact frontend origin, and point the frontend's same-origin Vercel rewrite at the Nginx endpoint.
 
 On a fresh data volume, PostgreSQL initializes the three extensions and separate login roles for migrations, the API, and the worker. Changes to the password variables after initialization require a corresponding database password rotation. The `postgres` volume holds the database. The `files` volume holds legacy local attachments and exports. `docker compose down` preserves both. A separate Compose project and `ACUITY_API_PORT` give you a fresh demo without touching an existing stack.
 
@@ -117,13 +117,25 @@ The command inserts all rows in one transaction. A marker makes a second `--appl
 Alembic installs the documented 40 business tables across `people`, `work`, `integration`, `review`, `intelligence`, and `ops`. The migration login runs separately from the API and worker logins. The legacy API uses its compatibility table, while the native API writes the relational tables. The worker leases durable rows in `ops.jobs` and fences updates using the lease token.
 
 ```sh
-docker compose run --rm --no-deps migrate alembic current
+docker compose run --rm --no-deps migrate alembic heads
+docker compose run --rm --no-deps migrate alembic current --check-heads
 docker compose exec -T db psql -U acuity_admin -d acuityflow -c \
   "SELECT table_schema, count(*) FROM information_schema.tables
    WHERE table_type = 'BASE TABLE' AND table_schema IN
      ('people', 'work', 'integration', 'review', 'intelligence', 'ops')
    GROUP BY table_schema ORDER BY table_schema;"
 ```
+
+The release head is `0016_sprint_operations`, which follows the merge at
+`0015_merge_ticket_delivery`. Databases at either former branch head or both
+can use the ordinary upgrade. Alembic applies any missing branch before the
+sprint migration.
+
+Before deploying this merge to an existing database, take a restorable backup.
+Use the same Compose project and data volume. On EC2, use the environment-file
+arguments from `backend/deploy/deploy-ec2.sh`. Check migration logs for the
+underlying error if deployment fails. Alembic stamping changes version tracking
+only, so use the upgrade command to apply pending schema changes.
 
 Integration tests can use a disposable PostgreSQL database via `ACUITY_TEST_JOB_DATABASE_URL` or a running, disposable native API via `ACF_NATIVE_TEST_URL`, `ACF_NATIVE_TEST_EMAIL`, and `ACF_NATIVE_TEST_PASSWORD`. Set `ACF_NATIVE_TEST_S3=true` only for a dedicated test bucket or a test you will clean up. AWS resources require separate lifecycle, backup restore, malware scanning, and access-policy sign-off before production. GitHub sync covers issues. Jira and Azure DevOps parity, PR and commit import, and Bedrock-backed retrieval remain separate release work.
 
