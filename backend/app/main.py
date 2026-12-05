@@ -678,7 +678,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     login_lock = Lock()
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=[config.frontend_origin],
+        allow_origins=config.allowed_origins,
         allow_credentials=True,
         allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE"],
         allow_headers=["Content-Type", "X-CSRF-Token", "Idempotency-Key"],
@@ -701,7 +701,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def protect_writes(request: Request, call_next):
         if request.method in {"POST", "PATCH", "PUT", "DELETE"}:
             origin = request.headers.get("origin")
-            if origin and origin != config.frontend_origin:
+            if origin and origin not in config.allowed_origins:
                 return JSONResponse(
                     status_code=403, content={"code": "HTTP_403", "message": "Origin rejected"}
                 )

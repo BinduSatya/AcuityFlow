@@ -3,6 +3,10 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { write } from '../api/client';
 import { Panel, useChange } from './native';
+import GroupsOutlinedIcon from '@mui/icons-material/GroupsOutlined';
+import ShowChartRoundedIcon from '@mui/icons-material/ShowChartRounded';
+import CategoryOutlinedIcon from '@mui/icons-material/CategoryOutlined';
+import ListAltOutlinedIcon from '@mui/icons-material/ListAltOutlined';
 
 export type SheetConfig = {
   working_days: number; holidays: number; activity_days: Record<string, number>; dev_days: number;
@@ -105,7 +109,7 @@ function MemberSheet({ sprintId, sheet }: { sprintId: string; sheet: WorkSheet }
       ['Total hours estimated', hours(total(m => m.estimated_minutes)), ...members.map(m => hours(m.estimated_minutes))],
       ['Total hours burned', hours(total(m => m.burned_minutes)), ...members.map(m => hours(m.burned_minutes))],
     ]} />
-    <Typography variant="body2">
+    <Typography variant="body2" color="text.secondary">
       Hours available = (Sprint Dev Days − planned leave − unplanned leave) × {sheet.config.day_minutes / 60} h × bandwidth.
       Leave starts from approved leave requests and can be overridden here. Estimated and burned hours come from each GitHub issue title (HRS burned/estimated per assignee).
     </Typography>
@@ -123,8 +127,8 @@ function CategorySheet({ categories }: { categories: SheetCategory[] }) {
 }
 
 const SERIES = [
-  { key: 'ideal_minutes', label: 'Ideal remaining', color: '#bf7c28', dash: '6 4' },
-  { key: 'actual_remaining_minutes', label: 'Actual remaining', color: '#4338ca', dash: undefined },
+  { key: 'ideal_minutes', label: 'Ideal remaining', color: 'var(--tone-amber)', dash: '6 4' },
+  { key: 'actual_remaining_minutes', label: 'Actual remaining', color: 'var(--af-brand)', dash: undefined },
 ] as const;
 
 /** Ideal remaining hours against available hours minus hours actually burned. */
@@ -153,6 +157,7 @@ export function BurndownChart({ rows }: { rows: BurndownDay[] }) {
           const index = Math.round((px - left) / ((width - left - right) / Math.max(1, rows.length - 1)));
           setHover(Math.min(rows.length - 1, Math.max(0, index)));
         }}>
+        <defs><linearGradient id="burn-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="var(--af-brand)" stopOpacity=".22" /><stop offset="100%" stopColor="var(--af-brand)" stopOpacity="0" /></linearGradient></defs>
         {ticks.map(t => <g key={t}>
           <line x1={left} x2={width - right} y1={y(t)} y2={y(t)} className="chart-axis" strokeDasharray={t ? '2 4' : undefined} />
           <text x={left - 6} y={y(t) + 4} textAnchor="end" fontSize="11" fill="var(--af-secondary)">{Math.round(t / 60)} h</text>
@@ -162,7 +167,8 @@ export function BurndownChart({ rows }: { rows: BurndownDay[] }) {
           const points = rows.flatMap((r, i) => r[s.key] == null ? [] : [[x(i), y(r[s.key] as number), i] as const]);
           const last = points.at(-1);
           return <g key={s.key}>
-            <polyline points={points.map(([px, py]) => `${px},${py}`).join(' ')} fill="none" stroke={s.color} strokeWidth="2" strokeDasharray={s.dash} strokeLinejoin="round" />
+            {s.key === 'actual_remaining_minutes' && points.length > 1 && <polygon points={`${points[0][0]},${y(0)} ${points.map(([px, py]) => `${px},${py}`).join(' ')} ${points.at(-1)![0]},${y(0)}`} fill="url(#burn-fill)" />}
+            <polyline points={points.map(([px, py]) => `${px},${py}`).join(' ')} fill="none" stroke={s.color} strokeWidth="2.5" strokeLinecap="round" strokeDasharray={s.dash} strokeLinejoin="round" />
             {last && <>
               <circle cx={last[0]} cy={last[1]} r="4" fill={s.color} stroke="var(--af-surface)" strokeWidth="2" />
               <text x={last[0] + 8} y={last[1] + 4} fontSize="11" fill="var(--af-text)">{s.label} {hours(rows[last[2]][s.key])} h</text>
@@ -174,7 +180,7 @@ export function BurndownChart({ rows }: { rows: BurndownDay[] }) {
           {SERIES.map(s => point[s.key] == null ? null : <circle key={s.key} cx={x(hover)} cy={y(point[s.key] as number)} r="4" fill={s.color} stroke="var(--af-surface)" strokeWidth="2" />)}
         </g>}
       </svg>
-      {point && hover != null && <div role="status" style={{ position: 'absolute', top: 8, left: `${Math.min(70, x(hover) / width * 100)}%`, background: 'var(--af-surface)', border: '1px solid var(--af-border)', borderRadius: 8, padding: '6px 10px', fontSize: 12, pointerEvents: 'none' }}>
+      {point && hover != null && <div role="status" style={{ position: 'absolute', top: 8, left: `${Math.min(70, x(hover) / width * 100)}%`, background: 'var(--af-surface)', border: '1px solid var(--af-border)', borderRadius: 10, padding: '8px 12px', fontSize: 12, lineHeight: 1.6, pointerEvents: 'none', boxShadow: 'var(--af-shadow-lift)' }}>
         <strong>{point.business_date}</strong>{!point.working_day && ' (non-working)'}<br />
         Ideal remaining: {hours(point.ideal_minutes)} h<br />
         Actual remaining: {hours(point.actual_remaining_minutes)} h<br />
@@ -198,16 +204,16 @@ function TicketSheet({ rows, members }: { rows: SheetRow[]; members: SheetMember
 }
 
 export function SprintWorksheet({ sprintId, version, sheet, days: series }: { sprintId: string; version: number; sheet: WorkSheet; days: BurndownDay[] }) {
-  return <Stack gap={2}>
-    <Panel title="Burndown sheet">
+  return <Stack gap={2.5}>
+    <Panel title="Burndown" icon={ShowChartRoundedIcon}
+      subtitle={`Starts at ${hours(sheet.available_minutes)} h available and falls evenly over working days. Hover the chart for daily values.`}>
+      <BurndownChart rows={series} />
+    </Panel>
+    <Panel title="Team capacity" subtitle="Working days, bandwidth and leave per member" icon={GroupsOutlinedIcon} badge={`${hours(sheet.available_minutes)} h`} collapsible defaultOpen={false}>
       <SheetHeader key={`${version}-${sheet.header_editable}`} sprintId={sprintId} version={version} config={sheet.config} editable={sheet.header_editable} />
       <MemberSheet sprintId={sprintId} sheet={sheet} />
     </Panel>
-    <Panel title="Burndown graph">
-      <Typography variant="body2">Starts at {hours(sheet.available_minutes)} h available (bandwidth, dev days and leave applied) and falls evenly over working days. Actual remaining = available − hours burned in GitHub.</Typography>
-      <BurndownChart rows={series} />
-    </Panel>
-    <Panel title="Tickets by category"><CategorySheet categories={sheet.categories} /></Panel>
-    <Panel title="Tickets and team members"><TicketSheet rows={sheet.rows} members={sheet.members} /></Panel>
+    <Panel title="Tickets by category" icon={CategoryOutlinedIcon} collapsible defaultOpen={false}><CategorySheet categories={sheet.categories} /></Panel>
+    <Panel title="Tickets and team members" subtitle="Estimated and burned hours per ticket and person" icon={ListAltOutlinedIcon} badge={sheet.rows.filter(r => r.first_row).length} collapsible defaultOpen={false}><TicketSheet rows={sheet.rows} members={sheet.members} /></Panel>
   </Stack>;
 }

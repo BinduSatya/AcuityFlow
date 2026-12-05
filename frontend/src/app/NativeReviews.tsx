@@ -1,7 +1,15 @@
 import { Alert, Button, Checkbox, FormControlLabel, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { useState } from 'react';
 import { api, downloadFile, write } from '../api/client';
-import { type Actor, type User, businessDate, can, display, Feedback, Panel, Status, useChange, useList, useRecord } from './native';
+import { type Actor, type User, Avatar, businessDate, can, display, EmptyState, Feedback, Panel, Status, useChange, useList, useRecord } from './native';
+import ArticleOutlinedIcon from '@mui/icons-material/ArticleOutlined';
+import CampaignOutlinedIcon from '@mui/icons-material/CampaignOutlined';
+import EditNoteRoundedIcon from '@mui/icons-material/EditNoteRounded';
+import EventRepeatOutlinedIcon from '@mui/icons-material/EventRepeatOutlined';
+import FileDownloadOutlinedIcon from '@mui/icons-material/FileDownloadOutlined';
+import ForumOutlinedIcon from '@mui/icons-material/ForumOutlined';
+import RateReviewOutlinedIcon from '@mui/icons-material/RateReviewOutlined';
+import WorkspacePremiumOutlinedIcon from '@mui/icons-material/WorkspacePremiumOutlined';
 
 type Question = { code: string; prompt: string; required: boolean; scored: boolean; weight: number };
 type Template = { id: string; name: string; revision: number; definition: { questions: Question[] } };
@@ -25,7 +33,7 @@ function TemplateForm({ templates }: { templates: Template[] }) {
     setQuestions(rows => rows.map((row, current) => current === index ? { ...row, ...partial } : row));
   }
 
-  return <Panel title="Review template">
+  return <Panel title="Review templates" subtitle="Create a question set, or revise an existing one" icon={ArticleOutlinedIcon} collapsible defaultOpen={false}>
     {change.error && <Alert severity="error">{change.error.message}</Alert>}
     <Stack component="form" spacing={2} onSubmit={event => {
       event.preventDefault();
@@ -44,7 +52,8 @@ function TemplateForm({ templates }: { templates: Template[] }) {
           <MenuItem value="">New template</MenuItem>{templates.map(row => <MenuItem key={row.id} value={row.id}>{row.name} · r{row.revision}</MenuItem>)}
         </TextField>
       </Stack>
-      {questions.map((question, index) => <Stack key={index} spacing={1}>
+      {questions.map((question, index) => <Stack key={index} spacing={1} sx={{ p: 2, borderRadius: 3, border: '1px solid var(--af-border)', background: 'var(--af-surface-2)' }}>
+        <div className="field-label">Question {index + 1}</div>
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
           <TextField label="Question code" required value={question.code} onChange={event => revise(index, { code: event.target.value })} slotProps={{ htmlInput: { pattern: '[A-Za-z0-9_\\-]{1,32}' } }} />
           <TextField label="Prompt" value={question.prompt} onChange={event => revise(index, { prompt: event.target.value })} required fullWidth />
@@ -73,7 +82,7 @@ function CycleForm({ actor, templates, users }: { actor: Actor; templates: Templ
   const [deadline, setDeadline] = useState('');
   const [selected, setSelected] = useState<string[]>([]);
   const change = useChange();
-  return <Panel title="Start a review cycle">
+  return <Panel title="Start a review cycle" subtitle="Pick a template, a period and the people to review" icon={EventRepeatOutlinedIcon} collapsible defaultOpen={false}>
     {change.error && <Alert severity="error">{change.error.message}</Alert>}
     <Stack component="form" spacing={2} onSubmit={event => {
       event.preventDefault();
@@ -110,7 +119,7 @@ function SubmissionForm({ questions, title, path, method, formal = false, previo
   const [answers, setAnswers] = useState<Record<string, string>>(previous ? previous.answers as Record<string, string> : {});
   const [scores, setScores] = useState<Record<string, number>>(previous ? previous.scores as Record<string, number> : {});
   const change = useChange();
-  return <Panel title={title}>
+  return <Panel title={title} subtitle={formal ? 'Scores range from 0 to 5' : 'Answer each question; required ones are marked'} icon={EditNoteRoundedIcon}>
     {change.error && <Alert severity="error">{change.error.message}</Alert>}
     {change.isSuccess && <Alert severity="success">Response submitted.</Alert>}
     <Stack component="form" spacing={2} onSubmit={event => { event.preventDefault(); change.mutate(() => write(path, method, { answers, scores: formal ? scores : {} })); }}>
@@ -138,7 +147,7 @@ function Files({ review, submission, upload }: { review: Review; submission: Sub
   return <Stack spacing={1}>
     {change.error && <Alert severity="error">{change.error.message}</Alert>}
     {files.error && <Alert severity="error">{files.error.message}</Alert>}
-    {files.data?.map(file => <Button key={file.id} onClick={() => change.mutate(() => downloadFile(file.id, file.filename))} sx={{ alignSelf: 'flex-start' }}>Download {file.filename}</Button>)}
+    {files.data?.map(file => <Button key={file.id} startIcon={<FileDownloadOutlinedIcon />} onClick={() => change.mutate(() => downloadFile(file.id, file.filename))} sx={{ alignSelf: 'flex-start' }}>Download {file.filename}</Button>)}
     {upload && <Button component="label" variant="outlined" sx={{ alignSelf: 'flex-start' }} disabled={change.isPending}>Upload PNG or JPEG<input type="file" hidden accept="image/png,image/jpeg" onChange={event => {
       const file = event.target.files?.[0];
       event.target.value = '';
@@ -153,15 +162,16 @@ function Publication({ review, submission, employee }: { review: Review; submiss
   const acknowledgement = useChange();
   const result = submission.answers as { answers: Record<string, string>; rationale: string };
   const scores = submission.scores as { weighted_score: number | null; questions: Record<string, number> };
-  return <Panel title={`Publication · revision ${submission.revision}`}>
+  return <Panel title={`Published review · revision ${submission.revision}`} icon={WorkspacePremiumOutlinedIcon}
+    badge={scores.weighted_score != null ? `${scores.weighted_score.toLocaleString(undefined, { maximumFractionDigits: 2 })} / 5` : undefined}>
     {change.error && <Alert severity="error">{change.error.message}</Alert>}
     {acknowledgement.error && <Alert severity="error">{acknowledgement.error.message}</Alert>}
     {acknowledgement.isSuccess && <Alert severity="success">Publication acknowledged.</Alert>}
-    {result.rationale && <Typography>{result.rationale}</Typography>}
-    {scores.weighted_score != null && <Typography>Weighted score · {scores.weighted_score.toLocaleString(undefined, { maximumFractionDigits: 2 })} / 5</Typography>}
+    {result.rationale && <Typography className="prose" color="text.secondary">{result.rationale}</Typography>}
+    {scores.weighted_score != null && <div className="kpis"><div className="kpi"><div className="k">Weighted score</div><div className="v num">{scores.weighted_score.toLocaleString(undefined, { maximumFractionDigits: 2 })}<small>/ 5</small></div></div></div>}
     {review.definition.questions.map(question => <div className="data-row" key={question.code}><div>
       <Typography variant="subtitle2">{question.prompt}</Typography><Typography sx={{ whiteSpace: 'pre-wrap' }}>{result.answers?.[question.code]}</Typography>
-    </div>{scores.questions?.[question.code] != null && <Typography>{scores.questions[question.code]} / 5</Typography>}</div>)}
+    </div>{scores.questions?.[question.code] != null && <span className="pill num">{scores.questions[question.code]} / 5</span>}</div>)}
     <Stack direction="row" flexWrap="wrap" gap={1}>
       <TextField select size="small" label="File type" value={format} onChange={event => setFormat(event.target.value)} sx={{ minWidth: 115 }}>
         <MenuItem value="pdf">PDF</MenuItem><MenuItem value="docx">DOCX</MenuItem><MenuItem value="xlsx">XLSX</MenuItem>
@@ -188,19 +198,19 @@ function ReviewDetails({ review, actor }: { review: Review; actor: Actor }) {
   const [reason, setReason] = useState('');
   const change = useChange();
 
-  return <Stack spacing={2}>
+  return <Stack spacing={2.5}>
+    {!review.submissions.length && !(mine && open) && !admin && <EmptyState icon={ForumOutlinedIcon} title="Nothing submitted yet">Responses appear here as they are submitted.</EmptyState>}
     {mine && can(actor, 'review.self') && open && <SubmissionForm questions={questions} title="Self review" path={`${path}/self`} method="POST" previous={self} />}
     {admin && <SubmissionForm questions={questions} title="Formal review" path={`${path}/formal`} method="POST" previous={formal} formal />}
     {review.submissions.filter(row => ['self', 'feedback', 'formal'].includes(row.kind)).map(row => <Stack spacing={2} key={row.id}>
       {row.kind === 'feedback' && row.state === 'draft' && open && row.assignee_id === actor.userId && can(actor, 'review.feedback') && <SubmissionForm questions={questions} title="Manager feedback" path={`${path}/feedback/${row.id}`} method="PUT" />}
-      <Panel title={`${display(row.kind)} · revision ${row.revision}`}>
-        <div><Status value={row.state} /></div>
+      <Panel title={`${display(row.kind)} review · revision ${row.revision}`} icon={ForumOutlinedIcon} action={<Status value={row.state} />} collapsible defaultOpen={false}>
         {questions.filter(question => typeof (row.answers as Record<string, string>)[question.code] === 'string').map(question =>
           <div className="data-row" key={question.code}><div><Typography variant="subtitle2">{question.prompt}</Typography><Typography sx={{ whiteSpace: 'pre-wrap' }}>{(row.answers as Record<string, string>)[question.code]}</Typography></div></div>)}
         <Files review={review} submission={row} upload={open && (row.kind === 'self' && mine || row.kind === 'formal' && admin || row.kind === 'feedback' && row.assignee_id === actor.userId && actor.roles.includes('MANAGER') && can(actor, 'review.feedback'))} />
       </Panel>
     </Stack>)}
-    {admin && can(actor, 'review.publish') && !!formal && (publication?.answers as { formal_submission_id?: string } | undefined)?.formal_submission_id !== formal.id && <Panel title={publication ? 'Publish a correction' : 'Publish review'}>
+    {admin && can(actor, 'review.publish') && !!formal && (publication?.answers as { formal_submission_id?: string } | undefined)?.formal_submission_id !== formal.id && <Panel title={publication ? 'Publish a correction' : 'Publish review'} subtitle="Share the formal result with the employee" icon={CampaignOutlinedIcon}>
       {change.error && <Alert severity="error">{change.error.message}</Alert>}
       <Stack component="form" spacing={2} onSubmit={event => {
         event.preventDefault();
@@ -222,7 +232,8 @@ export default function NativeReviews({ actor }: { actor: Actor }) {
   const [selected, setSelected] = useState('');
   const summary = reviews.data?.find(row => row.id === selected) || reviews.data?.[0];
   const detail = useRecord<Review>(`/reviews/${summary?.id}`, !!summary);
-  return <Stack spacing={2}>
+  const nameOf = (id: string) => users.data?.find(user => user.userId === id)?.name || (actor.userId === id ? actor.name : id);
+  return <Stack spacing={3}>
     {admin && <Feedback error={templates.error || users.error} loading={templates.isPending}>
       <Stack spacing={2}>
         <TemplateForm templates={templates.data || []} />
@@ -230,13 +241,23 @@ export default function NativeReviews({ actor }: { actor: Actor }) {
       </Stack>
     </Feedback>}
     <Feedback error={reviews.error} loading={reviews.isPending}>
-      {summary ? <>
-        <TextField select label="Review" value={summary.id} onChange={event => setSelected(event.target.value)} sx={{ maxWidth: 460 }}>
-          {reviews.data?.map(row => <MenuItem key={row.id} value={row.id}>{row.name} · {users.data?.find(user => user.userId === row.employee_id)?.name || (actor.userId === row.employee_id ? actor.name : row.employee_id)}</MenuItem>)}
-        </TextField>
-        <Typography variant="body2">{summary.period_start} to {summary.period_end} · Due {new Date(summary.deadline).toLocaleString()}</Typography>
-        <Feedback error={detail.error} loading={detail.isPending}>{detail.data && <ReviewDetails key={detail.data.id} review={detail.data} actor={actor} />}</Feedback>
-      </> : <Alert severity="info">No reviews are available to your account.</Alert>}
+      {summary ? <div className="two-col" style={{ gridTemplateColumns: 'minmax(260px,1fr) minmax(0,2.2fr)' }}>
+        <Panel title="Reviews" subtitle="Select one to open it" icon={RateReviewOutlinedIcon} badge={reviews.data?.length}>
+          <div className="list">{reviews.data?.map(row => <button type="button" key={row.id} className={`list-row${row.id === summary.id ? ' selected' : ''}`} aria-pressed={row.id === summary.id} onClick={() => setSelected(row.id)}>
+            <Avatar name={nameOf(row.employee_id)} small />
+            <span className="grow"><div className="title">{nameOf(row.employee_id)}</div><div className="sub">{row.name} · due {new Date(row.deadline).toLocaleDateString()}</div></span>
+            <Status value={row.state} />
+          </button>)}</div>
+        </Panel>
+        <Stack spacing={2.5}>
+          <div className="sprint-hero">
+            <Stack direction="row" gap={1} flexWrap="wrap"><Status value={summary.state} /><span className="pill">{summary.period_start} → {summary.period_end}</span><span className="pill">Due {new Date(summary.deadline).toLocaleString()}</span></Stack>
+            <h2>{summary.name}</h2>
+            <Typography color="text.secondary">Review for {nameOf(summary.employee_id)}</Typography>
+          </div>
+          <Feedback error={detail.error} loading={detail.isPending}>{detail.data && <ReviewDetails key={detail.data.id} review={detail.data} actor={actor} />}</Feedback>
+        </Stack>
+      </div> : <EmptyState icon={RateReviewOutlinedIcon} title="No reviews yet">Reviews you take part in will appear here.</EmptyState>}
     </Feedback>
   </Stack>;
 }
