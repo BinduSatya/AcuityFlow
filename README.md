@@ -44,6 +44,14 @@ secret; changing it requires every user to reconnect. The installed App needs th
 repository permissions for the actions users will perform, and each GitHub user must
 also have access to the repository. See [backend GitHub configuration](backend/README.md#s3-and-github-configuration).
 
+Set `GITHUB_APP_SLUG` (the `acuityflow` in `https://github.com/apps/acuityflow`) to
+combine installing and connecting. If a user has no App installation after **Connect
+GitHub**, the backend sends them to GitHub's install page, where they choose their
+repositories. In the GitHub App, set **Setup URL** to `/api/v2/github/setup` on the
+frontend origin, tick **Redirect on update**, and leave **Request user authorization
+(OAuth) during installation** off. The GitHub page also shows **Manage repository
+access**. The full user guide is in [docs/github-user-onboarding.md](docs/github-user-onboarding.md).
+
 ### Repositories, issues, pull requests, and assignments
 
 1. Install the GitHub App on the desired personal or organization repositories.

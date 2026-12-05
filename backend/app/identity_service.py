@@ -6,7 +6,7 @@ from fastapi import HTTPException
 
 from .audit_service import append_audit
 from .security import hash_password, token, token_digest, verify_password
-from .services import find, now
+from .services import active_project_grant, find, now
 
 ROLES = {"ADMIN", "MANAGER", "CONTRIBUTOR"}
 
@@ -462,3 +462,209 @@ def complete_password_reset(store, plaintext: str, password: str) -> dict:
                     occurred_at=stamp,
                 )
         return {"status": "PASSWORD_UPDATED", "sessionsRevoked": True}
+
+
+def _employee_view(tables: dict, employee: dict, organisation_id: str) -> dict:
+    """Project an employee the same way the directory listing does."""
+    return {
+        "id": employee["id"],
+        "name": employee["display_name"],
+        "email": employee["corporate_email"],
+        "status": employee["status"],
+        "pendingInvite": any(
+            row["employee_id"] == employee["id"]
+            and row["organisation_id"] == organisation_id
+            and row["state"] == "ISSUED"
+            and not row.get("revoked_at")
+            and not row.get("accepted_at")
+            for row in tables["invitations"]
+        ),
+        "role": next(
+            (
+                row["role"]
+                for row in tables["memberships"]
+                if row["employee_id"] == employee["id"]
+                and row["organisation_id"] == organisation_id
+                and row["status"] == "ACTIVE"
+            ),
+            None,
+        ),
+    }
+
+
+def _admin_employee(tables: dict, actor: dict, employee_id: str) -> dict:
+    employee = find(tables["employees"], employee_id)
+    if not employee or employee["organisation_id"] != actor["organisationId"]:
+        raise HTTPException(404, "Employee not found")
+    return employee
+
+
+def _active_memberships(tables: dict, organisation_id: str) -> list[dict]:
+    return [
+        row
+        for row in tables["memberships"]
+        if row["organisation_id"] == organisation_id and row["status"] == "ACTIVE"
+    ]
+
+
+def _revoke_pending_invitations(tables: dict, organisation_id: str, employee_id: str, stamp) -> int:
+    revoked = 0
+    for row in tables["invitations"]:
+        if (
+            row["employee_id"] == employee_id
+            and row["organisation_id"] == organisation_id
+            and row["state"] == "ISSUED"
+            and not row.get("revoked_at")
+            and not row.get("accepted_at")
+        ):
+            row["state"] = "REVOKED"
+            row["revoked_at"] = stamp.isoformat()
+            row["token_hash"] = None
+            revoked += 1
+    return revoked
+
+
+def change_employee_status(store, actor: dict, employee_id: str, status: str, reason: str) -> dict:
+    """Disable or restore directory access for an employee without deleting history."""
+    if actor["role"] != "ADMIN":
+        raise HTTPException(403, "Admin directory access required")
+    if status not in {"ACTIVE", "INACTIVE"}:
+        raise HTTPException(422, "Status must be ACTIVE or INACTIVE")
+    if employee_id == actor["employeeId"]:
+        raise HTTPException(403, "Administrators cannot change their own account status")
+    stamp = now()
+    with store.transaction() as tables:
+        employee = _admin_employee(tables, actor, employee_id)
+        before = employee["status"]
+        if before == status:
+            return _employee_view(tables, employee, actor["organisationId"])
+        if status == "INACTIVE":
+            if before not in {"ACTIVE", "NOT_INVITED", "INVITED"}:
+                raise HTTPException(409, "Employee is not in a disableable state")
+            if any(
+                row["employee_id"] == employee_id
+                and row.get("primary_manager")
+                and active_project_grant(row, stamp)
+                for row in tables["project_memberships"]
+            ):
+                raise HTTPException(
+                    409, "Transfer this employee's project ownership before disabling the account"
+                )
+            for membership in _active_memberships(tables, actor["organisationId"]):
+                if membership["employee_id"] != employee_id:
+                    continue
+                membership["status"] = "REVOKED"
+                user = find(tables["users"], membership["user_id"])
+                if user:
+                    user["auth_version"] = user.get("auth_version", 0) + 1
+            for grant in tables["project_memberships"]:
+                if grant["employee_id"] == employee_id and active_project_grant(grant, stamp):
+                    grant["valid_to"] = stamp.isoformat()
+            _revoke_pending_invitations(tables, actor["organisationId"], employee_id, stamp)
+            employee["status"] = "INACTIVE"
+            employee["employment_end"] = stamp.date().isoformat()
+            action = "EMPLOYEE_DEACTIVATED"
+        else:
+            if before != "INACTIVE":
+                raise HTTPException(409, "Employee is not disabled")
+            # Memberships were revoked on deactivation, so access needs a fresh invitation.
+            employee["status"] = "NOT_INVITED"
+            employee["employment_end"] = None
+            action = "EMPLOYEE_REACTIVATED"
+        append_audit(
+            tables,
+            actor["organisationId"],
+            actor["employeeId"],
+            action,
+            "employee",
+            employee_id,
+            before={"status": before},
+            after={"status": employee["status"]},
+            reason=reason,
+            occurred_at=stamp,
+        )
+        return _employee_view(tables, employee, actor["organisationId"])
+
+
+def change_membership_role(store, actor: dict, employee_id: str, role: str, reason: str) -> dict:
+    """Move an active member to another role and invalidate their existing sessions."""
+    if actor["role"] != "ADMIN":
+        raise HTTPException(403, "Admin directory access required")
+    if role not in ROLES:
+        raise HTTPException(422, "Invalid role")
+    if employee_id == actor["employeeId"]:
+        raise HTTPException(403, "Administrators cannot change their own role")
+    stamp = now()
+    with store.transaction() as tables:
+        employee = _admin_employee(tables, actor, employee_id)
+        membership = next(
+            (
+                row
+                for row in _active_memberships(tables, actor["organisationId"])
+                if row["employee_id"] == employee_id
+            ),
+            None,
+        )
+        if not membership:
+            raise HTTPException(404, "Active membership not found")
+        before = membership["role"]
+        if before == role:
+            return _employee_view(tables, employee, actor["organisationId"])
+        membership["role"] = role
+        user = find(tables["users"], membership["user_id"])
+        if user:
+            user["auth_version"] = user.get("auth_version", 0) + 1
+        append_audit(
+            tables,
+            actor["organisationId"],
+            actor["employeeId"],
+            "MEMBERSHIP_ROLE_CHANGED",
+            "membership",
+            membership["id"],
+            before={"role": before},
+            after={"role": role},
+            reason=reason,
+            occurred_at=stamp,
+        )
+        return _employee_view(tables, employee, actor["organisationId"])
+
+
+def revoke_invitation(store, actor: dict, invitation_id: str, reason: str) -> dict:
+    """Withdraw an outstanding invitation so its token can no longer be redeemed."""
+    if actor["role"] != "ADMIN":
+        raise HTTPException(403, "Admin invitation required")
+    stamp = now()
+    with store.transaction() as tables:
+        invitation = find(tables["invitations"], invitation_id)
+        if (
+            not invitation
+            or invitation["organisation_id"] != actor["organisationId"]
+            or invitation["state"] != "ISSUED"
+            or invitation.get("revoked_at")
+            or invitation.get("accepted_at")
+        ):
+            raise HTTPException(404, "Invitation unavailable")
+        invitation["state"] = "REVOKED"
+        invitation["revoked_at"] = stamp.isoformat()
+        invitation["token_hash"] = None
+        employee = find(tables["employees"], invitation["employee_id"])
+        if employee and employee["status"] == "INVITED":
+            employee["status"] = "NOT_INVITED"
+        append_audit(
+            tables,
+            actor["organisationId"],
+            actor["employeeId"],
+            "INVITATION_REVOKED",
+            "invitation",
+            invitation_id,
+            before={"state": "ISSUED"},
+            after={"state": "REVOKED"},
+            reason=reason,
+            occurred_at=stamp,
+        )
+        return {
+            "id": invitation_id,
+            "employeeId": invitation["employee_id"],
+            "state": "REVOKED",
+            "revokedAt": invitation["revoked_at"],
+        }

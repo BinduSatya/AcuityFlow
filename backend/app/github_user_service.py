@@ -1,5 +1,6 @@
 """Delegated GitHub App access for the signed-in AcuityFlow user."""
 
+import re
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -163,6 +164,20 @@ def _pages(token: str, path: str):
     raise HTTPException(422, "Too many GitHub installations or repositories")
 
 
+def app_install_url(slug: str) -> str | None:
+    """Return the GitHub page where a user installs or reconfigures the App."""
+    slug = slug.strip()
+    if not slug or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*", slug):
+        return None
+    return f"https://github.com/apps/{slug}/installations/new"
+
+
+def has_installation(token: str) -> bool:
+    """Whether the user can reach at least one installation of this GitHub App."""
+    data = github_request(token, "GET", "/user/installations", params={"per_page": 1})
+    return isinstance(data, dict) and bool(data.get("total_count"))
+
+
 def accessible_repositories(token: str) -> list[dict]:
     result = []
     for installation in _pages(token, "/user/installations"):
@@ -190,6 +205,60 @@ def authorized_repo(token: str, repository_id: int) -> dict:
             403, "This repository is not available to your GitHub App authorization"
         )
     return repo
+
+
+def personal_work(token: str, kind: str, page: int) -> dict:
+    repositories = {
+        f"{ROOT}/repos/{repo['fullName']}".casefold(): repo["fullName"]
+        for repo in accessible_repositories(token)
+    }
+    if not repositories:
+        return {"items": [], "hasMore": False, "incomplete": False}
+
+    qualifier = "is:issue" if kind == "issues" else "is:pull-request"
+    page_size = 100
+    result = github_request(
+        token,
+        "GET",
+        "/search/issues",
+        params={
+            "q": f"{qualifier} (author:@me OR assignee:@me)",
+            "advanced_search": "true",
+            "sort": "updated",
+            "order": "desc",
+            "per_page": page_size,
+            "page": page,
+        },
+    )
+    if (
+        not isinstance(result, dict)
+        or not isinstance(result.get("items"), list)
+        or not isinstance(result.get("total_count"), int)
+    ):
+        raise HTTPException(502, "Invalid GitHub search response")
+
+    items = []
+    for item in result["items"]:
+        repository = repositories.get((item.get("repository_url") or "").casefold())
+        if repository:
+            pull_request = item.get("pull_request") or {}
+            items.append(
+                {
+                    "id": item["id"],
+                    "number": item["number"],
+                    "title": item["title"],
+                    "url": item["html_url"],
+                    "state": "merged" if pull_request.get("merged_at") else item["state"],
+                    "repository": repository,
+                }
+            )
+    # Search can include public repositories outside the installation. Use the
+    # unfiltered result count for pagination and GitHub's 1,000-result limit.
+    return {
+        "items": items,
+        "hasMore": page * page_size < min(result["total_count"], 1000),
+        "incomplete": bool(result.get("incomplete_results")) or result["total_count"] > 1000,
+    }
 
 
 def repository_action(

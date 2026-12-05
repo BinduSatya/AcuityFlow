@@ -7,6 +7,15 @@ reportlab<6,>=4
 python-docx<2,>=1
 openpyxl<4,>=3
 pillow<14,>=9
+httpx<1,>=0.27
+alembic<2,>=1.17
+psycopg[binary]<4,>=3.3
+psycopg-pool<4,>=3.3
+sqlparse<1,>=0.5
+boto3<2,>=1.43
+cryptography<50,>=42
+google-auth<3,>=2.55.1
+urllib3<3,>=2
 
 [dev]
 pytest<10,>=8

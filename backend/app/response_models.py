@@ -63,6 +63,7 @@ Calendar = row(
     "WorkCalendar", name=str, timezone=str, weekday_mask=list[int], work_minutes_per_day=int
 )
 Employee = view("DirectoryEmployee", id=str, name=str, email=str, status=str, role=Role | None)
+EmployeeSummary = create_model("EmployeeSummary", __base__=Employee, pendingInvite=bool)
 Ticket = view(
     "TicketView",
     id=str,
@@ -422,6 +423,9 @@ RESPONSES = {
         expiresAt=datetime,
     ),
     "invitation_accept": Accepted,
+    "invitation_revoke": view(
+        "RevokedInvitation", id=str, employeeId=str, state=str, revokedAt=datetime
+    ),
     "projects": list[ProjectSummary],
     "project_create": Project,
     "project_detail": Project,
@@ -440,8 +444,10 @@ RESPONSES = {
         activeSprint=Facts | None,
         tickets=list[Ticket],
     ),
-    "employees": list[create_model("EmployeeSummary", __base__=Employee, pendingInvite=bool)],
+    "employees": list[EmployeeSummary],
     "employee_create": Employee,
+    "employee_status_change": EmployeeSummary,
+    "employee_role_change": EmployeeSummary,
     "tickets": list[Ticket],
     "ticket_create": Ticket,
     "ticket_detail": Ticket,
