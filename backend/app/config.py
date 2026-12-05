@@ -12,6 +12,9 @@ class Settings(BaseSettings):
 
     app_env: str = "development"
     frontend_origin: str = "http://localhost:5173"
+    # Comma-separated origins also allowed to call the API (e.g. a local dev
+    # frontend talking to a backend whose FRONTEND_ORIGIN is the hosted URL).
+    extra_frontend_origins: str = ""
     demo_password: str = "AcuityFlowDemo!2026"
     seed_file: Path = Path("data/seed/acuityflow_demo_8_users.json")
     database_url: str = ""
@@ -42,6 +45,8 @@ class Settings(BaseSettings):
     notification_mode: str = "local"
     google_mail_sender: str = "rishendra.tiruveedhula@bizacuity.com"
     google_app_password: SecretStr | None = None
+    sprint_teams_webhooks: SecretStr | None = None
+    sprint_summary_hour: int = Field(default=19, ge=0, le=23)
     google_chat_endpoint_url: str = ""
     google_chat_invoker_email: str = ""
     google_chat_service_account_json: SecretStr | None = None
@@ -76,6 +81,7 @@ class Settings(BaseSettings):
     @classmethod
     def _empty_installation_id(cls, value):
         return None if value == "" else value
+
     github_client_id: str = ""
     github_client_secret: str = ""
     github_callback_url: str = ""
@@ -87,6 +93,11 @@ class Settings(BaseSettings):
     scheduler_enabled: bool = False
     scheduler_interval_seconds: int = 60
     session_ttl_minutes: int = 480
+
+    @property
+    def allowed_origins(self) -> list[str]:
+        extra = [o.strip().rstrip("/") for o in self.extra_frontend_origins.split(",")]
+        return list(dict.fromkeys([self.frontend_origin.rstrip("/"), *filter(None, extra)]))
 
     def absolute(self, path: Path) -> Path:
         return path if path.is_absolute() else BASE / path

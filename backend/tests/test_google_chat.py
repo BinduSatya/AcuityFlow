@@ -4,7 +4,7 @@ import httpx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app import chat_bedrock, google_chat
+from app import chat_bedrock, chat_work_data, google_chat, relational_github_user
 from app.config import Settings
 from app.google_chat import CHAT_API, _send_message, chat_router, id_token
 
@@ -101,6 +101,11 @@ def test_current_tickets_uses_only_the_mapped_sender_in_a_dm(monkeypatch):
         return "Your open ticket: Fix the dashboard"
 
     monkeypatch.setattr(google_chat, "_current_tickets", current_tickets)
+    monkeypatch.setattr(
+        google_chat,
+        "_ticket_count",
+        lambda request, email: "You have 7 assigned tickets: 3 open and 4 closed.",
+    )
 
     def team_tickets(request, config, email, lookup):
         team_queries.append((email, lookup.employee, lookup.status, lookup.project))
@@ -140,6 +145,10 @@ def test_current_tickets_uses_only_the_mapped_sender_in_a_dm(monkeypatch):
     }
     with TestClient(app, headers={"Authorization": "Bearer trusted"}) as client:
         assert "Fix the dashboard" in client.post(PATH, json=event).text
+        event["chat"]["messagePayload"]["message"]["text"] = "how many tickets do I have"
+        assert "7 assigned tickets: 3 open and 4 closed" in client.post(PATH, json=event).text
+        event["chat"]["messagePayload"]["message"]["text"] = "hi"
+        assert "Hi! I can help" in client.post(PATH, json=event).text
         event["chat"]["messagePayload"]["message"]["text"] = "What are my closed tickets?"
         assert "Finish the dashboard" in client.post(PATH, json=event).text
         event["chat"]["messagePayload"]["message"]["text"] = (
@@ -229,15 +238,15 @@ def test_unmapped_ticket_assignment_is_queued_for_email(monkeypatch):
 
 
 def test_bedrock_dispatches_supported_lookups_for_the_mapped_sender(monkeypatch):
-    from unittest.mock import MagicMock, Mock
+    from unittest.mock import Mock
 
     monkeypatch.setattr(
         id_token,
         "verify_oauth2_token",
         lambda *args, **kwargs: {"email": INVOKER, "email_verified": True},
     )
-    client_factory = MagicMock()
-    converse = client_factory.return_value.__enter__.return_value.converse
+    client_factory = Mock()
+    converse = client_factory.return_value.converse
     converse.return_value = {
         "output": {
             "message": {
@@ -261,6 +270,16 @@ def test_bedrock_dispatches_supported_lookups_for_the_mapped_sender(monkeypatch)
         }
     }
     monkeypatch.setattr(chat_bedrock.boto3, "client", client_factory)
+    structured_reply = converse.return_value
+    converse.side_effect = [
+        structured_reply,
+        {
+            "output": {
+                "message": {"content": [{"text": "Work history and Pending manager feedback"}]}
+            }
+        },
+        {"output": {"message": {"content": [{"text": '{"lookups":[{"kind":"delete_ticket"}]}'}]}}},
+    ]
     tickets = Mock(return_value="Work history")
     reviews = Mock(return_value="Pending manager feedback")
     monkeypatch.setattr(google_chat, "_team_tickets", tickets)
@@ -295,19 +314,19 @@ def test_bedrock_dispatches_supported_lookups_for_the_mapped_sender(monkeypatch)
         assert reviews.call_args.args[2] == "Keen"
         assert client_factory.call_args.kwargs["region_name"] == "us-west-2"
         assert converse.call_args.kwargs["modelId"] == "test-inference-profile"
-        assert converse.call_args.kwargs["messages"] == [
+        assert converse.call_args_list[0].kwargs["messages"] == [
             {"role": "user", "content": [{"text": question}]}
         ]
-        converse.return_value["output"]["message"]["content"][0]["text"] = (
-            '{"lookups":[{"kind":"delete_ticket"}]}'
-        )
+        assert json.loads(converse.call_args_list[1].kwargs["messages"][0]["content"][0]["text"])[
+            "records"
+        ] == (["Work history", "Pending manager feedback"])
         assert "Work history" not in client.post(PATH, json=event).text
         event["chat"]["messagePayload"]["space"]["spaceType"] = "SPACE"
         client.post(PATH, json=event)
         event["chat"]["messagePayload"]["space"]["spaceType"] = "DIRECT_MESSAGE"
         event["chat"]["user"]["name"] = "users/87654"
         client.post(PATH, json=event)
-    assert converse.call_count == 2
+    assert converse.call_count == 3
     assert tickets.call_count == reviews.call_count == 1
 
 
@@ -318,3 +337,33 @@ def test_chat_notification_uses_workspace_hash_routes():
 
     assert google_chat._message(assignment, origin).endswith("/#/work-items/ticket-1")
     assert google_chat._message(review, origin).endswith("/#/reviews")
+
+
+def test_pr_lookup_requires_project_scope_and_uses_viewers_github_token(monkeypatch):
+    from unittest.mock import MagicMock, Mock
+
+    pool = MagicMock()
+    conn = pool.connection.return_value.__enter__.return_value
+    rows = conn.execute.return_value
+    monkeypatch.setattr(chat_work_data, "native_pool", lambda _: pool)
+    token = Mock(return_value="mock-user-token")
+    monkeypatch.setattr(relational_github_user, "_token", token)
+    github_client = MagicMock()
+    monkeypatch.setattr(chat_work_data.httpx, "Client", github_client)
+    github = github_client.return_value.__enter__.return_value
+    github.get.return_value.json.return_value = [
+        {"user": {"login": "reviewer"}, "state": "APPROVED", "body": "private review text"}
+    ]
+    lookup = chat_bedrock.ChatLookup(kind="pull_request_reviews", number=17, project="Keen")
+    settings = Settings()
+    rows.fetchall.return_value = []
+    assert "No linked GitHub repository" in chat_work_data.pull_requests(
+        None, settings, "manager@example.com", lookup
+    )
+    token.assert_not_called()
+    rows.fetchall.return_value = [("viewer-id", "Keen", "team/keen", "repo-id", "project-id")]
+    reply = chat_work_data.pull_requests(None, settings, "manager@example.com", lookup)
+    token.assert_called_once_with(pool, "viewer-id", settings)
+    github.get.assert_called_once_with("/repos/team/keen/pulls/17/reviews", params={"per_page": 12})
+    assert "reviewer | APPROVED" in reply
+    assert "private review text" not in reply

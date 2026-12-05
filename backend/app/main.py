@@ -22,7 +22,7 @@ from fastapi import (
     Response,
 )
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from .ai_actions_service import (
@@ -643,7 +643,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(chat_router(config))
     if config.database_url:
-        from . import relational_sprint_operations, relational_team_operations  # noqa: F401
+        from . import (  # noqa: F401
+            relational_sprint_operations,
+            relational_team_operations,
+            sprint_progress,
+            sprint_sheet,
+        )
         from .relational_files import router as native_files_router
         from .relational_github import native_github_router
         from .relational_github_outbound import native_github_outbound_router
@@ -653,6 +658,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         from .relational_identity_routes import native_identity_router
         from .relational_notifications import router as native_notifications_router
         from .relational_reporting import router as native_reporting_router
+        from .relational_review_support import router as review_support_router
         from .relational_reviews import router as native_review_router
         from .relational_work import router as native_work_router
 
@@ -660,6 +666,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.include_router(native_handover_router())
         app.include_router(native_work_router)
         app.include_router(native_review_router)
+        app.include_router(review_support_router)
         app.include_router(native_files_router)
         app.include_router(native_github_router(config))
         app.include_router(native_github_poll_router(config))
@@ -673,7 +680,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     login_lock = Lock()
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=[config.frontend_origin],
+        allow_origins=config.allowed_origins,
         allow_credentials=True,
         allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE"],
         allow_headers=["Content-Type", "X-CSRF-Token", "Idempotency-Key"],
@@ -696,7 +703,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def protect_writes(request: Request, call_next):
         if request.method in {"POST", "PATCH", "PUT", "DELETE"}:
             origin = request.headers.get("origin")
-            if origin and origin != config.frontend_origin:
+            if origin and origin not in config.allowed_origins:
                 return JSONResponse(
                     status_code=403, content={"code": "HTTP_403", "message": "Origin rejected"}
                 )

@@ -4,7 +4,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
 
 COPY requirements.lock .
-RUN pip install --no-cache-dir -r requirements.lock \
+RUN apt-get update \
+    && apt-get install --no-install-recommends -y libraqm0 \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir -r requirements.lock \
     && groupadd --gid 10001 acuity \
     && useradd --uid 10001 --gid acuity --no-create-home acuity \
     && install -d -o acuity -g acuity /app/data/runtime

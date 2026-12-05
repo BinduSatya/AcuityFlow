@@ -122,6 +122,14 @@ def capacity(conn, project, sprint, calendar):
             sprint["id"],
         ),
     )
+    leave_types = rows(conn, """
+        SELECT user_id,business_date,coalesce(details->>'leave_kind','planned') AS leave_kind,
+               sum(minutes) AS minutes FROM work.work_entries
+        WHERE kind='leave' AND state='approved' AND business_date BETWEEN %s AND %s
+          AND (project_id=%s OR project_id IS NULL)
+        GROUP BY user_id,business_date,coalesce(details->>'leave_kind','planned')
+    """,(sprint["start_date"],sprint["end_date"],project["id"]))
+    unplanned = {(e["user_id"],e["business_date"]):e["minutes"] for e in leave_types if e["leave_kind"]=="unplanned"}
     totals = {(e["user_id"], e["business_date"], e["kind"]): e["minutes"] for e in effort}
     members = {}
     for member in roster:
@@ -133,9 +141,12 @@ def capacity(conn, project, sprint, calendar):
                 "display_name": member["display_name"],
                 "scheduled_minutes": 0,
                 "leave_minutes": 0,
+                "planned_leave_minutes": 0,
+                "unplanned_leave_minutes": 0,
                 "allocated_minutes": 0,
                 "available_minutes": 0,
                 "logged_minutes": 0,
+                "available_by_date": {},
             },
         )
         nominal = calendar[day.isoformat()]
@@ -143,8 +154,13 @@ def capacity(conn, project, sprint, calendar):
         allocated = totals.get((user, day, "allocation"), 0)
         result["scheduled_minutes"] += nominal
         result["leave_minutes"] += leave
+        unexpected = min(leave,unplanned.get((user,day),0))
+        result["unplanned_leave_minutes"] += unexpected
+        result["planned_leave_minutes"] += leave-unexpected
         result["allocated_minutes"] += allocated
-        result["available_minutes"] += max(0, nominal - leave - allocated)
+        available = max(0, nominal - leave - allocated)
+        result["available_minutes"] += available
+        result["available_by_date"][day.isoformat()] = available
         result["logged_minutes"] += totals.get((user, day, "worklog"), 0)
     for result in members.values():
         available = result["available_minutes"]

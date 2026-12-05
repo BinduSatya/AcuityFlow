@@ -3,7 +3,7 @@
 from uuid import uuid4
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from app import github_user_service, relational_github_user
@@ -129,3 +129,44 @@ def test_personal_work_uses_the_linked_token_and_filters_to_installed_repos(
         "hasMore": True,
         "incomplete": False,
     }
+
+
+def test_repository_work_loads_issues_and_pulls_across_installations(monkeypatch):
+    client = _client()
+    actor = NativeActor(uuid4(), "user@example.test", "User", (), ())
+    client.app.dependency_overrides[native_actor] = lambda: actor
+    client.app.dependency_overrides[native_pool] = object
+    monkeypatch.setattr(relational_github_user, "_token", lambda *_: "linked-token")
+
+    def request(token, method, path, *, params):
+        assert token == "linked-token"
+        assert method == "GET"
+        if path == "/user/installations":
+            return {"installations": [{"id": 1}, {"id": 2}]}
+        if path == "/user/installations/1/repositories":
+            return {"repositories": [{"id": 7, "full_name": "personal/repo"}]}
+        if path == "/user/installations/2/repositories":
+            return {"repositories": [{"id": 8, "full_name": "org/private", "private": True}]}
+        assert params == {"state": "all", "per_page": 30, "page": 1}
+        issue = {"number": 3, "title": "Teammate issue", "html_url": "https://github.example/issue"}
+        pull = {"number": 4, "title": "Teammate PR", "html_url": "https://github.example/pull"}
+        if path == "/repos/personal/repo/issues":
+            return [issue, {**pull, "pull_request": {}}]
+        if path in {"/repos/personal/repo/pulls", "/repos/org/private/pulls"}:
+            return [pull]
+        assert path == "/repos/org/private/issues"
+        raise HTTPException(403, "Issues permission required")
+
+    monkeypatch.setattr(github_user_service, "github_request", request)
+    response = client.get(
+        "/api/v2/github/repository-work?repository_id=7&repository_id=8&repository_id=9"
+    )
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    personal, organisation = response.json()
+    assert personal["name"] == "personal/repo"
+    assert [item["title"] for item in personal["issues"]["items"]] == ["Teammate issue"]
+    assert [item["title"] for item in personal["pulls"]["items"]] == ["Teammate PR"]
+    assert organisation["name"] == "org/private"
+    assert organisation["issues"] == {"items": [], "error": "Issues permission required"}
+    assert [item["title"] for item in organisation["pulls"]["items"]] == ["Teammate PR"]

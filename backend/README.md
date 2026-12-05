@@ -70,7 +70,7 @@ Mapped employees can ask **“What are my current tickets?”** or **“my ticke
 
 For flexible phrasing, set `GOOGLE_CHAT_BEDROCK_MODEL_ID` in the root Compose `.env` to a Bedrock model ID or inference profile that supports Converse with system prompts. Set `GOOGLE_CHAT_BEDROCK_REGION` to its AWS Region. Use `AWS_BEARER_TOKEN_BEDROCK` for a Bedrock API key, or use the existing AWS credential variables or an IAM role with `bedrock:InvokeModel`. For direct launches without Compose, export the bearer token in the API process environment. Recreate the API container after changing the model or credentials. [Bedrock Converse](https://docs.aws.amazon.com/bedrock/latest/userguide/conversation-inference.html) · [Bedrock API keys](https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys-use.html)
 
-Bedrock receives the text of a mapped user's question when interpretation is needed. AcuityFlow validates the requested lookups and checks access against PostgreSQL before replying. Ticket and review records are fetched and formatted in AcuityFlow. Standard questions remain available when Bedrock is disabled or unavailable.
+Bedrock interprets free-form questions from mapped users in direct messages. AcuityFlow validates the lookups, checks PostgreSQL access, and supplies the model with the matching records needed to compose a reply. Reviews include status and deadlines. Private review text and scores are excluded. PR lookups use synced records when available or use the sender's linked GitHub authorization for a read-only lookup in an accessible project repository. Include a project or repository when more than one matches. Standard questions remain available when Bedrock is disabled or unavailable.
 
 The worker sends one DM per new ticket assignment. It also reminds the current assignees of unfinished tickets in an active sprint within `GOOGLE_CHAT_SPRINT_DAYS` calendar days of the end date, or earlier if a ticket's planned due date exceeds the sprint end. It uses the project's time zone. During the final `GOOGLE_CHAT_REVIEW_HOURS` before an active review cycle deadline, it reminds each assigned manager whose feedback is still pending. The defaults are 2 days and 48 hours. The worker retries delivery failures and records successful sends in PostgreSQL. To smoke-test delivery, assign an open ticket to a mapped employee and check their DM after the next worker run.
 
@@ -113,6 +113,22 @@ docker compose run --rm --no-deps migrate python -m scripts.seed_native_demo
 The first command with `--apply` prompts for one shared demo password (at least 12 characters). You can instead pass it through `DEMO_PASSWORD` in the container environment. The password is never stored in the seed file or printed by the command. For the current local walkthrough, the shared password is `AcuityFlowDemo!2026`. See [the native demo accounts](../docs/native-demo.md) for all ten emails. The three roles are one Admin, two Managers, and seven Employees.
 
 Nova Commerce has Priya and four Employees; Atlas Operations has Daniel and three Employees. Each has an active and a completed sprint, nine varied tickets, work entries, evidence, reviews, notifications, and an offline repository. The repository records are sample data only: polling and outbound writes are disabled, and the seed has no GitHub credential or live webhook data. This does not populate the separate legacy `/api/v1` JSON runtime.
+
+### Populate the sprint burndown sample
+
+`scripts.seed_sprint_sample` loads the "Burndown and Retro Sample" spreadsheet as project **GAMWIT** (`GAMWIT-SAMPLE`). It creates eleven team members plus one Admin, with emails `<name>.sprint-sample@example.test` (for example `karthik.`, `renu.` or `sprint_admin.`). It also creates three sprints:
+
+- MS 225 is closed and holds the spreadsheet's 44 tickets, bandwidth, leave, header days and retrospective.
+- MS 226 is active and half-way through.
+- MS 227 is planned, so its header can still be edited.
+
+Ticket effort comes only from offline GitHub issue titles in the `ST mm/dd HRS burned/est (Name)` format. Run it after `alembic upgrade head` with the migration login:
+
+```bash
+docker compose run --rm --no-deps -e SPRINT_SAMPLE_PASSWORD='<12+ characters>' migrate python -m scripts.seed_sprint_sample --apply
+```
+
+Without the variable it prompts for the password. A second run changes nothing; without `--apply` it only prints counts.
 
 The command inserts all rows in one transaction. A marker makes a second `--apply` leave subsequent demo edits intact. If the demo account prefix or project codes already exist without the marker, the command stops instead of merging with them. The read-only command prints the current demo counts. Use this only with a database where adding demo users and projects is appropriate.
 
@@ -266,3 +282,54 @@ Runtime data under `data/runtime` is gitignored. To reset, stop the server and r
 
 See [backend progress](../docs/backend-progress.md) for implemented and missing requirements. The default fixture runs locally. A write-enabled GitHub connection can create and update sandbox issues using verified employee permissions. AI runs locally. Google Workspace email and Google Chat delivery depend on deployment configuration.
 
+
+
+### Active sprint progress
+
+The Sprints page has one block per active sprint. Admins see every project, managers the
+projects they manage, and employees the projects they work in. Employees see every ticket in
+the consolidated list, but effort, member summaries, progress and attention flags only for
+their own tickets. Tickets are flagged when blocked, past their due date or the sprint end,
+burned beyond their estimate, or not updated in GitHub for two days. The question box and
+`GET /api/v2/sprint-progress/summary` use the same scoped data. Answers are rule-based; an
+LLM can replace `sprint_progress.answer_question` later.
+
+GitHub titles carry effort as `HRS burned/estimated`, for example
+`Implement webhook validation ST 05/05 HRS 12/10 (Maya) 06/08 (Renu)`. An unnamed pair applies
+only when the issue has one assignee. A named pair matches a unique GitHub login, login prefix,
+or the linked user's display name. Link GitHub accounts to AcuityFlow users for member-level
+reporting. Title effort replaces worklog effort for a ticket when it is present.
+
+### Burndown sheet
+
+The worksheet follows the team spreadsheet. The sprint header is in days: Working Days,
+Holidays, Others, Ticket Estimation & Finalization, Release, PR and Training. Sprint Dev Days
+is Working Days minus Holidays minus those activities. Working days and holidays default to the
+project calendar. Admins and managers can change the header while the sprint is planned and on
+its first day (`PUT /api/v2/sprints/{id}/sheet-configuration`).
+
+Each member has a bandwidth percentage and planned and unplanned leave days
+(`PUT /api/v2/sprints/{id}/member-plans/{user_id}`). Every role can edit leave: employees their
+own row, managers and admins anyone in their scope. Only managers and admins change bandwidth.
+Leave defaults to approved leave requests. A project manager counts as 0% bandwidth unless
+they own sprint tickets or a manager sets their bandwidth. Hours available per member are
+`round((dev days - planned leave - unplanned leave) x 8 h x bandwidth)`. The team total is the
+starting point of the ideal burndown line, which falls evenly over working days. Actual
+remaining is available hours minus hours burned in GitHub titles, taken from daily snapshots.
+
+### Retrospective
+
+Managers and admins add, rename, reorder or remove retrospective fields. Every member can add
+entries. Each field shows suggestions built from the sprint's visible tickets; members add,
+edit or ignore them. `app/retro_suggestions.py` holds the provider interface: register an LLM
+provider and set `RETRO_SUGGESTION_PROVIDER` to use it, without changing the routes or UI.
+
+### Daily sprint summary
+
+Use Alembic revision `0019_sprint_member_plans` and keep GitHub polling enabled for the
+connected repositories. On every working day after `SPRINT_SUMMARY_HOUR` (default 19) in project
+time, the worker queues one report per active sprint for the project's managers. Set
+`SPRINT_TEAMS_WEBHOOKS` in the worker environment to a JSON object. Keys are a project UUID
+(team chat) or a manager's email (personal chat); values are Teams Workflows webhook URLs on
+`logic.azure.com` or `environment.api.powerplatform.com`. Managers that no webhook reaches, or
+whose webhook fails, receive the report through the existing Google Workspace email setup.

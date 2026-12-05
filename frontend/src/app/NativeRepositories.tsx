@@ -1,13 +1,18 @@
 import { Alert, Button, Skeleton, Stack, Typography } from '@mui/material';
 import { Link } from 'react-router-dom';
-import { type Actor, type Project, can, Feedback, Panel, Status, useList } from './native';
+import { type Actor, type Project, can, EmptyState, Feedback, Panel, Status, tone, useList } from './native';
+import AccountTreeOutlinedIcon from '@mui/icons-material/AccountTreeOutlined';
+import ArrowBackRoundedIcon from '@mui/icons-material/ArrowBackRounded';
+import FolderOutlinedIcon from '@mui/icons-material/FolderOutlined';
+import SettingsOutlinedIcon from '@mui/icons-material/SettingsOutlined';
+import SyncRoundedIcon from '@mui/icons-material/SyncRounded';
 import { groupRepositories, type RepositoryConnection } from './repositoryModel';
 
 const path = '/integrations/github/connections';
 
 function Freshness({ value, polling }: { value: string | null; polling: boolean }) {
-  if (value) return <Typography variant="body2" color="text.secondary">Last successful sync: {new Date(value).toLocaleString()}</Typography>;
-  return <Typography variant="body2" color="text.secondary">{polling ? 'Initial sync pending' : 'Polling disabled'}</Typography>;
+  return <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: 'var(--af-secondary)' }}><SyncRoundedIcon sx={{ fontSize: 16 }} />
+    {value ? `Synced ${new Date(value).toLocaleString()}` : polling ? 'Initial sync pending' : 'Polling disabled'}</span>;
 }
 
 export default function NativeRepositories({ actor, projects, repositoryKey }: { actor: Actor; projects: Project[]; repositoryKey?: string }) {
@@ -16,39 +21,46 @@ export default function NativeRepositories({ actor, projects, repositoryKey }: {
   const projectName = (id: string) => projects.find(project => project.id === id)?.name || 'Permitted project';
   const selected = repositories.find(repository => repository.key === repositoryKey || encodeURIComponent(repository.key) === repositoryKey);
 
-  if (connections.isPending) return <Stack spacing={1} aria-label="Loading repositories"><Skeleton height={52} /><Skeleton height={64} /><Skeleton height={64} /></Stack>;
+  if (connections.isPending) return <div className="card-grid" aria-label="Loading repositories">{[0, 1, 2].map(n => <Skeleton key={n} variant="rounded" height={150} sx={{ borderRadius: 4 }} />)}</div>;
   if (connections.error) return <Feedback error={connections.error} />;
   if (repositoryKey && !selected) return <Alert severity="warning">Repository unavailable or you do not have access.</Alert>;
 
-  if (selected) return <Stack spacing={2}>
-    <Button component={Link} to="/repositories" sx={{ alignSelf: 'flex-start' }}>Back to repositories</Button>
-    <Panel title={selected.name}>
-      <Typography variant="body2" color="text.secondary">GitHub repository · {selected.connections.length} permitted project {selected.connections.length === 1 ? 'mapping' : 'mappings'}</Typography>
+  const admin = can(actor, 'integration.manage') && actor.roles.includes('ADMIN');
+  if (selected) return <Stack spacing={2.5}>
+    <Button component={Link} to="/repositories" startIcon={<ArrowBackRoundedIcon />} sx={{ alignSelf: 'flex-start' }}>All repositories</Button>
+    <div className="sprint-hero">
+      <Stack direction="row" gap={2} alignItems="center">
+        <span className="row-icon" style={{ ...tone('indigo'), width: 48, height: 48 }}><AccountTreeOutlinedIcon /></span>
+        <div><h2 className="breakable">{selected.name}</h2>
+          <Typography variant="body2" color="text.secondary">GitHub repository · {selected.connections.length} permitted project {selected.connections.length === 1 ? 'mapping' : 'mappings'}</Typography></div>
+      </Stack>
       <Freshness value={selected.lastSuccessAt} polling={selected.connections.some(connection => connection.poll_enabled)} />
-    </Panel>
-    <Panel title="Project mappings">
-      {selected.connections.map(connection => <div className="data-row" key={connection.id}>
-        <Stack><Typography>{projectName(connection.project_id)}</Typography><Typography variant="body2" color="text.secondary">Connection {connection.id}</Typography></Stack>
+    </div>
+    <Panel title="Project mappings" subtitle="Projects that receive data from this repository" icon={FolderOutlinedIcon} badge={selected.connections.length}>
+      <div className="list">{selected.connections.map(connection => <div className="list-row" key={connection.id}>
+        <span className="row-icon"><FolderOutlinedIcon /></span>
+        <div className="grow"><div className="title">{projectName(connection.project_id)}</div><div className="sub">Connection {connection.id}</div></div>
         <Status value={connection.state} />
-      </div>)}
+      </div>)}</div>
     </Panel>
-    {can(actor, 'integration.manage') && actor.roles.includes('ADMIN') && <Button component={Link} to="/github" variant="outlined" sx={{ alignSelf: 'flex-start' }}>Manage GitHub connections</Button>}
+    {admin && <Button component={Link} to="/github" variant="outlined" startIcon={<SettingsOutlinedIcon />} sx={{ alignSelf: 'flex-start' }}>Manage GitHub connections</Button>}
     <Alert severity="info">Issue, pull request, commit and CI views will appear when the API supplies authorized repository records.</Alert>
   </Stack>;
 
-  return <Stack spacing={2}>
-    <Typography variant="body2" color="text.secondary">Repositories connected to projects you can access. Each repository appears once across its permitted project mappings.</Typography>
-    {!repositories.length ? <Alert severity="info">{actor.roles.includes('ADMIN') ? 'No GitHub repositories are connected yet. Select a project and open GitHub settings to connect one.' : 'No repositories are available to your account.'}</Alert>
-      : <Panel title={`${repositories.length} ${repositories.length === 1 ? 'repository' : 'repositories'}`}>
-        <div className="table-scroll"><table className="workspace-table repository-table"><thead><tr><th scope="col">Repository</th><th scope="col">Permitted projects</th><th scope="col">Connection</th><th scope="col">Freshness</th></tr></thead><tbody>
-          {repositories.map(repository => <tr key={repository.key}>
-            <td><Button component={Link} to={`/repositories/${encodeURIComponent(repository.key)}`}>{repository.name}</Button></td>
-            <td>{[...new Set(repository.connections.map(connection => projectName(connection.project_id)))].join(', ')}</td>
-            <td><Status value={repository.connections.some(connection => connection.state === 'active') ? 'active' : repository.connections[0].state} /></td>
-            <td><Freshness value={repository.lastSuccessAt} polling={repository.connections.some(connection => connection.poll_enabled)} /></td>
-          </tr>)}
-        </tbody></table></div>
-      </Panel>}
-    {can(actor, 'integration.manage') && actor.roles.includes('ADMIN') && <Button component={Link} to="/github" variant="outlined" sx={{ alignSelf: 'flex-start' }}>Manage GitHub connections</Button>}
+  return <Stack spacing={2.5}>
+    <Stack direction="row" justifyContent="space-between" alignItems="center" gap={2} flexWrap="wrap">
+      <Typography variant="body2" color="text.secondary">{repositories.length} {repositories.length === 1 ? 'repository' : 'repositories'} · each appears once across its project mappings</Typography>
+      {admin && <Button component={Link} to="/github" variant="outlined" startIcon={<SettingsOutlinedIcon />}>Manage GitHub connections</Button>}
+    </Stack>
+    {!repositories.length ? <EmptyState icon={AccountTreeOutlinedIcon} title="No repositories yet">{actor.roles.includes('ADMIN') ? 'Select a project and open GitHub settings to connect one.' : 'No repositories are available to your account.'}</EmptyState>
+      : <div className="card-grid">{repositories.map(repository => {
+        const projectsFor = [...new Set(repository.connections.map(connection => projectName(connection.project_id)))];
+        return <Link className="entity-card" key={repository.key} to={`/repositories/${encodeURIComponent(repository.key)}`}>
+          <div className="head"><span className="row-icon"><AccountTreeOutlinedIcon /></span><span className="name">{repository.name}</span></div>
+          <Stack direction="row" gap={0.75} flexWrap="wrap">{projectsFor.map(name => <span className="pill" key={name}><FolderOutlinedIcon />{name}</span>)}</Stack>
+          <div className="foot"><Freshness value={repository.lastSuccessAt} polling={repository.connections.some(connection => connection.poll_enabled)} />
+            <Status value={repository.connections.some(connection => connection.state === 'active') ? 'active' : repository.connections[0].state} /></div>
+        </Link>;
+      })}</div>}
   </Stack>;
 }

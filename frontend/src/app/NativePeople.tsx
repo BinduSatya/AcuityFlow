@@ -1,8 +1,16 @@
-import { Alert, Button, Checkbox, FormControlLabel, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Button, Checkbox, FormControlLabel, InputAdornment, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { write } from '../api/client';
-import { type Actor, type Membership, type Project, type Unit, type User, can, Feedback, Panel, Status, useChange, useList, useRecord } from './native';
+import { type Actor, type Membership, type Project, type Unit, type User, Avatar, can, EmptyState, Feedback, Panel, Status, useChange, useList, useRecord } from './native';
+import AccountTreeOutlinedIcon from '@mui/icons-material/AccountTreeOutlined';
+import AdminPanelSettingsOutlinedIcon from '@mui/icons-material/AdminPanelSettingsOutlined';
+import BadgeOutlinedIcon from '@mui/icons-material/BadgeOutlined';
+import CreateNewFolderOutlinedIcon from '@mui/icons-material/CreateNewFolderOutlined';
+import GroupsOutlinedIcon from '@mui/icons-material/GroupsOutlined';
+import PersonAddAltOutlinedIcon from '@mui/icons-material/PersonAddAltOutlined';
+import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
+import SwapHorizRoundedIcon from '@mui/icons-material/SwapHorizRounded';
 
 type CredentialDelivery = 'LOCAL_ONLY' | 'EMAIL_SENT' | 'EMAIL_FAILED';
 
@@ -39,6 +47,7 @@ function AdminPeople({ actor, users, units }: { actor: Actor; users: User[]; uni
   const departments = units.filter(unit => unit.kind === 'department');
   const role = roles.data?.find(row => row.code === editRole);
   const [accountId, setAccountId] = useState('');
+  const [query, setQuery] = useState('');
   const account = users.find(user => user.userId === accountId);
 
   function clearCredential() { setCredential(null); }
@@ -51,7 +60,7 @@ function AdminPeople({ actor, users, units }: { actor: Actor; users: User[]; uni
       {credential.delivery === 'EMAIL_FAILED' && 'The email could not be sent. '}
       Share this one-time token privately. <code className="breakable">{credential.token}</code>
     </Alert>}
-    <Panel title="Invite a person">
+    <Panel title="Invite a person" subtitle="Send an invitation with a starting role" icon={PersonAddAltOutlinedIcon} collapsible defaultOpen={false}>
       {can(actor, 'rbac.manage') && <Stack component="form" spacing={2} onSubmit={event => {
         const data = fields(event);
         clearCredential();
@@ -74,10 +83,14 @@ function AdminPeople({ actor, users, units }: { actor: Actor; users: User[]; uni
         <Button type="submit" variant="contained" sx={{ alignSelf: 'flex-start' }} disabled={change.isPending}>Create invitation</Button>
       </Stack>}
     </Panel>
-    <Panel title="Directory">
-      {!users.length && <Typography color="text.secondary">No people to display.</Typography>}
-      {users.map(user => <div className="data-row" key={user.userId}><div><Typography variant="subtitle2">{user.name}</Typography><Typography variant="body2">{user.employeeNo}{user.email && ` · ${user.email}`}</Typography></div><Status value={user.status} /></div>)}
-      {!!users.length && <Stack component="form" direction={{ xs: 'column', lg: 'row' }} spacing={2} alignItems={{ lg: 'center' }} onSubmit={event => {
+    <Panel title="People directory" subtitle="Everyone with an account" icon={BadgeOutlinedIcon} badge={users.length} collapsible defaultOpen={false}>
+      {users.length > 6 && <TextField size="small" placeholder="Search by name, number or email" value={query} onChange={event => setQuery(event.target.value)}
+        slotProps={{ input: { startAdornment: <InputAdornment position="start"><SearchRoundedIcon fontSize="small" /></InputAdornment> }, htmlInput: { 'aria-label': 'Search people' } }} />}
+      {!users.length && <EmptyState title="No people to display" />}
+      <div className="list" style={{ maxHeight: 420, overflowY: 'auto' }}>{users.filter(user => `${user.name} ${user.employeeNo} ${user.email || ''}`.toLowerCase().includes(query.toLowerCase())).map(user => <div className="list-row" key={user.userId}>
+        <Avatar name={user.name} small /><div className="grow"><div className="title">{user.name}</div><div className="sub">{user.employeeNo}{user.email && ` · ${user.email}`}</div></div><Status value={user.status} />
+      </div>)}</div>
+      {!!users.length && <details className="disclosure"><summary>Account actions — reset password or disable an account</summary><div style={{ padding: '4px 16px 16px' }}><Stack component="form" direction={{ xs: 'column', lg: 'row' }} spacing={2} alignItems={{ lg: 'center' }} onSubmit={event => {
         const submitter = (event.nativeEvent as SubmitEvent).submitter;
         const data = fields(event);
         if (!account) return;
@@ -100,12 +113,12 @@ function AdminPeople({ actor, users, units }: { actor: Actor; users: User[]; uni
         </TextField>
         <TextField label="Reason" name="reason" required />
         {account?.status === 'active' && <Button type="submit" data-action="reset" disabled={change.isPending}>Issue reset token</Button>}
-        {account && ['active', 'inactive'].includes(account.status) && account.userId !== actor.userId && <Button type="submit" data-action="status" disabled={change.isPending}>{account.status === 'inactive' ? 'Reactivate account' : 'Disable account'}</Button>}
-      </Stack>}
+        {account && ['active', 'inactive'].includes(account.status) && account.userId !== actor.userId && <Button type="submit" data-action="status" color={account.status === 'inactive' ? 'primary' : 'warning'} disabled={change.isPending}>{account.status === 'inactive' ? 'Reactivate account' : 'Disable account'}</Button>}
+      </Stack></div></details>}
     </Panel>
-    <Panel title="Organizational units">
-      {units.map(unit => <div className="data-row" key={unit.id}><Typography>{unit.name} · {unit.code}</Typography><Status value={unit.kind} /></div>)}
-      <Stack component="form" direction={{ xs: 'column', lg: 'row' }} spacing={2} onSubmit={event => {
+    <Panel title="Organizational units" subtitle="Departments, teams and designations" icon={AccountTreeOutlinedIcon} badge={units.length} collapsible defaultOpen={false}>
+      <div className="list">{units.map(unit => <div className="list-row" key={unit.id}><span className="row-icon"><AccountTreeOutlinedIcon /></span><div className="grow"><div className="title">{unit.name}</div><div className="sub">{unit.code}</div></div><Status value={unit.kind} /></div>)}</div>
+      <details className="disclosure"><summary>Create a unit</summary><div style={{ padding: '4px 16px 16px' }}><Stack component="form" direction={{ xs: 'column', lg: 'row' }} spacing={2} onSubmit={event => {
         const data = fields(event);
         change.mutate(() => write('/org-units', 'POST', { kind: unitKind, code: formText(data, 'code'), name: formText(data, 'name'), parent_id: formText(data, 'parent_id') || null }));
       }}>
@@ -117,8 +130,8 @@ function AdminPeople({ actor, users, units }: { actor: Actor; users: User[]; uni
           <MenuItem value="">Select a department</MenuItem>{departments.map(unit => <MenuItem key={unit.id} value={unit.id}>{unit.name}</MenuItem>)}
         </TextField>}
         <Button type="submit" variant="contained" disabled={change.isPending}>Create unit</Button>
-      </Stack>
-      {!!departments.length && !!active.length && <Stack component="form" direction={{ xs: 'column', lg: 'row' }} spacing={2} onSubmit={event => {
+      </Stack></div></details>
+      {!!departments.length && !!active.length && <details className="disclosure"><summary>Assign or transfer a department</summary><div style={{ padding: '4px 16px 16px' }}><Stack component="form" direction={{ xs: 'column', lg: 'row' }} spacing={2} onSubmit={event => {
         const transfer = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('data-action') === 'transfer';
         const data = fields(event);
         change.mutate(() => write(transfer ? '/memberships/department-transfer' : '/memberships/department', 'POST', {
@@ -131,9 +144,9 @@ function AdminPeople({ actor, users, units }: { actor: Actor; users: User[]; uni
         </TextField>
         <Button type="submit" data-action="assign" disabled={change.isPending}>Assign department</Button>
         <Button type="submit" data-action="transfer" disabled={change.isPending}>Transfer department</Button>
-      </Stack>}
+      </Stack></div></details>}
     </Panel>
-    {departments.length > 0 && active.length > 0 && <Panel title="Create a project">
+    {departments.length > 0 && active.length > 0 && <Panel title="Create a project" subtitle="Set up a new project with a responsible manager" icon={CreateNewFolderOutlinedIcon} collapsible defaultOpen={false}>
       <Stack component="form" spacing={2} onSubmit={event => {
         const data = fields(event);
         change.mutate(() => write('/projects', 'POST', Object.fromEntries(data.entries())));
@@ -151,7 +164,7 @@ function AdminPeople({ actor, users, units }: { actor: Actor; users: User[]; uni
         </Stack>
       </Stack>
     </Panel>}
-    {can(actor, 'rbac.manage') && <Panel title="Roles and permissions">
+    {can(actor, 'rbac.manage') && <Panel title="Roles and permissions" subtitle="Create roles, edit their permissions and grant them to people" icon={AdminPanelSettingsOutlinedIcon} collapsible defaultOpen={false}>
       <Stack component="form" direction={{ xs: 'column', lg: 'row' }} spacing={2} onSubmit={event => {
         const data = fields(event);
         change.mutate(() => write('/roles', 'POST', Object.fromEntries(data.entries())));
@@ -223,14 +236,16 @@ function Handovers({ actor, project, users, units, members, manages }: { actor: 
   const change = useChange();
   const chosen = records.data?.find(row => row.id === opened);
 
-  return <Panel title="Handovers">
+  return <Panel title="Handovers" subtitle="Hand a project or department over to a new lead" icon={SwapHorizRoundedIcon} badge={records.data?.length} collapsible defaultOpen={!!records.data?.some(row => ['pending','requested'].includes(row.state))}>
     {change.error && <Alert severity="error">{change.error.message}</Alert>}
     <Feedback error={records.error} loading={records.isPending}>
-      {!records.data?.length && <Typography color="text.secondary">No handovers are available.</Typography>}
-      {records.data?.map(row => <div className="data-row" key={row.id}><Button onClick={() => setOpened(row.id)}>{row.reason}</Button><Status value={row.state} /></div>)}
+      {!records.data?.length && <EmptyState icon={SwapHorizRoundedIcon} title="No handovers yet" />}
+      <div className="list">{records.data?.map(row => <button type="button" className={`list-row${row.id === opened ? ' selected' : ''}`} key={row.id} onClick={() => setOpened(row.id)} aria-pressed={row.id === opened}>
+        <span className="row-icon"><SwapHorizRoundedIcon /></span><span className="grow"><div className="title">{row.reason}</div><div className="sub">{row.is_emergency ? 'Emergency handover' : 'Handover'}</div></span><Status value={row.state} />
+      </button>)}</div>
       {chosen && <HandoverDetails key={chosen.id} handover={chosen} actor={actor} onUpdated={() => { void records.refetch(); }} />}
     </Feedback>
-    {(manages || (can(actor, 'org.manage') && units.length > 0)) && <Stack component="form" spacing={2} onSubmit={event => {
+    {(manages || (can(actor, 'org.manage') && units.length > 0)) && <details className="disclosure"><summary>Start a handover</summary><div style={{ padding: '4px 16px 16px' }}><Stack component="form" spacing={2} onSubmit={event => {
       const data = fields(event);
       change.mutate(() => write(emergency ? '/handovers/emergency' : '/handovers', 'POST', {
         incoming_id: formText(data, 'incoming_id'), reason: formText(data, 'reason'),
@@ -252,7 +267,7 @@ function Handovers({ actor, project, users, units, members, manages }: { actor: 
       </Stack>
       {can(actor, 'handover.emergency') && <FormControlLabel label="Emergency handover" control={<Checkbox checked={emergency} onChange={event => setEmergency(event.target.checked)} />} />}
       <Button type="submit" variant="contained" sx={{ alignSelf: 'flex-start' }} disabled={change.isPending || (scope === 'project' && !project)}>{emergency ? 'Complete emergency handover' : 'Request handover'}</Button>
-    </Stack>}
+    </Stack></div></details>}
   </Panel>;
 }
 
@@ -262,23 +277,28 @@ export default function NativePeople({ actor, project, members, manages }: { act
   const units = useList<Unit>('/org-units', admin);
   const change = useChange();
   const accounts = users.data || [];
-  return <Stack spacing={2}>
-    {admin && <Feedback error={users.error || units.error} loading={users.isPending || units.isPending}>
-      <AdminPeople actor={actor} users={accounts} units={units.data || []} />
-    </Feedback>}
-    {project && <Panel title={`${project.name} members`}>
+  return <Stack spacing={3}>
+    {project && <Panel title={`${project.name} members`} subtitle="People who can work in this project" icon={GroupsOutlinedIcon} badge={members.length}>
       {change.error && <Alert severity="error">{change.error.message}</Alert>}
-      {!members.length && <Typography color="text.secondary">No members to display.</Typography>}
-      {members.map(member => <div className="data-row" key={member.id}><Typography>{member.display_name}</Typography><Status value={member.role} /></div>)}
-      {manages && <Stack component="form" direction={{ xs: 'column', sm: 'row' }} spacing={2} onSubmit={event => {
+      {!members.length && <EmptyState icon={GroupsOutlinedIcon} title="No members yet" />}
+      <div className="card-grid" style={{ gridTemplateColumns: 'repeat(auto-fill,minmax(220px,1fr))', gap: 10 }}>{members.map(member => <div className="list-row" key={member.id}>
+        <Avatar name={member.display_name} small /><div className="grow"><div className="title">{member.display_name}</div><div className="sub">Since {member.valid_from.slice(0, 10)}</div></div><Status value={member.role} />
+      </div>)}</div>
+      {manages && <Stack component="form" direction={{ xs: 'column', sm: 'row' }} spacing={1.5} onSubmit={event => {
         const data = fields(event);
         change.mutate(() => write(`/projects/${project.id}/memberships`, 'POST', { user_id: formText(data, 'user_id') }));
       }}>
-        {admin ? <UserSelect name="user_id" label="Person" users={accounts.filter(user => user.status === 'active' && !members.some(member => member.user_id === user.userId))} />
-          : <TextField required name="user_id" label="User ID" />}
-        <Button type="submit" variant="contained" disabled={change.isPending}>Add member</Button>
+        {admin ? <UserSelect name="user_id" label="Add a person" users={accounts.filter(user => user.status === 'active' && !members.some(member => member.user_id === user.userId))} />
+          : <TextField required size="small" name="user_id" label="User ID" />}
+        <Button type="submit" variant="contained" startIcon={<PersonAddAltOutlinedIcon />} disabled={change.isPending}>Add member</Button>
       </Stack>}
     </Panel>}
     <Handovers actor={actor} project={project} users={accounts} units={units.data || []} members={members} manages={manages} />
+    {admin && <>
+      <div><div className="eyebrow">Administration</div><Typography variant="body2" color="text.secondary">Organization-wide settings. Open a section to make changes.</Typography></div>
+      <Feedback error={users.error || units.error} loading={users.isPending || units.isPending}>
+        <AdminPeople actor={actor} users={accounts} units={units.data || []} />
+      </Feedback>
+    </>}
   </Stack>;
 }

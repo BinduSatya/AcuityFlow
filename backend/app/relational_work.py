@@ -54,6 +54,24 @@ class SprintCreate(BaseModel):
     start_date: date
     end_date: date
     goal: str | None = Field(default=None, max_length=2000)
+    working_days: float | None = Field(default=None, ge=0, le=367)
+    holidays: float | None = Field(default=None, ge=0, le=367)
+    activity_days: dict[
+        Literal["others", "estimation", "release", "pr", "training"],
+        Annotated[float, Field(ge=0, le=367)],
+    ] = Field(default_factory=dict)
+
+
+def sprint_rules(payload):
+    """Sprint header values; working days and holidays default to the project calendar."""
+    if (
+        payload.working_days is not None
+        and payload.working_days - (payload.holidays or 0) - sum(payload.activity_days.values()) < 0
+    ):
+        raise HTTPException(422, "Holidays and planned activities exceed the working days")
+    return payload.model_dump(
+        include={"goal", "working_days", "holidays", "activity_days"}, exclude_none=True
+    ) | {"goal": payload.goal}
 
 
 class SprintTransition(BaseModel):
@@ -137,6 +155,7 @@ class WorkEntryCreate(BaseModel):
     attendance: Literal["present", "remote", "absent"] | None = None
     allocation_kind: Literal["meeting", "training", "other"] | None = None
     employee_id: UUID | None = None
+    leave_kind: Literal["planned", "unplanned"] | None = None
 
 
 class RetroAction(BaseModel):
@@ -438,7 +457,7 @@ def create_sprint(project_id: UUID, payload: SprintCreate, request: Request):
                 payload.name,
                 payload.start_date,
                 payload.end_date,
-                Jsonb({"goal": payload.goal}),
+                Jsonb(sprint_rules(payload)),
             ),
         )
         audit(conn, actor, "sprint", "created", sprint)
@@ -510,7 +529,8 @@ def capture_sprint_snapshot(conn, sprint):
         (project["timezone"],),
     )["day"]
     lock_snapshot(conn, sprint["id"], business_date)
-    details["capacity_minutes"] = capacity_after_approved_leave(conn, sprint)
+    if "sheet" not in details:
+        details["capacity_minutes"] = capacity_after_approved_leave(conn, sprint)
     prior = row(
         conn,
         """SELECT revision FROM work.sprint_snapshots
@@ -965,6 +985,7 @@ def create_work_entry(payload: WorkEntryCreate, request: Request):
                 "blockers",
                 "attendance",
                 "allocation_kind",
+                "leave_kind",
             },
         )
         entry = row(
@@ -1317,7 +1338,7 @@ def list_sprint_snapshots(
             row(conn, "SELECT project_id FROM work.sprints WHERE id=%s", (sprint_id,)), "Sprint"
         )
         project_scope(conn, actor, sprint["project_id"])
-        from .relational_sprint_operations import public_snapshot
+        from .relational_sprint_operations import manages_project, public_snapshot, visible_tickets
 
         snapshots = rows(
             conn,
@@ -1326,7 +1347,24 @@ def list_sprint_snapshots(
             (sprint_id, limit, offset),
         )
 
-        return [public_snapshot(v) for v in snapshots]
+        if manages_project(conn,actor,sprint["project_id"]):
+            return [public_snapshot(v) for v in snapshots]
+        personal = []
+        for snapshot in snapshots:
+            if "items" not in snapshot["metrics"]:
+                continue
+            items = [v for v in visible_tickets(snapshot["metrics"]["items"],actor,False) if v["included"]]
+            own = next((v for v in snapshot["metrics"].get("capacity",[])
+                        if str(v["user_id"]) == str(actor.user_id)),{})
+            personal.append(snapshot | {
+                "completed_count":sum(v["status"]=="done" for v in items),
+                "remaining_minutes":sum(v.get("remaining_minutes") or 0 for v in items
+                                        if v["status"] not in {"done","cancelled"}),
+                "logged_minutes":sum(v.get("actual_minutes") or 0 for v in items),
+                "capacity_minutes":own.get("available_minutes"),
+                "metrics":{"item_count":len(items)},
+            })
+        return personal
 
     return secured(request, "work.read", load)
 
@@ -1383,7 +1421,7 @@ def get_retro(sprint_id: UUID, request: Request):
             row(conn, "SELECT project_id FROM work.sprints WHERE id=%s", (sprint_id,)), "Sprint"
         )
         project_scope(conn, actor, sprint["project_id"])
-        from .relational_team_operations import action_rows
+        from .relational_team_operations import action_rows, retro_fields
 
         retro = required(
             row(conn, "SELECT * FROM work.retrospectives WHERE sprint_id=%s", (sprint_id,)),
@@ -1405,9 +1443,11 @@ def get_retro(sprint_id: UUID, request: Request):
         )
         return {
             **retro,
+            "fields": retro_fields(retro),
             "entries": [
                 entry | {"author_name": names.get(entry.get("author_id"))}
                 for entry in retro["entries"]
+                if entry["kind"] != "field_configuration"
             ],
             "work_items": action_rows(conn, "i.retro_id=%s", (retro["id"],)),
         }
