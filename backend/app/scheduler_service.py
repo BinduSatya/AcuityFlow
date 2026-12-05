@@ -5,7 +5,9 @@ from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 
+from .config import Settings
 from .jobs_service import run_job
+from .legacy_daily_delivery import deliver_daily_emails
 from .services import active_project_grant, find
 from .sprint_snapshots_service import capture_snapshot
 
@@ -56,7 +58,13 @@ def _working_day(tables: dict, project: dict, local_date: date) -> bool:
     )
 
 
-def run_due(store, business_now: datetime, organisation_id: str | None = None) -> dict:
+def run_due(
+    store,
+    business_now: datetime,
+    organisation_id: str | None = None,
+    *,
+    settings: Settings | None = None,
+) -> dict:
     tables = store.snapshot()["tables"]
     policies = sorted(
         (
@@ -86,7 +94,13 @@ def run_due(store, business_now: datetime, organisation_id: str | None = None) -
             continue
         try:
             result = run_job(
-                store, actor, project["id"], policy["event_type"], project_date, business_now
+                store,
+                actor,
+                project["id"],
+                policy["event_type"],
+                project_date,
+                business_now,
+                settings=settings,
             )
             executed.append({"projectId": project["id"], "type": policy["event_type"], **result})
             if policy["event_type"] == "DAILY_CHECKIN":
@@ -101,4 +115,6 @@ def run_due(store, business_now: datetime, organisation_id: str | None = None) -
                     "reason": str(exc.detail),
                 }
             )
+    if settings:
+        deliver_daily_emails(store, settings, organisation_id)
     return {"executed": executed, "skipped": skipped}

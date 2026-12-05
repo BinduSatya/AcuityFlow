@@ -1,4 +1,4 @@
-"""Keep local tests from writing to a configured shared S3 runtime."""
+"""Keep local tests isolated from configured external services."""
 
 import os
 
@@ -9,3 +9,4 @@ os.environ["GITHUB_PRIVATE_KEY"] = ""
 os.environ["GITHUB_PRIVATE_KEY_PATH"] = ""
 os.environ["GITHUB_INSTALLATION_ID"] = ""
 os.environ["GITHUB_ORG"] = ""
+os.environ["GOOGLE_APP_PASSWORD"] = ""

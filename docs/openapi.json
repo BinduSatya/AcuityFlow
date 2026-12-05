@@ -10786,6 +10786,63 @@
         "title": "IssuedInvitation",
         "type": "object"
       },
+      "IssuedVerification": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "employeeId": {
+            "title": "Employeeid",
+            "type": "string"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "ADMIN",
+              "MANAGER",
+              "CONTRIBUTOR"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "title": "Expiresat",
+            "type": "string"
+          },
+          "demoToken": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Demotoken"
+          },
+          "delivery": {
+            "title": "Delivery",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "employeeId",
+          "email",
+          "role",
+          "expiresAt",
+          "demoToken",
+          "delivery"
+        ],
+        "title": "IssuedVerification",
+        "type": "object"
+      },
       "JobRecord": {
         "additionalProperties": true,
         "properties": {
@@ -12422,7 +12479,7 @@
             "type": "string"
           },
           "verification": {
-            "$ref": "#/components/schemas/IssuedInvitation"
+            "$ref": "#/components/schemas/IssuedVerification"
           }
         },
         "required": [

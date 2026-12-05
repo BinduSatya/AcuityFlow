@@ -1,6 +1,6 @@
 # AcuityFlow backend prototype
 
-> **Current status (4 December 2026):** The backend and live workspace support local signup/verification, atomic bulk invitations, password reset, organisation switching, manual project and sprint planning/reopening, ticket assignments/comments/dependencies, explicit remaining effort, leave cancellation, versioned capacity and burndown snapshots, local scheduled check-in/report jobs, deterministic scoped chat with confirmed manual ticket actions, evidence, retrospectives, review template/cycle creation, reviewer exception resolution, scoring, approval/publication, submitted form returns, versioned result corrections, private individual/cycle PDF/DOCX/XLSX exports and image attachments, expired credential/export cleanup, and GitHub issue sync, signed webhooks and optional verified issue writes. Run `python -m pytest -q`, `python -m ruff check .`, and `python -m ruff format --check .` in `backend`; run `npm.cmd test` and `npm.cmd run build` in `frontend`. The full requested backend remains incomplete; see `docs/backend-progress.md`. Signup verification and password reset tokens are shown locally in this development-only demo; they are not emailed.
+> **Current status (4 December 2026):** The backend and live workspace support local signup/verification, atomic bulk invitations, password reset, organisation switching, manual project and sprint planning/reopening, ticket assignments/comments/dependencies, explicit remaining effort, leave cancellation, versioned capacity and burndown snapshots, local scheduled check-in/report jobs, deterministic scoped chat with confirmed manual ticket actions, evidence, retrospectives, review template/cycle creation, reviewer exception resolution, scoring, approval/publication, submitted form returns, versioned result corrections, private individual/cycle PDF/DOCX/XLSX exports and image attachments, expired credential/export cleanup, and GitHub issue sync, signed webhooks and optional verified issue writes. Run `python -m pytest -q`, `python -m ruff check .`, and `python -m ruff format --check .` in `backend`; run `npm.cmd test` and `npm.cmd run build` in `frontend`. The full requested backend remains incomplete; see `docs/backend-progress.md`. The local demo returns development tokens when Google Workspace email is disabled.
 
 The demo reads the immutable supplied seed on first startup. A local launch writes a separate JSON runtime file. Docker Compose uses PostgreSQL. Simulated writes enter an outbox and become visible after an authorised manager runs local sync. The GitHub adapter contacts GitHub when explicitly configured and invoked.
 
@@ -32,6 +32,17 @@ docker compose run --rm --no-deps migrate python -m scripts.bootstrap_admin \
   --name "Company Admin" --operator "Deploy operator"
 ```
 
+### Google Workspace email
+
+Set `GOOGLE_APP_PASSWORD` in the deployment environment to enable Gmail SMTP over STARTTLS on port 587. The default `GOOGLE_MAIL_SENDER` is `rishendra.tiruveedhula@bizacuity.com`. If you override it, use the Google Workspace mailbox that issued the app password. Google requires 2-Step Verification and must allow app passwords for the account. Keep the secret in the environment or a deployment secret store. [Google App Passwords](https://support.google.com/accounts/answer/185833)
+
+Docker Compose passes these settings to both the API and the worker. Set `FRONTEND_ORIGIN` to the public AcuityFlow URL so recipients can open the email links. Start the worker and apply all migrations before enabling mail. Leave `GOOGLE_APP_PASSWORD` empty for local mode without SMTP.
+
+- The API sends invitation, verification and password reset emails for the corresponding identity flows. Native invitation and reset emails open the matching sign-in form. Legacy verification and reset emails describe the API workflow.
+- The worker sends check-in reminders, recipient-scoped daily reports, and separate incomplete-ticket lists for assignees. Native projects with an enabled check-in policy are eligible for daily reports at 19:00 project-local time.
+- The worker sends review assignments and publication notices. Ticket assignments, sprint deadline reminders and pending manager feedback use email when Google Chat is unavailable or delivery fails.
+- Native notification emails use the PostgreSQL job queue for deduplication, retries and failed-delivery state. A timeout after Gmail accepts an email can still result in a duplicate on retry.
+
 ### Google Chat notifications
 
 Use the public HTTPS hostname that routes to the FastAPI service. In Google Cloud Console under Google Chat API → Configuration → Triggers, select **Use a common HTTP endpoint URL for all triggers** and enter:
@@ -51,7 +62,7 @@ The worker sends one DM per new ticket assignment. It also reminds the current a
 
 Log in at `POST /api/v2/auth/login`. On native writes, send the `af_native_csrf` cookie value in `X-CSRF-Token`. An Admin creates a department, invites a Manager, assigns the Manager to the department, and creates a project with that Manager as the initial responsible person. The invitation response contains the one-time token for the operator to share privately. Restricted routes recheck the current role grant, capability, and resource scope.
 
-Create a project check-in policy through `PUT /api/v2/projects/{project_id}/checkin-policy`. Use `{"revision":0,"enabled":true,"local_time":"17:00"}` for its first revision. The worker creates deduplicated in-app reminders after the project-local cutoff. Members can read and mark their own notifications through `/api/v2/notifications`.
+Create a project check-in policy through `PUT /api/v2/projects/{project_id}/checkin-policy`. Use `{"revision":0,"enabled":true,"local_time":"18:00"}` for its first revision. The worker creates deduplicated in-app reminders after the project-local cutoff. Members can read and mark their own notifications through `/api/v2/notifications`.
 
 The scoped sprint dashboard at `/api/v2/sprints/{sprint_id}/dashboard/{view}` provides overview, burndown, ticket, capacity, category, and reviewer views.
 
@@ -227,5 +238,5 @@ ruff check .
 
 Runtime data under `data/runtime` is gitignored. To reset, stop the server and run `python -m scripts.reset_demo --confirm RESET_DEMO`. The script backs up `state.json`, then bootstraps a fresh runtime from the immutable seed. This discards local demo mutations in active state; generated attachments and exports remain on disk for manual review and cleanup.
 
-See [backend progress](../docs/backend-progress.md) for implemented and missing requirements. The default fixture runs locally. A write-enabled GitHub connection can create and update sandbox issues using verified employee permissions. AI and notification delivery remain local.
+See [backend progress](../docs/backend-progress.md) for implemented and missing requirements. The default fixture runs locally. A write-enabled GitHub connection can create and update sandbox issues using verified employee permissions. AI runs locally. Google Workspace email and Google Chat delivery depend on deployment configuration.
 

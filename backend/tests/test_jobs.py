@@ -167,3 +167,50 @@ def test_late_checkin_creates_report_revision(tmp_path):
         reports = http.get("/api/v1/reports?project_id=proj-gh").json()
         assert [report["version"] for report in reports] == [1, 2]
         assert reports[-1]["facts"]["checkinState"] == "SUBMITTED"
+
+
+def test_daily_job_emails_send_once_and_use_recipient_scope(tmp_path, monkeypatch):
+    settings = Settings(
+        seed_file=SEED,
+        runtime_file=tmp_path / "state.json",
+        demo_password="synthetic-password-123",
+        clock_mode="fixed",
+        google_app_password="mocked-password",
+    )
+    sent = []
+    monkeypatch.setattr(
+        "app.legacy_daily_delivery.send_mail", lambda settings, **mail: sent.append(mail)
+    )
+
+    with TestClient(create_app(settings)) as http:
+        headers = authenticate(http, "daniel@example.test")
+        base = {"project_id": "proj-manual"}
+        for title in ["Private assigned ticket", "Unassigned ticket"]:
+            created = http.post("/api/v1/tickets", headers=headers, json={**base, "title": title})
+            assert created.status_code == 201, created.text
+            if title == "Private assigned ticket":
+                assigned = http.put(
+                    f"/api/v1/tickets/{created.json()['id']}/assignees",
+                    headers=headers,
+                    json={"version": 1, "employee_ids": ["emp-m1"]},
+                )
+                assert assigned.status_code == 200, assigned.text
+        for kind in ["DAILY_CHECKIN", "DAILY_REPORT"]:
+            payload = {**base, "job_type": kind, "local_date": "2026-12-03"}
+            result = http.post("/api/v1/jobs/run-now", headers=headers, json=payload)
+            assert result.status_code == 200, result.text
+            second = http.post("/api/v1/jobs/run-now", headers=headers, json=payload)
+            assert second.json()["deduplicated"] is True
+
+    for_recipient = [item for item in sent if item["recipient"] == "priya@example.test"]
+    assert {item["subject"].split(" · ")[0] for item in for_recipient} == {
+        "Daily check-in",
+        "Daily report",
+        "Your incomplete tickets",
+    }
+    assert len(for_recipient) == 3
+    report = next(item for item in for_recipient if item["subject"].startswith("Daily report"))
+    assert "Your assigned tickets" in report["text_body"]
+    incomplete = next(item for item in for_recipient if "incomplete" in item["subject"])
+    assert "Private assigned ticket" in incomplete["text_body"]
+    assert "Unassigned ticket" not in incomplete["text_body"]

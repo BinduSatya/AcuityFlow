@@ -6,7 +6,10 @@ from zoneinfo import ZoneInfo
 from fastapi import HTTPException
 
 from .analytics import project_dashboard
+from .config import Settings
+from .daily_mail import checkin_email, incomplete_email, report_email
 from .evidence_service import record_evidence
+from .legacy_daily_delivery import record_daily_email
 from .services import active_project_grant, find, require_project
 
 
@@ -93,7 +96,14 @@ def local_notification(
 
 
 def run_job(
-    store, actor: dict, project_id: str, job_type: str, local_date: date, business_now: datetime
+    store,
+    actor: dict,
+    project_id: str,
+    job_type: str,
+    local_date: date,
+    business_now: datetime,
+    *,
+    settings: Settings | None = None,
 ) -> dict:
     if job_type not in {"DAILY_CHECKIN", "DAILY_REPORT"}:
         raise HTTPException(422, "Unsupported job type")
@@ -145,6 +155,7 @@ def run_job(
                 }
             )
         dashboard = project_dashboard(tables, actor, project_id, business_now)
+        origin = settings.frontend_origin.rstrip("/") if settings else ""
         for recipient_id, role in sorted(recipients.items()):
             if job_type == "DAILY_CHECKIN":
                 existing = next(
@@ -186,7 +197,7 @@ def run_job(
                         }
                     )
                     created += 1
-                local_notification(
+                notification_id = local_notification(
                     tables,
                     actor["organisationId"],
                     project_id,
@@ -196,6 +207,15 @@ def run_job(
                     content_id,
                     business_now,
                 )
+                if settings and (existing is None or existing["state"] != "SUBMITTED"):
+                    record_daily_email(
+                        tables,
+                        settings,
+                        notification_id,
+                        actor["organisationId"],
+                        recipient_id,
+                        checkin_email(project["name"], local_date, f"{origin}/#/work-entries"),
+                    )
             else:
                 own = [
                     ticket
@@ -264,7 +284,7 @@ def run_job(
                         "status": "GENERATED_DETERMINISTIC",
                     }
                 )
-                local_notification(
+                notification_id = local_notification(
                     tables,
                     actor["organisationId"],
                     project_id,
@@ -275,6 +295,44 @@ def run_job(
                     business_now,
                     report_version,
                 )
+                if settings:
+                    record_daily_email(
+                        tables,
+                        settings,
+                        notification_id,
+                        actor["organisationId"],
+                        recipient_id,
+                        report_email(
+                            project["name"],
+                            local_date,
+                            f"{origin}/#/my-work",
+                            project_scope=role in {"ADMIN", "MANAGER"},
+                            completed=len(facts["completedTodayIds"]),
+                            open_items=len(facts["openTicketIds"]),
+                            blocked=len(facts["blockedTicketIds"]),
+                            checkin_state=facts["checkinState"].lower(),
+                        ),
+                    )
+                    incomplete_ids = set(facts["openTicketIds"])
+                    private_tickets = [
+                        (item["title"], item["status"].lower(), None)
+                        for item in own
+                        if item["id"] in incomplete_ids
+                    ]
+                    if private_tickets and report_version == 1:
+                        record_daily_email(
+                            tables,
+                            settings,
+                            notification_id,
+                            actor["organisationId"],
+                            recipient_id,
+                            incomplete_email(
+                                project["name"],
+                                local_date,
+                                f"{origin}/#/my-work",
+                                private_tickets,
+                            ),
+                        )
                 created += 1
         run = {
             "id": str(uuid4()),
