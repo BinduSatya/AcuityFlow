@@ -12,8 +12,8 @@ Verified on **5 December 2026**. This describes the hackathon deployment that wa
 | PostgreSQL | PostgreSQL 16.16 with pgvector in the separate `acuityflow-db-1` container; healthy |
 | Backend | `acuityflow-api-1` healthy; `acuityflow-worker-1` running; latest migration observed: `0011_github_outbound` |
 | HTTPS | Caddy 2.11.9; <https://16-176-130-42.sslip.io/ready> returned HTTP 200 |
-| Frontend integration | <https://acuity-flow-hdl3.vercel.app/api/v2/ready> returned Vercel HTTP 404; its API rewrite is not live yet |
-| Automatic deployment | [PR #11](https://github.com/BinduSatya/AcuityFlow/pull/11) is open. The workflow is configured but will not run on `main` until that PR is merged. |
+| Frontend integration | `/api/v2/auth/me` returns the expected unauthenticated HTTP 401 through Vercel and directly on EC2; the rewrite is live. `/api/v2/ready` returns 404 because the readiness route is `/ready`, outside the rewritten prefix. |
+| Automatic deployment | The local workflow restricts EC2 deployment to company repository `main` and `feat/*`, but this change is not yet on either remote `main`; the live IAM role still trusts the personal repository. |
 
 The server had about 2.4 GiB free on its root filesystem and about 229 MiB available memory during verification. There is no swap. These numbers will change as images, logs, and data grow.
 
@@ -76,7 +76,7 @@ PostgreSQL is also reachable from the API and worker containers as Docker hostna
 | Repository `backend/.env` on the original laptop | Source of the backend environment used for this EC2 deployment. Git ignored. |
 | `frontend/.env` on the laptop | Local Vite development settings; it is not the deployed Vercel project's environment. |
 | Vercel project environment | Set `ACUITY_API_ORIGIN=https://16-176-130-42.sslip.io` in the **frontend** Vercel project, then redeploy. |
-| GitHub Actions settings | Repository variable `EC2_HOST`; secrets `EC2_SSH_PRIVATE_KEY` and `EC2_SSH_KNOWN_HOSTS`. The Actions private key is separate from the laptop EC2 key. |
+| GitHub Actions settings | Company repository secret `AWS_DEPLOY_ROLE_ARN` for OIDC. The current ECR and SSM workflow does not use the older SSH deployment secrets. |
 
 Compose is always invoked here with **both** environment files, in this order:
 
@@ -110,7 +110,7 @@ The database is named `acuityflow`. The initial DDL is [`backend/migrations/vers
 - FastAPI OpenAPI UI: <https://16-176-130-42.sslip.io/docs>
 - Frontend: <https://acuity-flow-hdl3.vercel.app>
 
-The backend accepts the exact frontend origin set in `FRONTEND_ORIGIN`. Native browser sign-in sets secure session and CSRF cookies; authenticated writes send the CSRF cookie value in `X-CSRF-Token`. A direct login to the backend HTTPS origin was verified with secure cookies and the Vercel origin. The Vercel rewrite itself still returned 404 during verification, so the browser flow through Vercel remains to be completed. See the frontend [deployment instructions](../frontend/README.md).
+The backend accepts the exact frontend origin set in `FRONTEND_ORIGIN`. Native browser sign-in sets secure session and CSRF cookies; authenticated writes send the CSRF cookie value in `X-CSRF-Token`. The Vercel `/api/v2` rewrite reaches EC2; test it with a real native route such as `/api/v2/auth/me`, which returns 401 without a session. See the frontend [deployment instructions](../frontend/README.md).
 
 Caddy serves `16-176-130-42.sslip.io` with an automatically managed trusted TLS certificate and proxies to `127.0.0.1:8000`. The free `sslip.io` hostname embeds the EC2 public IP. If that IP changes, update the Caddy hostname, GitHub `EC2_HOST` variable, and Vercel `ACUITY_API_ORIGIN`, then reload Caddy and redeploy Vercel.
 
@@ -179,23 +179,9 @@ Test the SSH tunnel, then test the database connection. DBeaver needs the **priv
 
 ## Deploy code updates
 
-The intended automatic path is [`.github/workflows/deploy-backend.yml`](../.github/workflows/deploy-backend.yml). At verification, [PR #11](https://github.com/BinduSatya/AcuityFlow/pull/11) had **not** been merged, so pushes to `main` did not yet run it. After merging:
+The intended automatic path is [`.github/workflows/deploy-backend.yml`](../.github/workflows/deploy-backend.yml). After the corrected workflow and IAM trust policy are applied, a push to `teambizacuity/hackathon-2026-panchatantra` `main` or `feat/*` builds the backend image on a GitHub runner, pushes it to ECR, and sends an SSM command to EC2. The job skips when the same workflow exists in the personal repository. The host script pulls the image digest, applies migrations, starts the API and worker, and checks `/ready`. See [backend image deployment](ecr-backend-deployment.md) for the current flow and required role trust.
 
-1. Every push to `main` (including a merge commit) starts **Deploy backend to EC2** in GitHub Actions; it also supports manual `workflow_dispatch`.
-2. The job checks out that pushed commit, uses the repository's dedicated SSH key and pinned host key, and copies `backend/` plus `compose.yaml` to `/home/ubuntu/acuityflow` with `rsync`.
-3. `rsync --delete` removes backend files deleted from the repository. It excludes the server's `backend/.env`, local runtime data, virtual environments, test caches, tests, and Python bytecode. It does not delete the root `.env` or the Caddy configuration.
-4. [`backend/deploy/deploy-ec2.sh`](../backend/deploy/deploy-ec2.sh) validates Compose, runs `up --build -d --wait`, applies migrations, waits for healthy services, checks `/ready`, and prints container status. It does **not** run `down -v` or delete database volumes.
-
-The GitHub repository is <https://github.com/BinduSatya/AcuityFlow>. The workflow needs the repository variable `EC2_HOST` and secrets `EC2_SSH_PRIVATE_KEY` and `EC2_SSH_KNOWN_HOSTS`; these were configured and checked. The Actions SSH public key is authorized in `/home/ubuntu/.ssh/authorized_keys` on EC2. The private key exists in GitHub Actions secrets, not in the repository. Only code committed to `main` is deployed; local uncommitted work is not copied by GitHub Actions.
-
-To rebuild/restart the **code already present on EC2** manually:
-
-```bash
-cd /home/ubuntu/acuityflow
-bash backend/deploy/deploy-ec2.sh
-```
-
-Running this script alone does not fetch new GitHub commits. After a successful run, check <https://16-176-130-42.sslip.io/ready> and the GitHub Actions run log. The frontend is deployed separately on Vercel; a backend push does not redeploy the frontend. Changing the Vercel environment variable also requires a Vercel redeploy.
+Only code committed to company `main` or `feat/*` is deployed to EC2. The frontend deploys separately when personal repository `main` is pushed to Vercel. A backend push does not redeploy the frontend; changing a Vercel environment variable requires a Vercel redeploy.
 
 ## Data persistence and backups
 
@@ -224,13 +210,13 @@ Copy backups off EC2 and test a restore into a **separate** database before rely
 | `/ready` fails on EC2 | Run Compose `ps -a` and `logs --tail 100 api db migrate`; migration must exit 0 before API starts. |
 | SSM deployment reports an IPC timeout | Check `/var/log/amazon/ssm/amazon-ssm-agent.log` for the command ID, then check `df -h /` and `sudo docker system df`. On 5 December 2026, command `bd5be4ba-9ae2-4032-841b-b4876a680f97` failed because the root filesystem was full and the SSM worker could not write its result. Removing unused Docker build cache and images restored space without touching containers or database volumes. |
 | GitHub `/api/v2/auth/github/start` returns `GitHub credential encryption is not configured` | Confirm `GITHUB_TOKEN_ENCRYPTION_KEY` is a valid Fernet key in EC2 `backend/.env`, confirm `compose.yaml` passes it to the API, then recreate the API container using both environment files. Also pass `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and the `/api/v2/auth/github/callback` URL. Keep the existing encryption key if users have already linked GitHub accounts. |
-| Vercel `/api/v2/ready` returns 404 | Set `ACUITY_API_ORIGIN=https://16-176-130-42.sslip.io` in the **Vercel frontend project** and redeploy; confirm the deployed frontend includes `frontend/vercel.mjs`. |
+| Vercel `/api/v2/ready` returns 404 | Use `/api/v2/auth/me` to test the rewrite; `/ready` is a backend-root route and `/api/v2/ready` does not exist. A 401 from `/api/v2/auth/me` without a session means the request reached the API. |
 | DBeaver tunnel fails | Confirm the EC2 IP, SSH user `ubuntu`, key `acuityflow-ec2-key.pem`, and port 22. The GitHub Actions deploy key is not the DBeaver key. |
 | DBeaver says authentication failed | Use PostgreSQL user `acuity_admin` and `ACUITY_POSTGRES_PASSWORD` from the root `.env`, not `admin@example.test` or `DEMO_PASSWORD`. |
 | New environment value has no effect | Confirm that Compose passes the key to the relevant container, then recreate/restart that service. The host's `backend/.env` is not read directly inside the image. |
 | PostgreSQL role password fails after `.env` edit | The DB initialization script only runs for an empty volume. Update the PostgreSQL role password to match; do not delete the volume just to reinitialize it. |
 | Disk or memory pressure | Run `df -h /`, `free -h`, `sudo docker system df`, and Compose logs. The current instance is small; capacity may need to be increased if builds or DB growth exhaust it. |
-| Workflow cannot SSH after IP change | Update GitHub `EC2_HOST`, the pinned `EC2_SSH_KNOWN_HOSTS` entry, the `sslip.io` hostname in Caddy, and the Vercel API origin. |
+| Backend address changes | Update the `sslip.io` hostname in Caddy and Vercel `ACUITY_API_ORIGIN`; the SSM workflow targets the EC2 instance ID rather than the public IP. |
 
 ## Source files
 

@@ -2,7 +2,7 @@ name: Deploy backend to EC2
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'feat/**']
   workflow_dispatch:
 
 permissions:
@@ -15,7 +15,9 @@ concurrency:
 
 jobs:
   deploy:
-    if: github.repository == 'teambizacuity/hackathon-2026-panchatantra' && github.ref == 'refs/heads/main'
+    if: >-
+      github.repository == 'teambizacuity/hackathon-2026-panchatantra' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/feat/'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:

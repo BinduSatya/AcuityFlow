@@ -12,7 +12,8 @@
       },
       "StringLike": {
         "token.actions.githubusercontent.com:sub": [
-          "repo:teambizacuity@67065621/hackathon-2026-panchatantra@1481958768:ref:refs/heads/main"
+          "repo:teambizacuity@67065621/hackathon-2026-panchatantra@1481958768:ref:refs/heads/main",
+          "repo:teambizacuity@67065621/hackathon-2026-panchatantra@1481958768:ref:refs/heads/feat/*"
         ]
       }
     }
