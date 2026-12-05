@@ -112,8 +112,12 @@ function InboundSync({ connection }: { connection: Connection }) {
   const state = status.data?.state;
   useEffect(() => {
     if (state === 'succeeded') {
+      const workItemsPath = `/projects/${connection.project_id}/work-items`;
       void queries.invalidateQueries({ queryKey: [connectionsPath] });
-      void queries.invalidateQueries({ queryKey: [`/projects/${connection.project_id}/work-items`] });
+      void queries.invalidateQueries({
+        predicate: ({ queryKey: [key] }) => typeof key === 'string' &&
+          (key === workItemsPath || key.startsWith(workItemsPath + '?')),
+      });
     }
   }, [state, connection.project_id, queries]);
 
@@ -195,7 +199,7 @@ export function OutboundIssue({ item }: { item: WorkItem }) {
         <Status value={status.data.state} />
         {status.data.result?.issue_number != null && <Typography>Issue #{status.data.result.issue_number}</Typography>}
         {status.data.last_error && <Typography>{display(status.data.last_error)}</Typography>}
-        {status.data.state === 'awaiting_resolution' && <Typography>Review this conflict on the GitHub page.</Typography>}
+        {status.data.state === 'awaiting_resolution' && <Typography>Review this conflict in Integrations → GitHub.</Typography>}
       </Stack>}
     </Feedback>}
   </Panel>;
@@ -209,6 +213,9 @@ export default function NativeGitHub({ actor, project }: { actor: Actor; project
     <NativeGitHubAccount />
     {manages && !project && <Alert severity="info">Create or select a project to configure GitHub.</Alert>}
     {manages && project && <>
+    <Alert severity="info">
+      Map a repository to the selected project and run an issue import. Imported issues appear in Work Items and can be added to a sprint from Sprints.
+    </Alert>
     <ConnectRepository key={project.id} project={project} />
     <Feedback error={records.error} loading={records.isPending}>
       {records.data?.filter(connection => connection.project_id === project.id).map(connection => <Panel key={connection.id} title={connection.repository}>

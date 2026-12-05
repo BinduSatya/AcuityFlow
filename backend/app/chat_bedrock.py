@@ -54,7 +54,8 @@ Supported kinds:
 - my_tickets: the sender's own assignments, optionally filtered by status. No employee or project.
 - my_ticket_count: count the sender's own open and closed assigned tickets. No employee or project.
 - team_tickets: a manager's team assignments, optionally filtered by employee, project, or status.
-- worked_tickets: approved work logs for a named employee. Employee is required. Project is optional.
+- worked_tickets: completed tickets assigned to a named employee. Employee is required;
+  a work log is not required. Project is optional.
 - pending_reviews: the sender's assigned manager feedback still pending. Project is optional.
 - project_manager: who currently manages the named employee in a project, or the sender's own
   project manager if the question says "my manager". Project is optional.

@@ -90,6 +90,14 @@ def _cipher(settings: Settings) -> Fernet:
         raise HTTPException(503, "GitHub credential encryption is not configured") from exc
 
 
+def _require_oauth_configuration(settings: Settings) -> None:
+    _cipher(settings)
+    if not settings.github_callback_url.endswith("/api/v2/auth/github/callback"):
+        raise HTTPException(503, "Set GITHUB_CALLBACK_URL to the native /api/v2 callback")
+    if not settings.github_client_id or not settings.github_client_secret:
+        raise HTTPException(503, "Set GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET for GitHub sign-in")
+
+
 def _save(pool: ConnectionPool, user_id: UUID, credentials: dict, settings: Settings) -> None:
     if not all(
         credentials.get(key)
@@ -211,9 +219,7 @@ def native_github_user_router(settings: Settings) -> APIRouter:
 
     @router.get("/auth/github/start")
     def start(request: Request, intent: str = "link", pool: ConnectionPool = POOL_DEP):
-        _cipher(settings)
-        if not settings.github_callback_url.endswith("/api/v2/auth/github/callback"):
-            raise HTTPException(503, "Set GITHUB_CALLBACK_URL to the native /api/v2 callback")
+        _require_oauth_configuration(settings)
         session = request.cookies.get(SESSION_COOKIE)
         if intent == "link":
             with pool.connection() as conn:
@@ -319,6 +325,11 @@ def native_github_user_router(settings: Settings) -> APIRouter:
 
     @router.get("/github/status")
     def status(actor: NativeActor = ACTOR_DEP, pool: ConnectionPool = POOL_DEP):
+        connection_error = None
+        try:
+            _require_oauth_configuration(settings)
+        except HTTPException as exc:
+            connection_error = str(exc.detail)
         with pool.connection() as conn:
             row = conn.execute(
                 "SELECT login,access_token IS NOT NULL FROM integration.github_users WHERE user_id=%s",
@@ -329,6 +340,7 @@ def native_github_user_router(settings: Settings) -> APIRouter:
             "authorized": bool(row and row[1]),
             "login": row[0] if row else None,
             "installUrl": app_install_url(settings.github_app_slug),
+            "connectionError": connection_error,
         }
 
     @router.get("/github/setup")

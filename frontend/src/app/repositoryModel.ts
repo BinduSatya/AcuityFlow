@@ -9,6 +9,9 @@ export type RepositoryConnection = {
   last_success_at: string | null;
 };
 
+export type GitHubAccountStatus = { linked: boolean; authorized: boolean; login: string | null; installUrl: string | null; connectionError?: string | null };
+export type GitHubAccountRepository = { id: number; fullName: string; url: string };
+
 export type Repository = {
   key: string;
   name: string;

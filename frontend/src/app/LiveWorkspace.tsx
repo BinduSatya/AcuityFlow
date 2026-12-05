@@ -6,7 +6,7 @@ import RateReviewOutlinedIcon from '@mui/icons-material/RateReviewOutlined';
 import EventAvailableOutlinedIcon from '@mui/icons-material/EventAvailableOutlined';
 import GroupsOutlinedIcon from '@mui/icons-material/GroupsOutlined';
 import NotificationsNoneOutlinedIcon from '@mui/icons-material/NotificationsNoneOutlined';
-import SyncOutlinedIcon from '@mui/icons-material/SyncOutlined';
+import ExtensionOutlinedIcon from '@mui/icons-material/ExtensionOutlined';
 import AccountTreeOutlinedIcon from '@mui/icons-material/AccountTreeOutlined';
 import MenuIcon from '@mui/icons-material/Menu';
 import DarkModeOutlinedIcon from '@mui/icons-material/DarkModeOutlined';
@@ -27,7 +27,7 @@ import { ActionCenter, MyWork } from './NativeDaily';
 const NativeSprints = lazy(() => import('./NativeSprints'));
 const NativePeople = lazy(() => import('./NativePeople'));
 const NativeReviews = lazy(() => import('./NativeReviews'));
-const NativeGitHub = lazy(() => import('./NativeGitHub'));
+const NativeIntegrations = lazy(() => import('./NativeIntegrations'));
 const NativeRepositories = lazy(() => import('./NativeRepositories'));
 
 function SignIn({ onSignedIn }: { onSignedIn: (actor: Actor) => void }) {
@@ -106,7 +106,7 @@ const navigation = [
   { id: 'reviews', group: 'Records', label: 'Reviews', icon: RateReviewOutlinedIcon, permission: 'review.read', description: 'Performance review cycles: self reviews, manager feedback and published results.' },
   { id: 'history', group: 'Records', label: 'Evidence', icon: FactCheckOutlinedIcon, permission: 'ai.read', description: 'An audit trail of approved work records for this project.' },
   { id: 'directory', group: 'Admin', label: 'People & Projects', icon: GroupsOutlinedIcon, permission: 'project.manage', description: 'Project members, handovers and — for admins — people, units, projects and roles.' },
-  { id: 'github', group: 'Admin', label: 'GitHub', icon: SyncOutlinedIcon, permission: 'work.read', description: 'Connect GitHub and sync issues and pull requests.' },
+  { id: 'integrations', group: 'Admin', label: 'Integrations', icon: ExtensionOutlinedIcon, permission: 'work.read', description: 'Connect GitHub and configure Google Chat.' },
 ];
 
 function Workspace({ actor, logout }: { actor: Actor; logout: () => Promise<void> }) {
@@ -124,8 +124,9 @@ function Workspace({ actor, logout }: { actor: Actor; logout: () => Promise<void
   const location = useLocation();
   const navigate = useNavigate();
   const [requestedView, workItemId] = location.pathname.split('/').slice(1);
-  const aliases: Record<string, string> = { admin: 'directory', leave: 'work-entries', daily: 'my-work', retros: 'sprints', projects: 'overview', work: 'work-entries', board: 'work-items', tickets: 'work-items', notifications: 'actions' };
+  const aliases: Record<string, string> = { admin: 'directory', leave: 'work-entries', daily: 'my-work', retros: 'sprints', projects: 'overview', work: 'work-entries', board: 'work-items', tickets: 'work-items', notifications: 'actions', github: 'integrations' };
   const view = aliases[requestedView] || requestedView;
+  const integrationProvider = requestedView === 'github' ? 'github' : workItemId;
   const workItemsMode = requestedView === 'tickets' || new URLSearchParams(location.search).get('view') === 'list' ? 'list' : 'board';
   const menu = navigation.filter(item => can(actor, item.permission));
   const currentView = view ? menu.find(item => item.id === view) : menu[0];
@@ -157,7 +158,7 @@ function Workspace({ actor, logout }: { actor: Actor; logout: () => Promise<void
     case 'my-work': page = <MyWork actor={actor} project={project} />; break;
     case 'repositories': page = <NativeRepositories actor={actor} projects={projects.data || []} repositoryKey={workItemId} />; break;
     case 'directory': page = <NativePeople actor={actor} project={project} members={members.data || []} manages={manages} />; break;
-    case 'github': page = <NativeGitHub actor={actor} project={project} />; break;
+    case 'integrations': page = <NativeIntegrations actor={actor} project={project} provider={integrationProvider} />; break;
     case 'work-entries': page = <NativeEntries actor={actor} project={project} members={members.data || []} manages={manages} />; break;
     case 'overview': if (project) page = <Overview key={project.id} project={project} actor={actor} />; break;
     case 'work-items':
@@ -181,7 +182,7 @@ function Workspace({ actor, logout }: { actor: Actor; logout: () => Promise<void
       <header className="workspace-topbar">
         <div className="topbar-left">
         <IconButton className="mobile-menu-button" aria-label="Open navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}><MenuIcon /></IconButton>
-        {view === 'repositories' ? <Typography variant="subtitle2">All permitted repositories</Typography> : project ? <TextField select size="small" label="Project" value={project.id} onChange={event => { setSelectedProject(event.target.value); if (workItemId) navigate(view === 'work-items' ? workItemsUrl(workItemsMode) : `/${currentView?.id}`); }} sx={{ minWidth: 200 }}>
+        {view === 'repositories' ? <Typography variant="subtitle2">All permitted repositories</Typography> : project && (view !== 'integrations' || integrationProvider === 'github') ? <TextField select size="small" label="Project" value={project.id} onChange={event => { setSelectedProject(event.target.value); if (workItemId && view !== 'integrations') navigate(view === 'work-items' ? workItemsUrl(workItemsMode) : `/${currentView?.id}`); }} sx={{ minWidth: 200 }}>
           {projects.data?.map(row => <MenuItem key={row.id} value={row.id}>{row.name}</MenuItem>)}
         </TextField> : <Typography variant="subtitle2">Workspace</Typography>}
         {currentView && <nav className="crumbs" aria-label="Breadcrumb"><span>{currentView.group}</span><ChevronRightRoundedIcon sx={{ fontSize: 16 }} /><strong>{currentView.label}</strong>{workItemId && <><ChevronRightRoundedIcon sx={{ fontSize: 16 }} /><span>Details</span></>}</nav>}
