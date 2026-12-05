@@ -77,6 +77,9 @@ class Settings(BaseSettings):
     github_client_id: str = ""
     github_client_secret: str = ""
     github_callback_url: str = ""
+    # Public GitHub App name from https://github.com/apps/<slug>. Enables the
+    # install step after Connect GitHub and the "Manage repository access" link.
+    github_app_slug: str = ""
     github_token_encryption_key: str = ""
     session_signing_secret: str = ""
     scheduler_enabled: bool = False

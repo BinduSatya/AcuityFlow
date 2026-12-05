@@ -1,5 +1,6 @@
 """Delegated GitHub App access for the signed-in AcuityFlow user."""
 
+import re
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -161,6 +162,20 @@ def _pages(token: str, path: str):
         if len(batch) < 100:
             return rows
     raise HTTPException(422, "Too many GitHub installations or repositories")
+
+
+def app_install_url(slug: str) -> str | None:
+    """Return the GitHub page where a user installs or reconfigures the App."""
+    slug = slug.strip()
+    if not slug or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*", slug):
+        return None
+    return f"https://github.com/apps/{slug}/installations/new"
+
+
+def has_installation(token: str) -> bool:
+    """Whether the user can reach at least one installation of this GitHub App."""
+    data = github_request(token, "GET", "/user/installations", params={"per_page": 1})
+    return isinstance(data, dict) and bool(data.get("total_count"))
 
 
 def accessible_repositories(token: str) -> list[dict]:
