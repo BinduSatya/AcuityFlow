@@ -1,7 +1,8 @@
 import { Alert, Button, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 import { lazy, Suspense, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { api, download, write } from '../api/client';
+import { ApiError, api, download, write } from '../api/client';
 import { type Actor, type Membership, type Project, type Sprint, type WorkItem, type WorkStatus, businessDate, can, display, Feedback, Panel, Status, useChange, useList, useRecord } from './native';
 
 const OutboundIssue = lazy(() => import('./NativeGitHub').then(module => ({ default: module.OutboundIssue })));
@@ -255,6 +256,95 @@ function ItemHistory({ prefix }: { prefix: string }) {
   </Panel>;
 }
 
+function TicketBoard({ items, actor, manages, itemMeta, refresh }: {
+  items: WorkItem[]; actor: Actor; manages: boolean;
+  itemMeta: (item: WorkItem) => string; refresh: () => Promise<unknown>;
+}) {
+  const change = useChange();
+  const [draggedId, setDraggedId] = useState<string | null>(null);
+  const [message, setMessage] = useState('');
+  const draggedItem = items.find(item => item.id === draggedId);
+  const ticketType = 'application/x-acuityflow-ticket';
+
+  function canMove(item: WorkItem) {
+    return !item.archived_at && item.allowed_statuses.length > 0 && can(actor, 'work.write') &&
+      (manages || item.creator_id === actor.userId || item.assignee_ids.includes(actor.userId));
+  }
+
+  function canDrop(item: WorkItem, status: WorkStatus) {
+    return !change.isPending && canMove(item) && item.status !== status && item.allowed_statuses.includes(status);
+  }
+
+  function move(item: WorkItem, status: WorkStatus) {
+    if (!canDrop(item, status)) return;
+    setMessage(`Moving ${item.title} to ${display(status)}…`);
+    change.mutate(async () => {
+      try {
+        await write(`/work-items/${item.id}`, 'PATCH', { version: item.version, status });
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 409) await refresh();
+        throw error;
+      }
+    }, {
+      onSuccess: () => setMessage(`${item.title} moved to ${display(status)}.`),
+      onError: () => setMessage(''),
+    });
+  }
+
+  return <Stack spacing={1}>
+    <Typography variant="body2" color="text.secondary" className="board-feedback" role="status">
+      {message || (items.some(canMove) ? 'Drag a ticket to another column or use its move menu.' : '')}
+    </Typography>
+    {change.error && <Alert severity="error">{change.error.message}</Alert>}
+    <div className="board-grid" role="region" aria-label="Ticket status columns" tabIndex={0}>
+      {states.map(status => {
+        const columnItems = items.filter(item => item.status === status);
+        const acceptsDrop = !!draggedItem && canDrop(draggedItem, status);
+        return <section key={status} aria-labelledby={`board-${status}`}
+          className={`board-column${acceptsDrop ? ' board-column-drop-target' : ''}`}
+          onDragOver={event => {
+            if (!acceptsDrop || !event.dataTransfer.types.includes(ticketType)) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = 'move';
+          }}
+          onDrop={event => {
+            if (!acceptsDrop || !draggedItem || event.dataTransfer.getData(ticketType) !== draggedItem.id) return;
+            event.preventDefault();
+            setDraggedId(null);
+            move(draggedItem, status);
+          }}>
+          <h2 id={`board-${status}`} className="board-column-header">{display(status)}<span>{columnItems.length}</span></h2>
+          {!columnItems.length && <p className="board-column-empty">No tickets</p>}
+          {columnItems.map(item => {
+            const movable = canMove(item);
+            return <article className="board-ticket" key={item.id} draggable={movable && !change.isPending}
+              onDragStart={event => {
+                if (event.target !== event.currentTarget || !movable || change.isPending) {
+                  event.preventDefault();
+                  return;
+                }
+                event.dataTransfer.setData(ticketType, item.id);
+                event.dataTransfer.effectAllowed = 'move';
+                setDraggedId(item.id);
+              }}
+              onDragEnd={() => setDraggedId(null)}>
+              <div className="board-ticket-heading">
+                <Link className="board-ticket-title" to={`/board/${item.id}`} draggable={false}>{item.title}</Link>
+                {movable && <DragIndicatorIcon fontSize="small" />}
+              </div>
+              <div className="board-ticket-meta">{itemMeta(item)}</div>
+              {movable && <TextField select size="small" fullWidth label={`Move ${item.title}`} value="" disabled={change.isPending}
+                onChange={event => move(item, event.target.value as WorkStatus)}>
+                {item.allowed_statuses.map(value => <MenuItem key={value} value={value}>{display(value)}</MenuItem>)}
+              </TextField>}
+            </article>;
+          })}
+        </section>;
+      })}
+    </div>
+  </Stack>;
+}
+
 export function WorkItems({ actor, project, manages, members, mode, itemId }: {
   actor: Actor; project: Project; manages: boolean; members: Membership[]; mode: string; itemId?: string;
 }) {
@@ -270,7 +360,6 @@ export function WorkItems({ actor, project, manages, members, mode, itemId }: {
   const [severity, setSeverity] = useState('');
   const [category, setCategory] = useState('');
   const [sort, setSort] = useState('recent');
-  const change = useChange();
   const items = records.data || [];
   const shown = items.filter(item =>
     (mode !== 'board' || item.kind === 'ticket') &&
@@ -285,7 +374,7 @@ export function WorkItems({ actor, project, manages, members, mode, itemId }: {
     item.priority && `Priority: ${display(item.priority)}`,
     item.severity && `Severity: ${display(item.severity)}`,
     item.blocked_by_ids.length > 0 && `Blocked by ${item.blocked_by_ids.length}`,
-  ].filter(Boolean).join(' ? ');
+  ].filter(Boolean).join(' · ');
   if (itemId) return <Stack spacing={2}>
     <Button component={Link} to={`/${mode}`} sx={{ alignSelf: 'flex-start' }}>Back to {mode}</Button>
     <Feedback error={selected.error} loading={selected.isPending}>
@@ -317,26 +406,12 @@ export function WorkItems({ actor, project, manages, members, mode, itemId }: {
       </TextField>
       <Button onClick={() => setArchived(value => !value)}>{archived ? 'Show active' : 'Show archived'}</Button>
     </Stack>
-    {change.error && <Alert severity="error">{change.error.message}</Alert>}
     {creating && <Panel title={mode === 'board' ? 'New ticket' : 'New work item'}><ItemForm ticketOnly={mode === 'board'} projectId={project.id} onCreated={item => { setCreating(false); navigate(`/${mode}/${item.id}`); }} /></Panel>}
     <Feedback error={records.error} loading={records.isPending}>
       {!shown.length && <Alert severity="info">{search || assignee || priority || severity || category ? 'No work items match your filters.' : 'No work items to display.'}</Alert>}
-      {!!shown.length && (mode === 'board' ? <div className="board-grid" style={{ gridTemplateColumns: 'repeat(5, minmax(200px, 1fr))' }}>
-        {states.map(state => <section key={state} className="board-column">
-          <div className="board-column-header">{display(state)}<span>{shown.filter(item => item.status === state).length}</span></div>
-          {shown.filter(item => item.status === state).map(item => <div className="board-ticket" key={item.id}>
-            <Button component={Link} to={`/${mode}/${item.id}`}>{item.title}</Button>
-            <div className="board-ticket-meta">{itemMeta(item)}</div>
-            {!item.archived_at && can(actor, 'work.write') && (manages || item.creator_id === actor.userId || item.assignee_ids.includes(actor.userId)) &&
-              <TextField select size="small" fullWidth label={`Move ${item.title}`} value="" disabled={change.isPending}
-                onChange={event => change.mutate(() => write(`/work-items/${item.id}`, 'PATCH', { version: item.version, status: event.target.value }))}>
-                {item.allowed_statuses.map(value => <MenuItem key={value} value={value}>{display(value)}</MenuItem>)}
-              </TextField>}
-          </div>)}
-        </section>)}
-      </div> : <Panel title="Work items">
+      {mode === 'board' ? <TicketBoard key={String(archived)} items={shown} actor={actor} manages={manages} itemMeta={itemMeta} refresh={records.refetch} /> : !!shown.length && <Panel title="Work items">
         {shown.map(item => <div className="data-row" key={item.id}><Button component={Link} to={`/${mode}/${item.id}`}>{item.title}</Button><Typography variant="body2">{itemMeta(item)}</Typography><Status value={item.status} /></div>)}
-      </Panel>)}
+      </Panel>}
     </Feedback>
   </Stack>;
 }
