@@ -8,7 +8,10 @@ BASE = Path(__file__).resolve().parents[1]
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=BASE / ".env", extra="ignore", populate_by_name=True)
+    # .env.local (git-ignored) overrides .env for machine-specific local settings.
+    model_config = SettingsConfigDict(
+        env_file=(BASE / ".env", BASE / ".env.local"), extra="ignore", populate_by_name=True
+    )
 
     app_env: str = "development"
     frontend_origin: str = "http://localhost:5173"
@@ -56,6 +59,9 @@ class Settings(BaseSettings):
     google_chat_bedrock_model_id: str = ""
     google_chat_bedrock_region: str = ""
     chatbot_bedrock_model_id: str = ""
+    # Review suggestions fall back to the chatbot or Google Chat model when blank.
+    review_bedrock_model_id: str = ""
+    review_bedrock_region: str = ""
 
     @field_validator("google_chat_users")
     @classmethod

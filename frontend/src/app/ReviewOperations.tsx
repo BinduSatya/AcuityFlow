@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { downloadFile, write } from '../api/client';
 import { display, Feedback, Panel, Status, useChange, useRecord } from './native';
 import { EvidenceLinks } from './ReviewResponses';
-import { defaultScoring, responseText, type NativeReview, type PublicationScores, type ReviewPublication, type ReviewGoalSnapshot, type ReviewSubmission, type ReviewSummary, type StoredReviewFile } from './reviewTypes';
+import { defaultScoring, responseText, type NativeReview, type PublicationScores, type ReviewPublication, type GoalHistory, type ReviewGoalSnapshot, type ReviewSubmission, type ReviewSummary, type StoredReviewFile } from './reviewTypes';
 
 export const stageLabels: Record<string, string> = {
   self: 'Self-review', feedback: 'Manager feedback', formal: 'Formal review', acknowledgment: 'Employee acknowledgment', completed: 'Completed',
@@ -195,10 +195,9 @@ export function Publication({ review, submission, employee, highlighted }: { rev
   </section>;
 }
 
-type GoalHistory = { version: number; progress?: number; state?: string; note?: string; recorded_at?: string };
 type Goal = ReviewGoalSnapshot & { history: GoalHistory[] };
 
-function GoalEditor({ goal, reviewId, editable }: { goal: Goal; reviewId: string; editable: boolean }) {
+export function GoalEditor({ goal, path, editable }: { goal: Goal; path: string; editable: boolean }) {
   const [progress, setProgress] = useState(goal.progress);
   const [state, setState] = useState(goal.state);
   const [note, setNote] = useState('');
@@ -213,7 +212,7 @@ function GoalEditor({ goal, reviewId, editable }: { goal: Goal; reviewId: string
     {editable && <Stack component="form" direction="row" gap={1} flexWrap="wrap" onSubmit={event => {
       event.preventDefault();
       change.mutate(async () => {
-        await write(`/reviews/${reviewId}/goals/${goal.id}`, 'PATCH', { version: goal.version, progress, state, note: note.trim() || undefined });
+        await write(path, 'PATCH', { version: goal.version, progress, state, note: note.trim() || undefined });
         setNote('');
       });
     }}>
@@ -245,7 +244,7 @@ export function ReviewGoals({ reviewId, editable }: { reviewId: string; editable
   const change = useChange();
   return <Panel title="Review goals">
     <Feedback error={goals.error} loading={goals.isPending}>
-      {goals.data?.length ? goals.data.map(goal => <GoalEditor key={`${goal.id}:${goal.version}`} goal={goal} reviewId={reviewId} editable={editable} />) :
+      {goals.data?.length ? goals.data.map(goal => <GoalEditor key={`${goal.id}:${goal.version}`} goal={goal} path={`${path}/${goal.id}`} editable={editable} />) :
         <Typography variant="body2" color="text.secondary">No goals have been recorded for this review.</Typography>}
     </Feedback>
     {editable && <Stack component="form" direction="row" gap={1} flexWrap="wrap" onSubmit={event => {

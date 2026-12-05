@@ -279,66 +279,54 @@ def request_handover(
         (project_id, unit_id),
     )
     if pending:
-        if not emergency:
-            raise HTTPException(409, "A handover is already pending for this scope")
+        # Legacy request/accept handovers are superseded by the direct transfer.
         _set_state(conn, actor, pending, "cancelled")
     feedback = _scope_feedback(conn, outgoing, project_id, unit_id)
     if emergency and any(draft["employee_id"] == incoming_id for draft in feedback):
         raise HTTPException(422, "Emergency replacement cannot inherit feedback about themself")
+    # A handover is a direct transfer of the manager/lead role: it completes immediately.
     handover = row(
         conn,
         """
         INSERT INTO people.handovers
             (project_id, unit_id, outgoing_id, incoming_id, requested_by, state,
-             reason, is_emergency, effective_at)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s,
-                CASE WHEN %s THEN transaction_timestamp() END)
+             reason, is_emergency, effective_at, accepted_at)
+        VALUES (%s, %s, %s, %s, %s, 'completed', %s, %s,
+                transaction_timestamp(), transaction_timestamp())
         RETURNING *
         """,
-        (
-            project_id,
-            unit_id,
-            outgoing,
-            incoming_id,
-            actor.user_id,
-            "completed" if emergency else "pending",
-            reason,
-            emergency,
-            emergency,
-        ),
+        (project_id, unit_id, outgoing, incoming_id, actor.user_id, reason, emergency),
     )
-    for draft in feedback:
-        conn.execute(
-            "INSERT INTO people.handover_requirements (handover_id, submission_id) VALUES (%s, %s)",
-            (handover["id"], draft["id"]),
-        )
+    _replace_responsibility(conn, actor, handover, active)
     if emergency:
-        _replace_responsibility(conn, actor, handover, active)
         revoke_tokens(conn, outgoing, ["session"])
-        for draft in feedback:
-            reassigned = row(
-                conn,
-                """
-                UPDATE review.review_submissions
-                SET assignee_id = %s, updated_at = transaction_timestamp(), version = version + 1
-                WHERE id = %s RETURNING id, assignee_id, version
-                """,
-                (incoming_id, draft["id"]),
-            )
-            audit(
-                conn,
-                actor,
-                "review.review_submissions",
-                "emergency_reassigned",
-                reassigned,
-                before={"assignee_id": outgoing, "version": draft["version"]},
-                reason=reason,
-            )
+    for draft in feedback:
+        # Feedback about the incoming lead stays with the outgoing holder.
+        if draft["employee_id"] == incoming_id:
+            continue
+        reassigned = row(
+            conn,
+            """
+            UPDATE review.review_submissions
+            SET assignee_id = %s, updated_at = transaction_timestamp(), version = version + 1
+            WHERE id = %s RETURNING id, assignee_id, version
+            """,
+            (incoming_id, draft["id"]),
+        )
+        audit(
+            conn,
+            actor,
+            "review.review_submissions",
+            "handover_reassigned",
+            reassigned,
+            before={"assignee_id": outgoing, "version": draft["version"]},
+            reason=reason,
+        )
     audit(
         conn,
         actor,
         "people.handovers",
-        "emergency_completed" if emergency else "requested",
+        "emergency_completed" if emergency else "completed",
         handover,
         reason=reason,
     )

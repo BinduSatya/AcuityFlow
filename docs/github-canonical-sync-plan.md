@@ -1,6 +1,6 @@
 # Canonical GitHub sync plan
 
-**Status:** Proposed. No schema or application changes have been made.
+**Status:** Implemented for current GitHub provider objects. Migrations `0023` through `0029` establish canonical identities, retire matched legacy comment bodies and issue fields, compact redundant JSON keys, and track removed reviews and Project items. Login queues incremental jobs; weekly complete scans reconcile deletions. Personal issue, PR, comment, review, and project screens read canonical records. Repository reads verify live GitHub access, and Project reads verify live GraphQL access. Manual refresh is available for repositories, each data type, individual issues, PRs, comments, reviews, Projects and Project items. `work.work_items` remains a distinct native ticket with its own editable workflow state and local projection; `integration.external_records.agreed_data` is the historical conflict baseline, not another current GitHub provider object. Legacy imports that cannot be matched to a canonical GitHub ID remain untouched for safe later reconciliation.
 
 ## Goal and invariant
 

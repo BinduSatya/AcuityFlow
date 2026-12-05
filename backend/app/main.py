@@ -644,6 +644,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(chat_router(config))
     if config.database_url:
         from . import (  # noqa: F401
+            relational_org_management,
             relational_sprint_operations,
             relational_team_operations,
             sprint_progress,
@@ -661,6 +662,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         from .relational_notifications import router as native_notifications_router
         from .relational_reporting import router as native_reporting_router
         from .relational_review_support import router as review_support_router
+        from .relational_review_workspace import router as review_workspace_router
         from .relational_reviews import router as native_review_router
         from .relational_work import router as native_work_router
 
@@ -670,12 +672,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.include_router(native_work_router)
         app.include_router(native_review_router)
         app.include_router(review_support_router)
+        app.include_router(review_workspace_router)
         app.include_router(native_files_router)
         app.include_router(native_github_router(config))
         app.include_router(native_github_poll_router(config))
         app.include_router(native_github_outbound_router(config))
         app.include_router(native_github_user_router(config))
-        app.include_router(canonical_github_sync_router())
+        app.include_router(canonical_github_sync_router(config))
         app.include_router(native_notifications_router)
         app.include_router(native_reporting_router)
     failed_logins: dict[tuple[str, str], list[float]] = {}

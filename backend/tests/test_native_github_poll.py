@@ -156,6 +156,12 @@ def polling_database():
     worker_dsn = os.getenv("ACUITY_TEST_GITHUB_WORKER_DATABASE_URL", dsn)
     with ConnectionPool(dsn, open=False) as pool, ConnectionPool(worker_dsn, open=False) as worker:
         with pool.connection() as conn:
+            # This fixture uses a fixed provider ID; clear its canonical cache so
+            # repeated runs cannot inherit a newer issue from a previous test.
+            conn.execute("DELETE FROM integration.github_comments WHERE item_id IN (SELECT id FROM integration.github_items WHERE repository_id=220)")
+            conn.execute("DELETE FROM integration.github_reviews WHERE item_id IN (SELECT id FROM integration.github_items WHERE repository_id=220)")
+            conn.execute("DELETE FROM integration.github_items WHERE repository_id=220")
+            conn.execute("DELETE FROM integration.github_repositories WHERE github_id=220")
             connection_id, project_id, repo_row_id = uuid4(), uuid4(), uuid4()
             employee_id, department_id = uuid4(), uuid4()
             key = str(connection_id)
@@ -209,6 +215,10 @@ def polling_database():
             )
             conn.execute("DELETE FROM integration.connections WHERE id=%s", (connection_id,))
             conn.execute("DELETE FROM work.work_items WHERE project_id=%s", (project_id,))
+            conn.execute("DELETE FROM integration.github_comments WHERE item_id IN (SELECT id FROM integration.github_items WHERE repository_id=220)")
+            conn.execute("DELETE FROM integration.github_reviews WHERE item_id IN (SELECT id FROM integration.github_items WHERE repository_id=220)")
+            conn.execute("DELETE FROM integration.github_items WHERE repository_id=220")
+            conn.execute("DELETE FROM integration.github_repositories WHERE github_id=220")
             conn.execute("DELETE FROM people.projects WHERE id=%s", (project_id,))
             conn.execute("DELETE FROM people.org_units WHERE id=%s", (department_id,))
             conn.execute("DELETE FROM people.users WHERE id=%s", (employee_id,))
@@ -222,8 +232,11 @@ def read_state(pool, connection_id):
         ).fetchone()[0]
         issues = conn.execute(
             """
-            SELECT external_id, title, raw_payload_key FROM integration.external_records
-            WHERE connection_id=%s AND kind='issue' ORDER BY external_id
+            SELECT r.external_id,g.title,r.raw_payload_key
+            FROM integration.external_records r
+            JOIN work.work_items w ON w.id=r.item_id
+            JOIN integration.github_items g ON g.id=w.github_item_id
+            WHERE r.connection_id=%s AND r.kind='issue' ORDER BY r.external_id
             """,
             (connection_id,),
         ).fetchall()
@@ -287,7 +300,7 @@ def test_full_then_incremental_poll_archives_pages_and_advances_completed_waterm
         assert queue.succeed(page_two)
 
     watermark, issues = read_state(pool, connection_id)
-    assert watermark >= start
+    assert abs((watermark - start).total_seconds()) < 5
     assert [record[:2] for record in issues] == [("1010", "Open"), ("1020", "Closed")]
     assert all(record[2] in storage.files for record in issues)
     with pool.connection() as conn:

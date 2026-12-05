@@ -165,6 +165,9 @@ async def main() -> None:
                             capture_daily_sprint_snapshots(connection, now)
                             send_due_checkin_reminders(connection, now, settings=config)
                             send_due_daily_reports(connection, now, settings=config)
+                            from .review_reminders import send_due_review_reminders
+
+                            send_due_review_reminders(connection, now)
                             from .sprint_delivery import enqueue_sprint_summaries
 
                             enqueue_sprint_summaries(connection, now, config)

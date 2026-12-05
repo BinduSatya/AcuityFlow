@@ -41,7 +41,10 @@ class ProjectCreate(BaseModel):
     manager_id: UUID
     code: Code
     name: Name
-    timezone: str = Field(max_length=80)
+    timezone: str | None = Field(default=None, max_length=80)
+    description: str | None = Field(default=None, max_length=4000)
+    starts_on: date | None = None
+    ends_on: date | None = None
 
 
 class ProjectMember(BaseModel):
@@ -244,6 +247,8 @@ def project_scope(conn, actor: NativeActor, project_id: UUID, *, manage=False) -
     )
     if actor.organisation_id is None or project["organisation_id"] != actor.organisation_id:
         raise HTTPException(404, "Project not found")
+    if manage and project["status"] != "active":
+        raise HTTPException(409, "Archived projects cannot be modified")
     if "ADMIN" in actor.roles:
         return project
     grant = row(
@@ -279,10 +284,10 @@ def create_unit(payload: UnitCreate, request: Request):
         if payload.kind == "team":
             parent = row(
                 conn,
-                "SELECT kind FROM people.org_units WHERE id=%s AND organisation_id=%s",
+                "SELECT kind,status FROM people.org_units WHERE id=%s AND organisation_id=%s",
                 (payload.parent_id, actor.organisation_id),
             )
-            if not parent or parent["kind"] != "department":
+            if not parent or parent["kind"] != "department" or parent["status"] != "active":
                 raise HTTPException(422, "A team requires a department parent")
         elif payload.parent_id is not None:
             raise HTTPException(422, "Only teams accept a parent")
@@ -304,7 +309,7 @@ def assign_department(payload: DepartmentAssignment, request: Request):
         required(
             row(
                 conn,
-                "SELECT id FROM people.org_units WHERE id=%s AND kind='department' AND organisation_id=%s",
+                "SELECT id FROM people.org_units WHERE id=%s AND kind='department' AND status='active' AND organisation_id=%s",
                 (payload.department_id, actor.organisation_id),
             ),
             "Department",
@@ -355,10 +360,15 @@ def list_projects(
 @router.post("/projects", status_code=201)
 def create_project(payload: ProjectCreate, request: Request):
     def create(conn, actor):
+        if payload.starts_on and payload.ends_on and payload.ends_on < payload.starts_on:
+            raise HTTPException(422, "Project end date must follow start date")
+        company = row(conn, """SELECT config->>'timezone' AS timezone FROM ops.settings WHERE kind='company' AND organisation_id=%s AND setting_key=%s AND state='active' AND (config->>'effective_date')::date<=(transaction_timestamp() AT TIME ZONE coalesce((SELECT config->>'timezone' FROM ops.settings WHERE kind='company' AND organisation_id=%s ORDER BY revision DESC LIMIT 1),'Asia/Kolkata'))::date ORDER BY (config->>'effective_date')::date DESC,revision DESC LIMIT 1""", (actor.organisation_id, f"defaults:{actor.organisation_id}", actor.organisation_id))
+        timezone = payload.timezone or (company["timezone"] if company else "Asia/Kolkata")
         try:
-            ZoneInfo(payload.timezone)
+            ZoneInfo(timezone)
         except (ZoneInfoNotFoundError, ValueError) as exc:
             raise HTTPException(422, "Invalid project timezone") from exc
+        required(row(conn, "SELECT id FROM people.org_units WHERE id=%s AND kind='department' AND status='active' AND organisation_id=%s", (payload.department_id, actor.organisation_id)), "Active department")
         manager = row(
             conn,
             """SELECT id FROM people.users WHERE id=%s AND lower(status)='active' AND organisation_id=%s
@@ -369,14 +379,17 @@ def create_project(payload: ProjectCreate, request: Request):
             raise HTTPException(422, "Project manager must be an active Manager")
         project = row(
             conn,
-            """INSERT INTO people.projects (organisation_id,department_id,code,name,status,timezone)
-            VALUES (%s,%s,%s,%s,'active',%s) RETURNING *""",
+            """INSERT INTO people.projects (organisation_id,department_id,code,name,status,timezone,description,starts_on,ends_on)
+            VALUES (%s,%s,%s,%s,'active',%s,%s,%s,%s) RETURNING *""",
             (
                 actor.organisation_id,
                 payload.department_id,
                 payload.code,
                 payload.name,
-                payload.timezone,
+                timezone,
+                payload.description,
+                payload.starts_on,
+                payload.ends_on,
             ),
         )
         membership = row(
@@ -674,7 +687,9 @@ def validate_category(conn, category_id):
 @router.post("/projects/{project_id}/work-items", status_code=201)
 def create_item(project_id: UUID, payload: ItemCreate, request: Request):
     def create(conn, actor):
-        project_scope(conn, actor, project_id)
+        project = project_scope(conn, actor, project_id)
+        if project["status"] != "active":
+            raise HTTPException(409, "Archived projects cannot receive new work")
         validate_category(conn, payload.category_id)
         item = row(
             conn,
@@ -923,7 +938,9 @@ def add_sprint_item(sprint_id: UUID, payload: SprintItemCreate, request: Request
 
 def validate_entry_scope(conn, actor, project_id, sprint_id, item_id, business_date, user_id):
     if project_id:
-        project_scope(conn, actor, project_id)
+        project = project_scope(conn, actor, project_id)
+        if project["status"] != "active":
+            raise HTTPException(409, "Archived projects cannot receive work entries")
         if "ADMIN" not in actor.roles or user_id != actor.user_id:
             verify_entry_membership(conn, project_id, user_id, business_date)
     if item_id:
@@ -1129,13 +1146,23 @@ def get_work_item(item_id: UUID, request: Request):
             ),
             "comments": rows(
                 conn,
-                """SELECT c.*,coalesce(u.display_name,e.login) AS author_name
+                """SELECT c.id,c.item_id,c.author_id,c.body,c.posted_at,c.source,
+                       coalesce(u.display_name,e.login) AS author_name
                 FROM work.work_comments c LEFT JOIN people.users u ON u.id=c.author_id
                 LEFT JOIN integration.external_identities e ON e.id=c.external_author_id
                 LEFT JOIN integration.external_records r ON r.comment_id=c.id AND r.kind='comment'
                 WHERE c.item_id=%s AND r.state IS DISTINCT FROM 'deleted'
-                ORDER BY c.posted_at DESC,c.id""",
-                (item_id,),
+                  AND (c.source <> 'github' OR NOT EXISTS (
+                    SELECT FROM integration.github_comments gc
+                    WHERE gc.kind='conversation' AND gc.github_id::text=r.external_id))
+                UNION ALL
+                SELECT gc.id,%s::uuid,NULL::uuid,gc.body,
+                       coalesce(gc.created_at,gc.synced_at),'github',gc.author_login
+                FROM integration.github_comments gc
+                JOIN work.work_items i ON i.github_item_id=gc.item_id
+                WHERE i.id=%s AND gc.kind='conversation' AND gc.deleted_at IS NULL
+                ORDER BY posted_at DESC,id""",
+                (item_id, item_id, item_id),
             ),
         }
 

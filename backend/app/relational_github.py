@@ -20,6 +20,7 @@ from pydantic import AwareDatetime, ConfigDict, Field, ValidationError
 
 from .config import Settings
 from .github_app_service import app_configured, list_org_repositories
+from .github_field_fingerprints import field_changed, field_hashes, same_fields
 from .job_queue import ClaimedJob, PermanentJobError, RetryableJobError, enqueue_job
 from .object_storage import ObjectReference, S3Storage, require_s3
 from .relational_identity import NativeActor, audit_identity
@@ -547,7 +548,13 @@ def _update_existing(
     if previous is not None and issue.updated_at < previous:
         return {"status": "stale"}
     incoming = issue.fields()
-    if issue.updated_at == previous and incoming == record["data"]:
+    if issue.updated_at == previous and same_fields(record["data"], incoming):
+        if record["title"] is not None or record["state"] is not None or "_fingerprints" not in record["data"]:
+            conn.execute(
+                """UPDATE integration.external_records
+                   SET title=NULL,state=NULL,data=%s WHERE id=%s""",
+                (Jsonb(field_hashes(incoming)), record["id"]),
+            )
         return {"status": "duplicate"}
     item = row(
         conn,
@@ -568,7 +575,8 @@ def _update_existing(
         # GitHub's timestamp precision cannot order two distinct deliveries in the same second.
         conflicts = sorted(
             set(conflicts)
-            | {field for field in incoming if incoming[field] != record["data"].get(field)}
+            | {field for field in incoming
+               if field_changed(record["data"], field, incoming[field])}
         )
     if conflicts:
         _set_conflict(conn, repository, issue, record, reference, conflicts)
@@ -584,17 +592,15 @@ def _update_existing(
         )
     conn.execute(
         """
-        UPDATE integration.external_records SET title = %s, state = %s,
+        UPDATE integration.external_records SET title=NULL,state=NULL,
             provider_updated_at = %s, synced_at = transaction_timestamp(),
             data = %s, agreed_data = %s, raw_payload_key = %s, raw_payload_version = %s,
             updated_at = transaction_timestamp(), version = version + 1
         WHERE id = %s
         """,
         (
-            issue.title,
-            issue.state,
             issue.updated_at,
-            Jsonb(incoming),
+            Jsonb(field_hashes(incoming)),
             Jsonb(baseline if conflicts else incoming),
             reference["key"],
             reference["version_id"],
@@ -602,6 +608,25 @@ def _update_existing(
         ),
     )
     return {"status": "conflict" if conflicts else "updated", "item_id": item["id"]}
+
+
+def _current_provider_fields(conn: Connection, record: dict) -> dict:
+    """Resolve the current provider object through the native ticket link."""
+    current = conn.execute(
+        """SELECT g.title,g.body,g.state FROM work.work_items w
+           JOIN integration.github_items g ON g.id=w.github_item_id
+           WHERE w.id=%s AND g.deleted_at IS NULL""",
+        (record["item_id"],),
+    ).fetchone()
+    if current:
+        from .relational_github_outbound import remove_sync_marker
+
+        return {"title": current[0], "description": remove_sync_marker(current[1]),
+                "state": current[2]}
+    legacy = record["data"]
+    if all(field in legacy for field in ("title", "description", "state")):
+        return legacy
+    raise HTTPException(409, "GitHub issue needs reconciliation before resolving this conflict")
 
 
 def _create_item(
@@ -633,10 +658,10 @@ def _create_item(
     conn.execute(
         """
         INSERT INTO integration.external_records (
-            connection_id, kind, external_id, parent_id, project_id, item_id, title, state,
+            connection_id, kind, external_id, parent_id, project_id, item_id,
             issue_number, provider_updated_at, synced_at, data, agreed_data, raw_payload_key, raw_payload_version
         )
-        VALUES (%s, 'issue', %s, %s, %s, %s, %s, %s, %s, %s, transaction_timestamp(), %s, %s, %s, %s)
+        VALUES (%s, 'issue', %s, %s, %s, %s, %s, %s, transaction_timestamp(), %s, %s, %s, %s)
         """,
         (
             repository["id"],
@@ -644,11 +669,9 @@ def _create_item(
             repository["repository_id"],
             repository["project_id"],
             item["id"],
-            issue.title,
-            issue.state,
             issue.number,
             issue.updated_at,
-            Jsonb(issue.fields()),
+            Jsonb(field_hashes(issue.fields())),
             Jsonb(issue.fields()),
             reference["key"],
             reference["version_id"],
@@ -746,14 +769,6 @@ def apply_github_comment(conn, repository, issue, comment, action, reference) ->
             action != "deleted" and record["provider_updated_at"] >= comment.updated_at
         ):
             return {"status": "stale"}
-        if action != "deleted":
-            conn.execute(
-                """
-                UPDATE work.work_comments SET body=%s,edited_at=%s,updated_at=now(),version=version+1
-                WHERE id=%s
-            """,
-                (comment.body, comment.updated_at, record["comment_id"]),
-            )
         conn.execute(
             """
             UPDATE integration.external_records SET state=%s,provider_updated_at=%s,
@@ -786,26 +801,12 @@ def apply_github_comment(conn, repository, issue, comment, action, reference) ->
         """,
             (repository["id"], str(comment.user.id)),
         )
-    saved = row(
-        conn,
-        """
-        INSERT INTO work.work_comments (item_id,external_author_id,body,posted_at,edited_at,source)
-        VALUES (%s,%s,%s,%s,%s,'github') RETURNING id
-    """,
-        (
-            linked_issue["item_id"],
-            identity["id"],
-            comment.body,
-            comment.created_at,
-            comment.updated_at if comment.updated_at > comment.created_at else None,
-        ),
-    )
     conn.execute(
         """
         INSERT INTO integration.external_records
-            (connection_id,kind,external_id,parent_id,project_id,item_id,comment_id,author_identity_id,
+            (connection_id,kind,external_id,parent_id,project_id,item_id,author_identity_id,
              state,occurred_at,provider_updated_at,synced_at,raw_payload_key,raw_payload_version)
-        VALUES (%s,'comment',%s,%s,%s,%s,%s,%s,%s,%s,%s,now(),%s,%s)
+        VALUES (%s,'comment',%s,%s,%s,%s,%s,%s,%s,now(),%s,%s)
     """,
         (
             repository["id"],
@@ -813,7 +814,6 @@ def apply_github_comment(conn, repository, issue, comment, action, reference) ->
             linked_issue["id"],
             repository["project_id"],
             linked_issue["item_id"],
-            saved["id"],
             identity["id"],
             "deleted" if action == "deleted" else "active",
             comment.created_at,
@@ -847,8 +847,14 @@ def apply_github_webhook(pool: ConnectionPool, storage: S3Storage, job: ClaimedJ
             "id": repo_id, "fullName": repository["full_name"],
             "private": None, "hasIssues": None, "url": None,
         })
-        _upsert_item(conn, repo_id, {**issue.model_dump(mode="json"),
-                                    "number": issue.number}, "issues")
+        canonical_id = _upsert_item(conn, repo_id, {**issue.model_dump(mode="json"),
+                                                    "number": issue.number}, "issues")
+        if result.get("item_id"):
+            conn.execute(
+                """UPDATE work.work_items SET github_item_id=%s
+                   WHERE id=%s AND github_item_id IS NULL""",
+                (canonical_id, result["item_id"]),
+            )
         if comment is not None:
             _upsert_comment(conn, repo_id, {
                 **comment.model_dump(mode="json"),
@@ -958,11 +964,12 @@ def _resolve_conflict(
             ),
             "Linked work item",
         )
+        provider = _current_provider_fields(conn, record)
         desired = {
             field: (
-                record["data"][field]
+                provider[field]
                 if field in payload["fields"]
-                or record["data"][field] != record["agreed_data"].get(field)
+                or provider[field] != record["agreed_data"].get(field)
                 else local
             )
             for field, local in _item_fields(item).items()
@@ -976,13 +983,14 @@ def _resolve_conflict(
             reason=resolution.reason,
         )
     if latest:
+        provider = _current_provider_fields(conn, record)
         conn.execute(
             """
-            UPDATE integration.external_records SET agreed_data = data,
+            UPDATE integration.external_records SET agreed_data = %s,
                 updated_at = transaction_timestamp(), version = version + 1
             WHERE id = %s
             """,
-            (record["id"],),
+            (Jsonb(provider), record["id"]),
         )
     settled = conn.execute(
         "SELECT integration.settle_github_conflict(%s, %s, %s, %s, %s)",

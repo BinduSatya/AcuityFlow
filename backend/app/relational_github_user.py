@@ -14,6 +14,7 @@ from psycopg import errors
 from psycopg_pool import ConnectionPool
 from pydantic import Field
 
+from . import canonical_github_reads as cached_github
 from .config import Settings
 from .github_auth_service import FLOW_COOKIE, FLOW_SECONDS, begin_flow, exchange_user, read_flow
 from .github_user_service import (
@@ -22,10 +23,7 @@ from .github_user_service import (
     authorized_repo,
     github_request,
     has_installation,
-    personal_work,
     repository_action,
-    repository_items,
-    repository_work,
 )
 from .relational_identity import NativeActor, login_user_id, require_actor
 from .relational_identity_routes import (
@@ -272,10 +270,9 @@ def native_github_user_router(settings: Settings) -> APIRouter:
                 with pool.connection() as conn:
                     user_id = require_actor(conn, session).user_id
                 _save(pool, user_id, credentials, settings)
-                from .canonical_github_sync import queue_sync
+                from .canonical_github_sync import queue_login_sync
 
-                with pool.connection() as conn:
-                    queue_sync(conn, user_id)
+                queue_login_sync(pool, user_id)
                 outcome = "linked"
             else:
                 with pool.connection() as conn:
@@ -289,10 +286,9 @@ def native_github_user_router(settings: Settings) -> APIRouter:
                     raise HTTPException(403, "Sign in and link GitHub before using GitHub login")
                 _save(pool, row[0], credentials, settings)
                 session_data = login_user_id(pool, row[0], settings.session_ttl_minutes)
-                from .canonical_github_sync import queue_sync
+                from .canonical_github_sync import queue_login_sync
 
-                with pool.connection() as conn:
-                    queue_sync(conn, row[0])
+                queue_login_sync(pool, row[0])
                 outcome = "signed_in"
             destination = f"{settings.frontend_origin}/?{urlencode({'github_auth': outcome})}#/github"
             install_url = app_install_url(settings.github_app_slug)
@@ -377,7 +373,12 @@ def native_github_user_router(settings: Settings) -> APIRouter:
         pool: ConnectionPool = POOL_DEP,
     ):
         response.headers["Cache-Control"] = "no-store"
-        return repository_work(_token(pool, actor.user_id, settings), repository_id)
+        token = _token(pool, actor.user_id, settings)
+        accessible = {repo["id"]: repo for repo in accessible_repositories(token)}
+        selected = [accessible[repo_id] for repo_id in dict.fromkeys(repository_id)
+                    if repo_id in accessible]
+        with pool.connection() as conn:
+            return cached_github.repository_previews(conn, selected)
 
     @router.get("/github/my-work/{kind}")
     def my_work(
@@ -388,11 +389,20 @@ def native_github_user_router(settings: Settings) -> APIRouter:
         pool: ConnectionPool = POOL_DEP,
     ):
         response.headers["Cache-Control"] = "no-store"
-        return personal_work(_token(pool, actor.user_id, settings), kind, page)
+        token = _token(pool, actor.user_id, settings)
+        repository_ids = [repo["id"] for repo in accessible_repositories(token)]
+        with pool.connection() as conn:
+            return cached_github.personal_work(conn, actor.user_id, repository_ids, kind, page)
 
     def repo_token(actor: NativeActor, pool: ConnectionPool, repository_id: int):
         token = _token(pool, actor.user_id, settings)
         return token, authorized_repo(token, repository_id)
+
+    def reconcile_write(pool: ConnectionPool, actor: NativeActor, repository_id: int,
+                        data_type: str, number: int | None = None) -> None:
+        from .canonical_github_sync import queue_after_write
+
+        queue_after_write(pool, actor.user_id, repository_id, data_type, number)
 
     @router.get("/github/repositories/{repository_id}/{kind}")
     def items(
@@ -402,10 +412,11 @@ def native_github_user_router(settings: Settings) -> APIRouter:
         actor: NativeActor = ACTOR_DEP,
         pool: ConnectionPool = POOL_DEP,
     ):
-        token, repo = repo_token(actor, pool, repository_id)
+        repo_token(actor, pool, repository_id)
         if kind not in {"issues", "pulls"}:
             raise HTTPException(422, "Unsupported GitHub resource")
-        return repository_items(token, repo, kind, page=page)
+        with pool.connection() as conn:
+            return cached_github.repository_items(conn, repository_id, kind, page)
 
     @router.post("/github/repositories/{repository_id}/issues", status_code=201)
     def create_issue(
@@ -415,9 +426,11 @@ def native_github_user_router(settings: Settings) -> APIRouter:
         pool: ConnectionPool = POOL_DEP,
     ):
         token, repo = repo_token(actor, pool, repository_id)
-        return repository_action(
+        result = repository_action(
             token, repository_id, "POST", "issues", body=payload.model_dump(), repo=repo
         )
+        reconcile_write(pool, actor, repository_id, "issues", result.get("number"))
+        return result
 
     @router.patch("/github/repositories/{repository_id}/issues/{number}")
     def update_issue(
@@ -428,7 +441,7 @@ def native_github_user_router(settings: Settings) -> APIRouter:
         pool: ConnectionPool = POOL_DEP,
     ):
         token, repo = repo_token(actor, pool, repository_id)
-        return repository_action(
+        result = repository_action(
             token,
             repository_id,
             "PATCH",
@@ -437,6 +450,8 @@ def native_github_user_router(settings: Settings) -> APIRouter:
             body=payload.model_dump(exclude_unset=True),
             repo=repo,
         )
+        reconcile_write(pool, actor, repository_id, "issues", number)
+        return result
 
     @router.post("/github/repositories/{repository_id}/pulls", status_code=201)
     def create_pull(
@@ -446,9 +461,11 @@ def native_github_user_router(settings: Settings) -> APIRouter:
         pool: ConnectionPool = POOL_DEP,
     ):
         token, repo = repo_token(actor, pool, repository_id)
-        return repository_action(
+        result = repository_action(
             token, repository_id, "POST", "pulls", body=payload.model_dump(), repo=repo
         )
+        reconcile_write(pool, actor, repository_id, "pulls", result.get("number"))
+        return result
 
     @router.patch("/github/repositories/{repository_id}/pulls/{number}")
     def update_pull(
@@ -459,7 +476,7 @@ def native_github_user_router(settings: Settings) -> APIRouter:
         pool: ConnectionPool = POOL_DEP,
     ):
         token, repo = repo_token(actor, pool, repository_id)
-        return repository_action(
+        result = repository_action(
             token,
             repository_id,
             "PATCH",
@@ -468,6 +485,8 @@ def native_github_user_router(settings: Settings) -> APIRouter:
             body=payload.model_dump(exclude_unset=True),
             repo=repo,
         )
+        reconcile_write(pool, actor, repository_id, "pulls", number)
+        return result
 
     @router.get("/github/repositories/{repository_id}/issues/{number}/comments")
     def comments(
@@ -476,13 +495,9 @@ def native_github_user_router(settings: Settings) -> APIRouter:
         actor: NativeActor = ACTOR_DEP,
         pool: ConnectionPool = POOL_DEP,
     ):
-        token, repo = repo_token(actor, pool, repository_id)
-        return github_request(
-            token,
-            "GET",
-            f"/repos/{repo['fullName']}/issues/{number}/comments",
-            params={"per_page": 100},
-        )
+        repo_token(actor, pool, repository_id)
+        with pool.connection() as conn:
+            return cached_github.repository_comments(conn, repository_id, number)
 
     @router.post("/github/repositories/{repository_id}/issues/{number}/comments", status_code=201)
     def create_comment(
@@ -493,12 +508,14 @@ def native_github_user_router(settings: Settings) -> APIRouter:
         pool: ConnectionPool = POOL_DEP,
     ):
         token, repo = repo_token(actor, pool, repository_id)
-        return github_request(
+        result = github_request(
             token,
             "POST",
             f"/repos/{repo['fullName']}/issues/{number}/comments",
             body=payload.model_dump(),
         )
+        reconcile_write(pool, actor, repository_id, "comments", result.get("id"))
+        return result
 
     @router.post("/github/repositories/{repository_id}/pulls/{number}/reviews", status_code=201)
     def review(
@@ -509,12 +526,30 @@ def native_github_user_router(settings: Settings) -> APIRouter:
         pool: ConnectionPool = POOL_DEP,
     ):
         token, repo = repo_token(actor, pool, repository_id)
-        return github_request(
+        result = github_request(
             token,
             "POST",
             f"/repos/{repo['fullName']}/pulls/{number}/reviews",
             body=payload.model_dump(),
         )
+        reconcile_write(pool, actor, repository_id, "reviews")
+        return result
+
+    @router.get("/github/repositories/{repository_id}/pulls/{number}/reviews")
+    def reviews(repository_id: int, number: int,
+                actor: NativeActor = ACTOR_DEP,
+                pool: ConnectionPool = POOL_DEP):
+        repo_token(actor, pool, repository_id)
+        with pool.connection() as conn:
+            return cached_github.pull_reviews(conn, repository_id, number)
+
+    @router.get("/github/repositories/{repository_id}/pulls/{number}/review-comments")
+    def review_comments(repository_id: int, number: int,
+                        actor: NativeActor = ACTOR_DEP,
+                        pool: ConnectionPool = POOL_DEP):
+        repo_token(actor, pool, repository_id)
+        with pool.connection() as conn:
+            return cached_github.pull_review_comments(conn, repository_id, number)
 
     @router.post(
         "/github/repositories/{repository_id}/pulls/{number}/requested_reviewers", status_code=201
@@ -527,11 +562,13 @@ def native_github_user_router(settings: Settings) -> APIRouter:
         pool: ConnectionPool = POOL_DEP,
     ):
         token, repo = repo_token(actor, pool, repository_id)
-        return github_request(
+        result = github_request(
             token,
             "POST",
             f"/repos/{repo['fullName']}/pulls/{number}/requested_reviewers",
             body=payload.model_dump(),
         )
+        reconcile_write(pool, actor, repository_id, "pulls", number)
+        return result
 
     return router
