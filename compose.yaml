@@ -46,7 +46,7 @@ services:
 
   migrate:
     <<: *backend
-    command: ["alembic", "upgrade", "head"]
+    command: ["sh", "-ec", "alembic upgrade head && alembic current --check-heads"]
     environment:
       <<: *db-connection
       PGUSER: acuity_migrate

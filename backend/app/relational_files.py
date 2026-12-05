@@ -3,6 +3,7 @@
 import asyncio
 import io
 from typing import Literal
+from urllib.parse import quote
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -14,7 +15,7 @@ from .attachments_service import MAX_BYTES, validate_image
 from .exports_service import MIME, render
 from .object_storage import ObjectReference, require_s3, stored_file_response
 from .relational_reviews import deadline_passed, require_review_admin, review_context
-from .relational_work import audit, required, row, rows, secured
+from .relational_work import audit, require_current_item, required, row, rows, scoped_item, secured
 
 router = APIRouter(prefix="/api/v2")
 
@@ -128,7 +129,7 @@ def _insert_file(
     actor,
     *,
     file_id: UUID,
-    review_id: UUID,
+    scope: dict[str, str],
     source_id: UUID,
     source_kind: str,
     filename: str,
@@ -155,16 +156,16 @@ def _insert_file(
             reference["size_bytes"],
             reference["sha256"],
             scan_state,
-            Jsonb({"review_id": str(review_id)}),
+            Jsonb(scope),
         ),
     )
     audit(conn, actor, "attachment", "created", {**_public_file(file), "version": file["version"]})
     return _public_file(file)
 
 
-def _save_file(request, storage, reference, persist):
+def _save_file(request, storage, reference, persist, *, permission="review.read"):
     try:
-        return secured(request, "review.read", persist)
+        return secured(request, permission, persist)
     except HTTPException:
         storage.discard(reference)
         raise
@@ -198,7 +199,7 @@ async def upload_attachment(review_id: UUID, submission_id: UUID, request: Reque
                 conn,
                 actor,
                 file_id=file_id,
-                review_id=review_id,
+                scope={"review_id": str(review_id)},
                 source_id=submission_id,
                 source_kind="review_submission",
                 filename=filename,
@@ -284,7 +285,7 @@ def export_publication(
             conn,
             actor,
             file_id=file_id,
-            review_id=review_id,
+            scope={"review_id": str(review_id)},
             source_id=publication_id,
             source_kind="review_publication",
             filename=filename,
@@ -319,7 +320,10 @@ def download_file(file_id: UUID, request: Request):
             raise HTTPException(404, "Review file unavailable")
         return file
 
-    file = secured(request, "review.read", load)
+    return _download(request, secured(request, "review.read", load))
+
+
+def _download(request, file):
     storage = require_s3(request.app.state.object_storage)
     data = storage.read(
         {
@@ -331,3 +335,109 @@ def download_file(file_id: UUID, request: Request):
         }
     )
     return stored_file_response(data, media_type=file["mime_type"], filename=file["filename"])
+
+
+@router.post("/work-items/{item_id}/attachments", status_code=201)
+async def upload_work_file(
+    item_id: UUID,
+    request: Request,
+    filename: str = Query("attachment", min_length=1, max_length=200),
+):
+    def check(conn, actor, *, lock=False):
+        item = scoped_item(conn, actor, item_id, lock=lock)
+        require_current_item(item)
+        return item
+
+    await asyncio.to_thread(secured, request, "work.write", check)
+    original_name = filename.replace("\\", "/").rsplit("/", 1)[-1].strip()
+    if not original_name or original_name in {".", ".."} or not original_name.isprintable():
+        raise HTTPException(422, "Invalid attachment filename")
+    content_type = request.headers.get("content-type", "").partition(";")[0].lower()
+    media_type = (
+        content_type if content_type in {"image/png", "image/jpeg"} else "application/octet-stream"
+    )
+    content = bytearray()
+    async for chunk in request.stream():
+        if len(content) + len(chunk) > MAX_BYTES:
+            raise HTTPException(413, "Attachment exceeds 2 MB")
+        content.extend(chunk)
+
+    if not content:
+        raise HTTPException(422, "Attachment is empty")
+
+    def save():
+        storage = require_s3(request.app.state.object_storage)
+        data = bytes(content)
+        scan_state = "download_only"
+        if media_type in {"image/png", "image/jpeg"}:
+            data, _ = _sanitize_image(data, media_type)
+            scan_state = "image_sanitized"
+        file_id = uuid4()
+        reference = storage.put(f"files/{file_id}/attachment", data, media_type)
+
+        def insert(conn, actor):
+            item = check(conn, actor, lock=True)
+            return _insert_file(
+                conn,
+                actor,
+                file_id=file_id,
+                scope={"project_id": str(item["project_id"])},
+                source_id=item_id,
+                source_kind="work_item",
+                filename=original_name,
+                media_type=media_type,
+                scan_state=scan_state,
+                reference=reference,
+            )
+
+        return _save_file(request, storage, reference, insert, permission="work.write")
+
+    return await asyncio.to_thread(save)
+
+
+@router.get("/work-items/{item_id}/attachments")
+def list_work_files(
+    item_id: UUID,
+    request: Request,
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+):
+    def load(conn, actor):
+        scoped_item(conn, actor, item_id)
+        return [
+            _public_file(file)
+            for file in rows(
+                conn,
+                """
+            SELECT * FROM ops.attachments WHERE source_kind='work_item' AND source_id=%s
+            ORDER BY created_at,id LIMIT %s OFFSET %s
+        """,
+                (item_id, limit, offset),
+            )
+        ]
+
+    return secured(request, "work.read", load)
+
+
+@router.get("/work-items/{item_id}/attachments/{file_id}/download")
+def download_work_file(item_id: UUID, file_id: UUID, request: Request):
+    def load(conn, actor):
+        scoped_item(conn, actor, item_id)
+        return required(
+            row(
+                conn,
+                """
+            SELECT * FROM ops.attachments WHERE id=%s AND source_id=%s AND source_kind='work_item'
+                AND scan_state IN ('image_sanitized','download_only')
+        """,
+                (file_id, item_id),
+            ),
+            "Work item attachment",
+        )
+
+    file = secured(request, "work.read", load)
+    response = _download(request, {**file, "filename": "attachment"})
+    response.headers["Content-Disposition"] = "attachment; filename*=UTF-8''" + quote(
+        file["filename"], safe=""
+    )
+    return response

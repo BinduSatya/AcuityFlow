@@ -5,6 +5,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query, Request
 
+from .relational_sprint_operations import latest_snapshot, worksheet_data
 from .relational_work import project_scope, required, row, rows, secured
 
 router = APIRouter(prefix="/api/v2", tags=["Relational sprint reporting"])
@@ -29,11 +30,48 @@ def sprint_dashboard(
 ):
     def load(conn, actor):
         sprint = required(
-            row(conn, "SELECT project_id FROM work.sprints WHERE id = %s", (sprint_id,)), "Sprint"
+            row(conn, "SELECT * FROM work.sprints WHERE id = %s", (sprint_id,)), "Sprint"
         )
-        project_scope(conn, actor, sprint["project_id"])
+        project = project_scope(conn, actor, sprint["project_id"])
+        if view == "reviewers":
+            actor.require("review.read")
+        latest = latest_snapshot(conn, sprint_id) if sprint["state"] == "closed" else None
+        has_metrics = latest and "items" in latest["metrics"]
+        if (has_metrics or sprint["state"] != "closed") and view != "burndown":
+            sheet = worksheet_data(conn, actor, sprint, project)
+            if view == "overview":
+                metadata = row(
+                    conn, "SELECT * FROM work.v_sprint_overview WHERE sprint_id=%s", (sprint_id,)
+                )
+                values = [metadata | sheet["summary"]]
+            else:
+                values = sheet[view]
+            return values[offset : offset + limit]
         table, order = VIEWS[view]
+        source = f"work.{table}"
         filters = "sprint_id = %s"
+        if view == "tickets":
+            source = """(
+                SELECT detail.*,
+                    CASE WHEN i.updated_at <= detail.as_of THEN i.priority
+                         ELSE previous.after_data->>'priority' END AS priority,
+                    CASE WHEN i.updated_at <= detail.as_of THEN i.severity
+                         ELSE previous.after_data->>'severity' END AS severity
+                FROM work.v_sprint_ticket_details detail JOIN work.work_items i ON i.id=detail.item_id
+                LEFT JOIN LATERAL (
+                    SELECT h.after_data FROM work.v_work_item_history h
+                    WHERE h.entity_kind IN ('work_item','work.work_items') AND h.entity_id=i.id
+                        AND h.after_data ? 'status'
+                        AND h.occurred_at<=detail.as_of AND i.updated_at>detail.as_of
+                    ORDER BY h.occurred_at DESC,h.entity_revision DESC,h.id DESC LIMIT 1
+                ) previous ON true
+            ) report"""
+        elif view == "categories":
+            source = """(
+                SELECT metrics.*,coalesce(s.config->>'name',s.setting_key) AS category
+                FROM work.v_sprint_category_metrics metrics LEFT JOIN ops.settings s
+                    ON s.id::text=metrics.category_id AND s.kind='category'
+            ) report"""
         parameters = (sprint_id,)
         if view == "capacity" and "ADMIN" not in actor.roles:
             filters += """ AND (user_id = %s OR (%s AND EXISTS (
@@ -54,7 +92,7 @@ def sprint_dashboard(
                 parameters += (actor.user_id,)
         return rows(
             conn,
-            f"SELECT * FROM work.{table} WHERE {filters} ORDER BY {order} LIMIT %s OFFSET %s",
+            f"SELECT * FROM {source} WHERE {filters} ORDER BY {order} LIMIT %s OFFSET %s",
             (*parameters, limit, offset),
         )
 
